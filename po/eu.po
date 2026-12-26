@@ -1,14 +1,13 @@
 # Basque translation for gnome-network-displays.
 # Copyright (C) 2020 gnome-network-displays's COPYRIGHT HOLDER
 # This file is distributed under the same license as the gnome-network-displays package.
-# Asier Sarasua Garmendia <asiersarasua@ni.eus>, 2020, 2021, 2024.
+# Asier Saratsua Garmendia <asiersarasua@ni.eus>, 2020, 2021, 2024, 2026.
 #
 msgid ""
-msgstr ""
-"Project-Id-Version: gnome-network-displays master\n"
-"Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2025-05-27 18:55+0200\n"
-"PO-Revision-Date: 2024-03-09 10:00+0100\n"
+msgstr "Project-Id-Version: gnome-network-displays master\n"
+"Report-Msgid-Bugs-To: https://gitlab.gnome.org/GNOME/gnome-network-displays/issues/\n"
+"POT-Creation-Date: 2026-11-20 21:42+0000\n"
+"PO-Revision-Date: 2026-12-26 10:00+0100\n"
 "Last-Translator: Asier Sarasua Garmendia <asier.sarasua@ni.eus>\n"
 "Language-Team: Basque <librezale@librezale.eus>\n"
 "Language: eu\n"
@@ -17,25 +16,19 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: data/org.gnome.NetworkDisplays.desktop.in:2
-#: data/org.gnome.NetworkDisplays.appdata.xml.in:7 src/app/main.c:68
+#: data/org.gnome.NetworkDisplays.metainfo.xml.in:7 src/app/main.c:68
 msgid "GNOME Network Displays"
 msgstr "GNOME Sareko Bistaratzeak"
 
-#: data/org.gnome.NetworkDisplays.appdata.xml.in:8
+#: data/org.gnome.NetworkDisplays.metainfo.xml.in:8
 msgid "Screencasting for GNOME"
 msgstr "Partekatu pantaila GNOMEn"
 
-#: data/org.gnome.NetworkDisplays.appdata.xml.in:14
-msgid "Benjamin Berg, Christian Glombek"
-msgstr ""
-
-#: data/org.gnome.NetworkDisplays.appdata.xml.in:24
+#: data/org.gnome.NetworkDisplays.metainfo.xml.in:24
 msgid ""
 "GNOME Network Displays allows you to cast your desktop to a remote display. "
 "Supports the Miracast and Chromecast protocols."
-msgstr ""
-"GNOME Sareko Bistaratzeak aplikazioaren bidez, mahaigaina urruneko pantaila "
-"batean bistaratu daiteke. Miracast eta Chromecast protokoloak onartzen ditu."
+msgstr "GNOME Sareko Bistaratzeak aplikazioaren bidez, mahaigaina urruneko pantaila batean bistaratu daiteke. Miracast eta Chromecast protokoloak onartzen ditu."
 
 #: src/app/nd-codec-install.c:60
 #, c-format
@@ -48,9 +41,9 @@ msgid "GStreamer x264 video encoder (%s)"
 msgstr "GStreamer x264 bideo-kodetzailea (%s)"
 
 #: src/app/nd-codec-install.c:64
-#, fuzzy, c-format
+#, c-format
 msgid "GStreamer VA H264 video encoder (%s)"
-msgstr "GStreamer VA-API H264 bideo-kodetzailea (%s)"
+msgstr "GStreamer VA H264 bideo-kodetzailea (%s)"
 
 #: src/app/nd-codec-install.c:66
 #, c-format
@@ -116,19 +109,19 @@ msgstr "“%s” GStreamer elementua"
 msgid "Please install one of the following GStreamer plugins by clicking below"
 msgstr "Instalatu hurrengo GStreamer pluginak behean klik eginda"
 
-#: src/app/nd-window.c:233
+#: src/app/nd-window.c:239
 msgid "Checking and installing required firewall zones."
 msgstr "Beharrezkoak diren suebaki-zonak egiaztatzen eta instalatzen."
 
-#: src/app/nd-window.c:240
+#: src/app/nd-window.c:246
 msgid "Making P2P connection"
 msgstr "P2P konexioa sortzen"
 
-#: src/app/nd-window.c:247
+#: src/app/nd-window.c:253
 msgid "Establishing connection to sink"
 msgstr "Kolektorearekin konexioa ezartzen"
 
-#: src/app/nd-window.c:254
+#: src/app/nd-window.c:260
 msgid "Starting to stream"
 msgstr "Korrontea bidaltzen"
 
@@ -145,10 +138,7 @@ msgid ""
 "No usable wireless adapters were found. Please verify that Wi‑Fi is enabled "
 "and Wi‑Fi P2P operations are available in both NetworkManager and "
 "wpa_supplicant."
-msgstr ""
-"Ez da haririk gabeko moldagailu erabilgarririk aurkitu. Egiaztatu wifia "
-"gaitua dagoela eta wifi P2P eragiketak erabilgarri daudela bai "
-"NetworkManager bai wpa_supplicant aplikazioetan."
+msgstr "Ez da haririk gabeko moldagailu erabilgarririk aurkitu. Egiaztatu wifia gaitua dagoela eta wifi P2P eragiketak erabilgarri daudela bai NetworkManager bai wpa_supplicant aplikazioetan."
 
 #: src/nd-window.ui:63
 msgid "Available Video Sinks"
@@ -178,16 +168,14 @@ msgstr "Itzuli"
 msgid ""
 "One of the following codec plugins is required for audio support.\n"
 "Clicking will start the installation process."
-msgstr ""
-"Hurrengo kodek-pluginetako bat behar da audioa erabili ahal izateko.\n"
+msgstr "Hurrengo kodek-pluginetako bat behar da audioa erabili ahal izateko.\n"
 "Klik egiten baduzu, instalazio-prozesuari ekingo zaio."
 
 #: src/nd-window.ui:314
 msgid ""
 "One of the following codec plugins is required for video support.\n"
 "Clicking will start the installation process."
-msgstr ""
-"Hurrengo kodek-pluginetako bat behar da bideoa erabili ahal izateko.\n"
+msgstr "Hurrengo kodek-pluginetako bat behar da bideoa erabili ahal izateko.\n"
 "Klik egiten baduzu, instalazio-prozesuari ekingo zaio."
 
 #: src/nd-window.ui:327
@@ -195,10 +183,7 @@ msgid ""
 "A required firewall zone is not available and could not be installed. Please "
 "try again and enter the password when prompted or contact a system "
 "administrator."
-msgstr ""
-"Beharrezkoa den suebaki-zona bat ez dago erabilgarri eta ezin izan da "
-"instalatu. Saiatu berriro eta sartu pasahitza eskatzen denean, edo "
-"kontaktatu sistema-administratzaile batekin."
+msgstr "Beharrezkoa den suebaki-zona bat ez dago erabilgarri eta ezin izan da instalatu. Saiatu berriro eta sartu pasahitza eskatzen denean, edo kontaktatu sistema-administratzaile batekin."
 
 #~ msgid "Stream the desktop to Wi-Fi Display capable devices"
 #~ msgstr ""
