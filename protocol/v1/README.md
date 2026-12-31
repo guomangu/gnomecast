@@ -58,6 +58,10 @@ Le moteur émet au plus trois transitions ordonnées pour un même port HTTP de 
 
 Pour AirPlay vidéo classique, `route.airplay1` et `route.airplay1_hls` sont des booléens optionnels, faux par défaut. GTK recopie ces capacités de découverte dans start, après validation de la route courante. Le second exige le premier, incompatible avec audio_only et les autres protocoles. Le partage du bureau exige les deux. AIRPLAY_AUTH_REQUIRED termine la session sans nouvel essai sur une autre famille de récepteur.
 
+Le booléen facultatif `source.software` est réservé à `desktop`. Une omission ou `false` conserve le choix automatique. Avec `true`, le moteur choisit libx264 ou, à défaut, libopenh264, sans énumérer les périphériques graphiques ni lancer de sonde GPU. Une valeur nulle, un autre type ou la présence du champ pour un fichier entraînent `INVALID_REQUEST`. Le choix automatique teste les encodeurs matériels sur des images synthétiques et revient au logiciel si aucune sonde ne réussit. Il ne redemande pas l’accès au bureau.
+
+Sur le seul événement `transport` de phase `sending`, le champ facultatif `encoder` désigne le codec du plan FFmpeg. Les valeurs reconnues sont `libx264`, `libopenh264`, `h264_vaapi`, `h264_qsv`, `h264_nvenc` et `h264_v4l2m2m`. Aucun chemin de périphérique n’est transmis.
+
 Le booléen facultatif `source.economy` vaut faux par défaut. Sur le bureau, vrai limite l’encodage vidéo à 1280 × 720 après le cadrage, sans agrandissement. Le rapport d’image, la cadence et le choix du son restent inchangés. Une valeur nulle, un autre type ou la présence du champ sur un fichier entraînent `INVALID_REQUEST`.
 
 GTK transmet explicitement `window` pour chaque source `desktop`. Ce booléen vaut vrai uniquement pour une fenêtre du portail (type 2), même en mode fenêtre entière. Il vaut faux pour un moniteur ou un écran virtuel. Son omission vaut faux pour les anciens clients. Une valeur nulle, un autre type ou sa présence hors de `desktop` entraînent `INVALID_REQUEST`.

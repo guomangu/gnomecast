@@ -321,3 +321,44 @@ func TestDesktopEconomy(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopEncoderGrant(t *testing.T) {
+	bind := func(force bool) func() {
+		socks, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Close(socks[1]) })
+		release, err := BindPortalWithEncoder(socks[0], 42, false, false, true, force)
+		if err != nil {
+			syscall.Close(socks[0])
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+		return release
+	}
+	release := bind(true)
+	force, old := DesktopEncoderOptions()
+	if !force {
+		t.Fatal("software not forced")
+	}
+	old("libopenh264")
+	if DesktopEncoder() != "libopenh264" {
+		t.Fatal("lost encoder")
+	}
+	release()
+	bind(false)
+	force, report := DesktopEncoderOptions()
+	if force || DesktopEncoder() != "" {
+		t.Fatal("inherited previous policy")
+	}
+	report("h264_vaapi")
+	old("libx264")
+	if DesktopEncoder() != "h264_vaapi" {
+		t.Fatal("stale probe")
+	}
+	report("h264_vaapi (device)")
+	if DesktopEncoder() != "" {
+		t.Fatal("exposed label")
+	}
+}

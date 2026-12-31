@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+package pipeline
+
+import (
+	"errors"
+	"io"
+	"testing"
+)
+
+func TestDesktopSelection(t *testing.T) {
+	for _, tc := range []struct {
+		force, fail    bool
+		software, want string
+	}{
+		{true, false, "libx264", "libx264"},
+		{true, false, "libopenh264", "libopenh264"},
+		{false, true, "libx264", "libx264"},
+		{false, true, "libopenh264", "libopenh264"},
+		{false, false, "libx264", "h264_vaapi"},
+	} {
+		enumerated, probed := 0, 0
+		const filter = "fps=25,scale=1280:720"
+		available := map[string]struct{}{tc.software: {}, "h264_vaapi": {}}
+		enumerate := func(base, gop string, interval int) []VideoEncoderPlan {
+			enumerated++
+			return []VideoEncoderPlan{{Codec: "h264_vaapi", Hardware: true, VideoFilter: base}}
+		}
+		probe := func(_ string, _ VideoEncoderPlan) error {
+			probed++
+			if tc.fail {
+				return errors.New("unavailable")
+			}
+			return nil
+		}
+		plan := selectAvailable(softwareEncoderPlan(filter, "50", 2), available, "unused", filter, "50", 2, io.Discard, false, tc.force, enumerate, probe)
+		expected := 1
+		if tc.force {
+			expected = 0
+		}
+		if enumerated != expected || probed != expected || plan.Codec != tc.want || plan.Hardware != (tc.want == "h264_vaapi") || plan.VideoFilter == "" {
+			t.Fatalf("%+v: enumerated=%d probes=%d plan=%+v", tc, enumerated, probed, plan)
+		}
+	}
+}

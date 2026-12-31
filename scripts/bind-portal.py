@@ -38,7 +38,7 @@ def transform(data):
 
 
 ENCODER = "002028bd2ece6c6116def5e98b87538cacc4aef92ab35daf1d4a174ab3818390"
-ADAPTED = "da7d10bfa6cc0410858266bba2c282c3b5e195d161480019013bce88454f6224"
+ADAPTED = "d278425783c10a72370493e787b7fd3dc8ad3467324119dd0920452a0a5e8ee2"
 OPENH264 = r"""	if _, x264 := available["libx264"]; !x264 {
 		if _, open := available["libopenh264"]; open {
 			software.Label, software.Codec = "libopenh264", "libopenh264"
@@ -51,6 +51,41 @@ OPENH264 = r"""	if _, x264 := available["libx264"]; !x264 {
 	}
 
 """
+
+
+
+def adapt_encoder(plan):
+    # Keep FFmpeg's software codec lookup, but defer all device enumeration
+    # until the grant's policy allows it. Probe only synthetic frames.
+    start = plan.index('\tcandidates := hardwareEncoderCandidates(')
+    end = plan.index('\tif _, err := exec.LookPath', start)
+    candidates = plan[start:end].replace('hardwareEncoderCandidates(', 'enumerate(')
+    plan = plan[:start] + plan[end:]
+    plan = plan.replace('logOutput io.Writer, debug bool) VideoEncoderPlan {',
+                        'logOutput io.Writer, debug, softwareOnly bool) VideoEncoderPlan {', 1)
+    marker = '\tfor _, candidate := range candidates {'
+    selector = """	return selectAvailable(software, available, ffmpegPath, baseFilter, gopArg, keyframeSeconds, logOutput, debug, softwareOnly, hardwareEncoderCandidates, probeVideoEncoder)
+}
+
+func selectAvailable(software VideoEncoderPlan, available map[string]struct{}, ffmpegPath, baseFilter, gopArg string, keyframeSeconds int, logOutput io.Writer, debug, softwareOnly bool,
+	enumerate func(string, string, int) []VideoEncoderPlan, probe func(string, VideoEncoderPlan) error) VideoEncoderPlan {
+"""
+    forced = """	if softwareOnly {
+		reportEncoderSelection(logOutput, debug, software, "software_requested")
+		return software
+	}
+
+"""
+    plan = plan.replace(marker, selector + OPENH264 + forced + candidates + marker, 1)
+    return plan.replace('if err := probeVideoEncoder(ffmpegPath, candidate);', 'if err := probe(ffmpegPath, candidate);', 1)
+
+
+def adapt_prepare(pipeline):
+    pipeline = pipeline.replace(b"baseVideoFilter(fpsArg)", b"capture.DesktopFilter(baseVideoFilter(fpsArg))")
+    pipeline = pipeline.replace(b"encoderPlan := SelectVideoEncoder(",
+                                b"softwareOnly, report := capture.DesktopEncoderOptions()\n\tencoderPlan := SelectVideoEncoder(", 1)
+    return pipeline.replace(b"p.cfg.GOPSeconds, p.cfg.LogOutput, p.debug)",
+                            b"p.cfg.GOPSeconds, p.cfg.LogOutput, p.debug, softwareOnly)\n\treport(encoderPlan.Codec)", 1)
 
 
 def apply(module, check):
@@ -82,17 +117,20 @@ def apply(module, check):
         raise SystemExit("Refusing symlink in encoder sources")
     plan = encoder.read_text()
     if hashlib.sha256(plan.encode()).hexdigest() == ENCODER:
-        marker = '\tfor _, candidate := range candidates {'
-        plan = plan.replace(marker, OPENH264 + marker, 1)
+        plan = adapt_encoder(plan)
     if hashlib.sha256(plan.encode()).hexdigest() != ADAPTED:
         raise SystemExit("Unexpected encoder. Regenerate vendor.")
+    encoder_test = encoder.with_name("gnomecast_encoder_linux_test.go")
+    encoder_test_code = (files / "encoder_test.go.in").read_bytes()
+    if encoder_test.resolve() != encoder_test or (encoder_test.exists() and encoder_test.read_bytes() != encoder_test_code):
+        raise SystemExit("Unexpected encoder tests. Regenerate vendor.")
     prepare = encoder.with_name("prepare.go")
     if prepare.resolve() != prepare:
         raise SystemExit("Refusing symlink in pipeline sources")
     pipeline = prepare.read_bytes()
     if hashlib.sha256(pipeline).hexdigest() == "d488907712b4e249b05cf921e4cfe248f9b72c328cc51012c6dd979a9c389fa2":
-        pipeline = pipeline.replace(b"baseVideoFilter(fpsArg)", b"capture.DesktopFilter(baseVideoFilter(fpsArg))")
-    if hashlib.sha256(pipeline).hexdigest() != "7ec098c3a567af843ba066c503a774fdefd76df33a3fbdaa79adc64112b74933":
+        pipeline = adapt_prepare(pipeline)
+    if hashlib.sha256(pipeline).hexdigest() != "f67b20b9f2c1a5d58121841789fe7d8fbcab4144f3d3b48efc341e93d9775d1b":
         raise SystemExit("Unexpected pipeline. Regenerate vendor.")
     wire = directory.parent / "internal/pipewire/pipewire.go"
     window = wire.with_name("gnomecast_window_linux.go")
@@ -123,7 +161,7 @@ def apply(module, check):
     region = (files / "window.go.in").read_bytes()
     if window.exists() and window.read_bytes() != region:
         raise SystemExit("Unexpected window adapter. Regenerate vendor.")
-    for path, content in ((wire, pw.encode()), (window, region), (prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
+    for path, content in ((encoder_test, encoder_test_code), (wire, pw.encode()), (window, region), (prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
         if path.exists() and path.read_bytes() == content:
             continue
         if check:

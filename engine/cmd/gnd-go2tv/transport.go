@@ -4,11 +4,14 @@ package main
 import (
 	"net/http"
 	"sync"
+
+	"go2tv.app/screencast/capture"
 )
 
 type transportPhase struct {
-	phase string
-	port  int
+	encoder string
+	phase   string
+	port    int
 }
 
 // One desktop session, three monotonic transitions. HTTP handlers never
@@ -33,7 +36,7 @@ func (t *transportTrace) listen(port int) {
 	defer t.mu.Unlock()
 	if !t.closed && t.port == 0 {
 		t.port = port
-		t.events <- transportPhase{"listening", port}
+		t.events <- transportPhase{phase: "listening", port: port}
 	}
 }
 
@@ -45,11 +48,11 @@ func (t *transportTrace) advance(sent bool) {
 	}
 	if !t.requested {
 		t.requested = true
-		t.events <- transportPhase{"requested", t.port}
+		t.events <- transportPhase{phase: "requested", port: t.port}
 	}
 	if sent && !t.sending {
 		t.sending = true
-		t.events <- transportPhase{"sending", t.port}
+		t.events <- transportPhase{phase: "sending", port: t.port, encoder: capture.DesktopEncoder()}
 		close(t.firstMedia)
 	}
 }
