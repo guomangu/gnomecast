@@ -307,3 +307,10 @@ test('subtitle', executable('test-subtitle',
   include_directories: include_directories('.'),
   dependencies: gnome_nd_common_deps + [file_bridge_dep],
   build_by_default: false), timeout: 120)
+
+test('capture-crop', executable('test-capture-crop',
+  '../tests/test-capture-crop.c', 'nd-capture-source.c',
+  include_directories: include_directories('.'),
+  dependencies: [dependency('gio-2.0'), dependency('gstreamer-video-1.0'), file_bridge_dep],
+  build_by_default: false),
+  env: ['G_DEBUG=fatal-criticals'])
