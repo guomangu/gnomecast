@@ -2,6 +2,7 @@
 #include "nd-go-client.h"
 #include <glib/gstdio.h>
 #include <unistd.h>
+#include <sys/socket.h>
 #include <json-glib/json-glib.h>
 
 #define STATUS "{\"v\":1,\"id\":\"2\",\"op\":\"status\"}"
@@ -19,7 +20,11 @@ static void
 ready_cb (NdGoClient *client, Scenario *s)
 {
   s->ready++;
-  if (g_str_equal (s->mode, "stubborn"))
+  if (g_str_equal (s->mode, "desktop"))
+    g_assert_true (nd_go_client_send (client,
+      "{\"v\":1,\"id\":\"2\",\"op\":\"start\",\"session\":\"test\",\"generation\":1,"
+      "\"source\":{\"kind\":\"desktop\",\"node\":42}}", NULL));
+  else if (g_str_equal (s->mode, "stubborn"))
     nd_go_client_stop (client);
   else if (g_str_equal (s->mode, "cancel"))
     g_cancellable_cancel (s->cancel);
@@ -87,19 +92,31 @@ run_case (gconstpointer data)
   g_autofree char *path = g_build_filename (dir, mode, NULL);
   if (!g_str_equal (mode, "missing"))
     g_assert_cmpint (symlink (helper, path), ==, 0);
-  g_autoptr(NdGoClient) client = nd_go_client_new (path);
+  gboolean desktop = g_str_has_prefix (mode, "desktop");
+  gboolean precancel = g_str_equal (mode, "desktop-precancel");
+  int pair[2] = { -1, -1 };
+  if (desktop)
+    {
+      g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), ==, 0);
+      if (g_str_equal (mode, "desktop"))
+        g_assert_cmpint (write (pair[0], "X", 1), ==, 1);
+    }
+  g_autoptr(NdGoClient) client = desktop ? nd_go_client_new_desktop (path, pair[1])
+                                       : nd_go_client_new (path);
   g_autoptr(GCancellable) cancel = g_cancellable_new ();
   Scenario s = { .mode = mode, .cancel = cancel };
-  gboolean exchange = g_str_equal (mode, "real") || g_str_equal (mode, "exchange");
-  gboolean success = exchange || g_str_equal (mode, "stubborn") || g_str_equal (mode, "cancel") ||
+  gboolean exchange = g_str_equal (mode, "desktop") || g_str_equal (mode, "real") || g_str_equal (mode, "exchange");
+  gboolean success = precancel || exchange || g_str_equal (mode, "stubborn") || g_str_equal (mode, "cancel") ||
                      g_str_equal (mode, "queue");
-  gboolean ready = success || g_str_equal (mode, "crash") || g_str_equal (mode, "eof");
+  gboolean ready = (success && !precancel) || g_str_equal (mode, "crash") || g_str_equal (mode, "eof");
   guint deadline = g_timeout_add (9000, watchdog, (gpointer) mode);
 
   g_signal_connect (client, "ready", G_CALLBACK (ready_cb), &s);
   g_signal_connect (client, "message", G_CALLBACK (message_cb), &s);
   g_signal_connect (client, "closed", G_CALLBACK (closed_cb), &s);
   g_assert_false (nd_go_client_send (client, STATUS, NULL));
+  if (precancel)
+    g_cancellable_cancel (cancel);
   nd_go_client_start (client, cancel);
   while (!s.closed)
     g_main_context_iteration (NULL, TRUE);
@@ -107,6 +124,13 @@ run_case (gconstpointer data)
   while (g_main_context_iteration (NULL, FALSE))
     ;
   g_source_remove (deadline);
+  if (desktop)
+    {
+      char byte;
+      /* No endpoint may survive closed, even while client is referenced. */
+      g_assert_cmpint (recv (pair[0], &byte, 1, MSG_DONTWAIT), ==, 0);
+      close (pair[0]);
+    }
   if (!g_str_equal (mode, "missing"))
     g_assert_cmpint (g_unlink (path), ==, 0);
   g_assert_cmpint (g_rmdir (dir), ==, 0);
@@ -120,7 +144,8 @@ int
 main (int argc, char **argv)
 {
   static const char *modes[] = { "exchange", "cancel", "queue", "version", "crash",
-                                 "eof", "invalid", "oversize", "partial", "timeout", "missing", "stubborn" };
+                                 "eof", "invalid", "oversize", "partial", "timeout", "missing", "stubborn",
+                                 "desktop", "desktop-version", "desktop-feature", "desktop-precancel" };
   g_test_init (&argc, &argv, NULL);
   g_assert_cmpint (argc, >=, 2);
   helper = argv[1];
