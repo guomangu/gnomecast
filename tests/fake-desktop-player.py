@@ -33,7 +33,10 @@ for line in sys.stdin:
              interface="test0", protocol=protocol, audio_only=False, location=locations[protocol]))
     elif req["op"] == "start":
         node = 73 if os.getenv("VIRTUAL") else 42
-        assert desktop and req["source"] == dict(kind="desktop", node=node, fill=os.getenv("WINDOW_MODE") == "fill")
+        audio = not os.getenv("MUTE_AUDIO")
+        assert req["source"].get("audio") is audio
+        assert desktop and req["source"] == dict(kind="desktop", node=node, audio=audio,
+                                                fill=os.getenv("WINDOW_MODE") == "fill")
         assert req["route"]["protocol"] == protocol
         assert req["route"]["device"] == "synthetic"
         session = dict(session=req["session"], generation=req["generation"])
