@@ -4,6 +4,12 @@
 set -euo pipefail
 module=$(realpath "${1:?prepared vendor module}")
 out=$(realpath -m "${2:?new output directory}")
+if [[ -n ${GND_MEDIA_FIXTURES:-} ]]; then
+  export GND_MEDIA_FIXTURES
+  GND_MEDIA_FIXTURES=$(realpath "$GND_MEDIA_FIXTURES")
+  test -s "$GND_MEDIA_FIXTURES/deux pistes.mkv"
+  test -s "$GND_MEDIA_FIXTURES/légendes.srt"
+fi
 mkdir "$out"
 export GOWORK=off GOENV=off GOTOOLCHAIN=local GOPROXY=off GOTELEMETRY=off
 export CGO_CFLAGS_ALLOW='^-fno-strict-overflow$'
@@ -25,6 +31,11 @@ for resolved in false true; do
       if [[ $helper == on ]]; then
         python3 tests/test-dlna.py "$build/gnd-go2tv"
         python3 tests/check-reuse.py "$build/gnd-go2tv"
+        # The private helper is identical across native flag combinations.
+        if [[ -n ${GND_MEDIA_FIXTURES:-} && $resolved == false && $daemon == false ]]; then
+          python3 tests/check-audio-selection.py "$build/gnd-go2tv" "$GND_MEDIA_FIXTURES"
+          python3 tests/check-audio-selection.py "$build/gnd-go2tv" "$GND_MEDIA_FIXTURES" --subtitles
+        fi
       fi
     done
   done
