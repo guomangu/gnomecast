@@ -41,7 +41,19 @@ check_attach (GstRTSPServer *server)
   return 0; /* Simulate a failed bind without opening a socket. */
 }
 
-#define nm_object_get_path(obj) ((void) sizeof (obj), "/synthetic/peer")
+static NMDevice *current_device;
+static NMWifiP2PPeer *current_peer;
+static const char *mock_peer_path;
+static const char *mock_peer_address;
+static GBytes *mock_peer_ies;
+
+#undef NM_IS_DEVICE_WIFI_P2P
+#define NM_IS_DEVICE_WIFI_P2P(device) ((device) != NULL)
+#define nm_object_get_path(obj) ((gpointer) (obj) == (gpointer) current_device ? "/synthetic/device" : mock_peer_path)
+#define nm_client_get_device_by_path(client, path) ((void) (path), current_device)
+#define nm_device_wifi_p2p_get_peer_by_path(dev, path) ((void) (path), current_peer)
+#define nm_wifi_p2p_peer_get_hw_address(peer) mock_peer_address
+#define nm_wifi_p2p_peer_get_wfd_ies(peer) mock_peer_ies
 #define nm_client_add_and_activate_connection2(client, profile, dev, path, options, cancel, cb, data) \
   G_STMT_START { check_profile (profile, options); attempt_free (data); (void) cb; } G_STMT_END
 #define nm_device_get_active_connection(dev) active_link
@@ -58,18 +70,38 @@ gchar *nd_uri_helpers_generate_uri (GHashTable *params) { g_assert_not_reached (
 GHashTable *nd_uri_helpers_parse_uri (gchar *uri) { g_assert_not_reached (); }
 
 static void
-exercise (void)
+prepare_peer (NdWFDP2PSink *sink, GBytes *ies)
 {
-  g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
-  g_autoptr(NdFirewalld) firewall = nd_firewalld_new ();
   sink->nm_client = g_object_new (G_TYPE_OBJECT, NULL);
   sink->nm_peer = g_object_new (G_TYPE_OBJECT, NULL);
   sink->nm_device = g_object_new (G_TYPE_OBJECT, NULL);
+  current_device = sink->nm_device;
+  current_peer = sink->nm_peer;
+  mock_peer_path = "/synthetic/peer";
+  mock_peer_address = "02:11:22:33:44:55";
+  mock_peer_ies = ies;
+  remember_peer (sink);
+}
+
+static void
+finish_firewall (NdWFDP2PSink *sink)
+{
+  g_autoptr(NdFirewalld) firewall = nd_firewalld_new ();
   sink->state = ND_SINK_STATE_ENSURE_FIREWALL;
   g_autoptr(GTask) task = g_task_new (firewall, NULL, firewall_ready, attempt_new (sink));
   g_task_return_boolean (task, TRUE);
   while (g_main_context_iteration (NULL, FALSE))
     ;
+}
+
+static void
+exercise (void)
+{
+  g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+  g_autoptr(GBytes) fire = g_bytes_new_static ("\x00\x11\x1c\x44\x00\x32", 6);
+  requested = attached = removed = 0;
+  prepare_peer (sink, fire);
+  finish_firewall (sink);
   g_assert_cmpuint (requested, ==, 1);
   g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
   active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
@@ -96,11 +128,72 @@ exercise (void)
   g_clear_pointer (&mock_addresses, g_ptr_array_unref);
 }
 
+static void
+test_stale_peer (void)
+{
+  g_autoptr(GBytes) receiver = g_bytes_new_static ("\x00\x00\x06\x00\x01\x1c\x44\x00\x32", 9);
+  g_autoptr(GBytes) source = g_bytes_new_static ("\x00\x00\x06\x00\x10\x1c\x44\x00\x32", 9);
+  g_autoptr(GBytes) truncated = g_bytes_new_static ("\x00\x00\x06\x00\x11", 5);
+  g_autoptr(GObject) replacement = g_object_new (G_TYPE_OBJECT, NULL);
+  requested = 0;
+  for (int i = 0; i < 9; i++)
+    {
+      g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+      prepare_peer (sink, receiver);
+      g_assert_true (peer_current (sink));
+      switch (i)
+        {
+        case 0: current_peer = NULL; break;
+        case 1: current_peer = (NMWifiP2PPeer *) replacement; break;
+        case 2: current_device = (NMDevice *) replacement; break;
+        case 3: mock_peer_address = "02:11:22:33:44:56"; break;
+        case 4: mock_peer_path = "/synthetic/reused"; break;
+        case 5: mock_peer_ies = NULL; break;
+        case 6: mock_peer_ies = source; break;
+        case 7: mock_peer_ies = truncated; break;
+        case 8: mock_peer_address = NULL; break;
+        }
+      finish_firewall (sink);
+      g_assert_cmpuint (requested, ==, 0);
+      g_assert_cmpint (sink->state, ==, ND_SINK_STATE_ERROR);
+      g_assert_cmpstr (sink->p2p_error, ==, "peer");
+      g_assert_null (sink->nm_ac);
+    }
+}
+
+static void
+test_link_loss (void)
+{
+  g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+  sink->nm_device = g_object_new (G_TYPE_OBJECT, NULL);
+  sink->state = ND_SINK_STATE_WAIT_P2P;
+  active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
+  g_autoptr(GObject) old = g_object_ref (G_OBJECT (active_link));
+  ac_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATING;
+  device_state = NM_DEVICE_STATE_CONFIG;
+  activation_changed (sink, NULL, old);
+  ac_state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATING;
+  activation_changed (sink, NULL, old);
+  g_autofree char *phase = NULL, *reason = NULL;
+  g_object_get (sink, "p2p-phase", &phase, "p2p-error", &reason, NULL);
+  g_assert_cmpstr (phase, ==, "config");
+  g_assert_cmpstr (reason, ==, "config-failed");
+  nd_sink_stop_stream (ND_SINK (sink));
+  sink->state = ND_SINK_STATE_WAIT_P2P;
+  active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
+  activation_changed (sink, NULL, old);
+  g_assert_true (sink->nm_ac == active_link);
+  g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
+  nd_sink_stop_stream (ND_SINK (sink));
+}
+
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
   g_test_add_func ("/p2p/profile", exercise);
+  g_test_add_func ("/p2p/stale-peer", test_stale_peer);
+  g_test_add_func ("/p2p/link-loss", test_link_loss);
   return g_test_run ();
 }

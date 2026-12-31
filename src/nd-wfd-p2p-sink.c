@@ -39,6 +39,10 @@ struct _NdWFDP2PSink
   NMDevice           *nm_device;
   NMWifiP2PPeer      *nm_peer;
   NMActiveConnection *nm_ac;
+  gboolean            observed_link;
+  char               *device_path;
+  char               *peer_path;
+  char               *peer_address;
 
   gchar              *uuid;
 
@@ -197,7 +201,7 @@ activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
 
   if (active == NM_ACTIVE_CONNECTION_STATE_DEACTIVATING ||
       active == NM_ACTIVE_CONNECTION_STATE_DEACTIVATED ||
-      (!waiting && current != self->nm_ac) ||
+      ((!waiting || self->observed_link) && current != self->nm_ac) ||
       (current == self->nm_ac && state == NM_DEVICE_STATE_FAILED))
     {
       const char *reason = "disconnected";
@@ -216,6 +220,7 @@ activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
   if (!waiting || current != self->nm_ac || self->server)
     return;
 
+  self->observed_link = TRUE;
   const char *phase = nd_wfd_p2p_phase_for_state (state);
   g_autofree char *address = NULL;
   if (state == NM_DEVICE_STATE_ACTIVATED)
@@ -320,7 +325,7 @@ nd_wfd_p2p_sink_get_property (GObject    *object,
       break;
 
     case PROP_P2P_PHASE:
-      g_value_set_string (value, sink->state == ND_SINK_STATE_WAIT_P2P ? sink->p2p_phase : NULL);
+      g_value_set_string (value, (sink->state == ND_SINK_STATE_WAIT_P2P || sink->state == ND_SINK_STATE_ERROR) ? sink->p2p_phase : NULL);
       break;
 
     case PROP_P2P_ERROR:
@@ -397,6 +402,9 @@ nd_wfd_p2p_sink_finalize (GObject *object)
   g_clear_object (&sink->nm_client);
   g_clear_object (&sink->nm_device);
   g_clear_object (&sink->nm_peer);
+  g_free (sink->device_path);
+  g_free (sink->peer_path);
+  g_free (sink->peer_address);
   g_clear_pointer (&sink->uuid, g_free);
 
   g_clear_object (&sink->missing_video_codec);
@@ -694,6 +702,68 @@ start_rtsp (NdWFDP2PSink *sink, const char *address)
   g_object_notify (G_OBJECT (sink), "state");
 }
 
+/* Device Information can arrive as the raw six-byte body (Fire TV)
+ * or inside the WFD subelement list. Availability changes during setup.
+ * Only the device role is relevant here: reject source-only endpoints. */
+static gboolean
+receiver_ies (GBytes *ies)
+{
+  if (!ies)
+    return FALSE;
+  gsize size;
+  const guint8 *data = g_bytes_get_data (ies, &size);
+  if (size == 6)
+    return (data[1] & 3) != 0;
+
+  gboolean found = FALSE;
+  while (size > 0)
+    {
+      if (size < 3)
+        return FALSE;
+      gsize len = ((gsize) data[1] << 8) | data[2];
+      if (len > size - 3)
+        return FALSE;
+      if (data[0] == 0)
+        {
+          if (found || len != 6 || (data[4] & 3) == 0)
+            return FALSE;
+          found = TRUE;
+        }
+      data += len + 3;
+      size -= len + 3;
+    }
+  return found;
+}
+
+static void
+remember_peer (NdWFDP2PSink *self)
+{
+  if (!self->nm_device || !self->nm_peer)
+    return;
+  self->device_path = g_strdup (nm_object_get_path ((NMObject *) self->nm_device));
+  self->peer_path = g_strdup (nm_object_get_path ((NMObject *) self->nm_peer));
+  self->peer_address = g_strdup (nm_wifi_p2p_peer_get_hw_address (self->nm_peer));
+}
+
+static gboolean
+peer_current (NdWFDP2PSink *self)
+{
+  if (!self->nm_client || !self->nm_device || !self->nm_peer ||
+      !self->device_path || !self->peer_path || !self->peer_address ||
+      !g_variant_is_object_path (self->device_path) || !g_variant_is_object_path (self->peer_path) ||
+      !NM_IS_DEVICE_WIFI_P2P (self->nm_device) ||
+      g_strcmp0 (self->device_path, nm_object_get_path ((NMObject *) self->nm_device)) ||
+      g_strcmp0 (self->peer_path, nm_object_get_path ((NMObject *) self->nm_peer)) ||
+      nm_client_get_device_by_path (self->nm_client, self->device_path) != self->nm_device ||
+      nm_device_wifi_p2p_get_peer_by_path ((NMDeviceWifiP2P *) self->nm_device, self->peer_path) != self->nm_peer)
+    return FALSE;
+
+  const char *address = nm_wifi_p2p_peer_get_hw_address (self->nm_peer);
+  return address && nm_utils_hwaddr_valid (self->peer_address, 6) &&
+         g_ascii_strcasecmp (self->peer_address, address) == 0 &&
+         receiver_ies (nm_wifi_p2p_peer_get_wfd_ies (self->nm_peer));
+}
+
 static void
 firewall_ready (GObject      *source_object,
                 GAsyncResult *res,
@@ -754,16 +824,6 @@ firewall_ready (GObject      *source_object,
   g_object_notify (G_OBJECT (self), "state");
   if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
     return;
-  if (!self->nm_client || !self->nm_device || !self->nm_peer ||
-      !nm_object_get_path (NM_OBJECT (self->nm_peer)))
-    {
-      nd_wfd_p2p_sink_sink_stop_stream_int (self);
-      self->p2p_error = "peer";
-      self->state = ND_SINK_STATE_ERROR;
-      g_object_notify (G_OBJECT (self), "state");
-      return;
-    }
-
   builder = g_variant_builder_new (G_VARIANT_TYPE_VARDICT);
   g_variant_builder_add (builder, "{sv}", "bind-activation", g_variant_new_string ("dbus-client"));
   g_variant_builder_add (builder, "{sv}", "persist", g_variant_new_string ("volatile"));
@@ -807,10 +867,17 @@ firewall_ready (GObject      *source_object,
                 NM_SETTING_IP_CONFIG_MAY_FAIL, TRUE,
                 NULL);
 
+  /* The portal and firewall checks may have outlived a discovery cycle.
+   * Never substitute an object reusing an earlier D-Bus path. */
+  if (!peer_current (self))
+    {
+      activation_failed (self, "peer");
+      return;
+    }
   nm_client_add_and_activate_connection2 (self->nm_client,
                                           connection,
                                           self->nm_device,
-                                          nm_object_get_path (NM_OBJECT (self->nm_peer)),
+                                          self->peer_path,
                                           options,
                                           /* Keep the reply so a late activation can be
                                            * deactivated by its own object, not by device. */
@@ -835,6 +902,7 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
 
   self->economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
   self->p2p_error = NULL;
+  self->p2p_phase = NULL;
   self->state = ND_SINK_STATE_ENSURE_FIREWALL;
   g_object_notify (G_OBJECT (self), "missing-firewall-zone");
   if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))
@@ -858,6 +926,7 @@ nd_wfd_p2p_sink_sink_stop_stream_int (NdWFDP2PSink *self)
   if (self->stopping)
     return;
   self->stopping = TRUE;
+  self->observed_link = FALSE;
   g_autoptr(GCancellable) old = g_steal_pointer (&self->cancellable);
   self->cancellable = g_cancellable_new ();
   g_cancellable_cancel (old);
@@ -961,11 +1030,13 @@ nd_wfd_p2p_sink_get_peer (NdWFDP2PSink * sink)
 NdWFDP2PSink *
 nd_wfd_p2p_sink_new (NMClient *client, NMDevice *device, NMWifiP2PPeer * peer)
 {
-  return g_object_new (ND_TYPE_WFD_P2P_SINK,
+  NdWFDP2PSink *self = g_object_new (ND_TYPE_WFD_P2P_SINK,
                        "client", client,
                        "device", device,
                        "peer", peer,
                        NULL);
+  remember_peer (self);
+  return self;
 }
 
 /**
