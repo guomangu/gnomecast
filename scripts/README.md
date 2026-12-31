@@ -17,3 +17,12 @@ attendues. Il ignore les modifications locales et la branche active.
 Un code non nul indique une erreur. Pour tester le refus d'un dépôt incorrect,
 remplacer le chemin Go2TV par `.` dans un clone GND sans objets Go2TV.
 
+## Préparation du moteur
+
+Avec Python 3.12 ou ultérieur, lancer depuis la racine
+`python3 scripts/prepare-go2tv.py /chemin/vers/go2tv /chemin/neuf/module`.
+Le parent de la destination doit exister. Le script vérifie hors ligne
+l’archive de Go2TV avant extraction et ajoute les fichiers Go de
+`engine/cmd/gnd-go2tv` au module. Conserver ce dossier généré hors du dépôt.
+Les dépendances et la chaîne Go doivent être fournies séparément pour
+compiler hors ligne. Une deuxième exécution sur le même dossier doit échouer.
