@@ -9,7 +9,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ORIGINAL = "67ce3f4c9223da41336d521b8d03dea5d32de3f1fc4f6c3429abeaa3e5d078f8"
-PATCHED = "9fc12b2a786e6b6ea7964a46bf601c7b4133480cbbf4dce87e1b0df4c5f21a29"
+PATCHED = "b6993c5211c7f6bc0dbb39457b992518988e05e62bc29eb679bfc43727b8401d"
 
 
 def transform(data):
@@ -22,7 +22,7 @@ def transform(data):
     text = text[:begin] + '''\tif options.StreamIndex != 0 {
 \t\treturn nil, ErrInvalidOptions
 \t}
-\tfd, node, err := takeRemote()
+\tfd, node, gate, err := takeRemote()
 \tif err != nil {
 \t\treturn nil, err
 \t}
@@ -33,6 +33,7 @@ def transform(data):
     text = text.replace('\t\tselected.Size[0],\n\t\tselected.Size[1],', '\t\t0,\n\t\t0,')
     text = text.replace('\n\t\tsess:   sess,', '').replace('\tcleanupSession = false\n', '')
     text = text.replace('\treader := &linuxReadCloser{', '\tsetMonitor(audioReader != nil)\n\treader := &linuxReadCloser{')
+    text = text.replace("pipewire.NewStream(fd, node, 0, 0)", "pipewire.NewWindowStream(fd, node, 0, 0, gate)")
     return text.encode()
 
 
@@ -110,7 +111,14 @@ def apply(module, check):
         pw = pw.replace('case packedRows &&', 'case outW != w || outH != h:\n\t\t\tbuf = make([]byte,n)\n\t\t\tResizeWindow(buf,outW,outH,src,w,h,pitch,in.swapRB,FillWindow.Load())\n\t\tcase packedRows &&', 1)
         pw = pw.replace('stride C.int32_t) {', 'stride C.int32_t, crop *C.struct_spa_meta_region) {', 1)
         pw = pw.replace('s.enqueueFrame(data, size, stride)', 's.enqueueFrame(data, size, stride, crop)')
-    if hashlib.sha256(pw.encode()).hexdigest() != "29055afabe1dae9f946fb25ba46bfc640a01564594452a7bc8c1cc0adf015e53":
+        pw = pw.replace('frameCh chan []byte', 'gate *WindowGate\n\tframeCh chan []byte', 1)
+        pw = pw.replace('func NewStream(fd int, nodeID uint32, width, height uint32) (*Stream, error) {', 'func NewStream(fd int, nodeID uint32, width, height uint32) (*Stream, error) {\n\treturn NewWindowStream(fd,nodeID,width,height,nil)\n}\n\nfunc NewWindowStream(fd int, nodeID uint32, width, height uint32, gate *WindowGate) (*Stream, error) {', 1)
+        pw = pw.replace('kind:      "video",', 'kind:      "video",\n\t\tgate:      gate,', 1)
+        pw = pw.replace('func (s *Stream) Stop() {', 'func (s *Stream) Stop() {\n\ts.gate.Stop()', 1)
+        pw = pw.replace('src, w, h, pitch := WindowRegion', 'regionKey := [4]int{x,y,cw,ch}\n\t\tif cw == 0 && ch == 0 { regionKey[2],regionKey[3] = int(in.width),int(in.height) }\n\t\ts.gate.change(regionKey)\n\t\tsrc, w, h, pitch := WindowRegion', 1)
+        pw = pw.replace('\n\t} else {\n\t\tbuf = make([]byte, int(size))', '\n\t\tif s.gate != nil { s.gate.Push(regionKey,buf,s.publishFrame); return }\n\t} else {\n\t\tbuf = make([]byte, int(size))', 1)
+        pw = pw.replace('\n\ts.frameMu.RLock()', '\n\ts.publishFrame(buf)\n}\n\nfunc (s *Stream) publishFrame(buf []byte) {\n\ts.frameMu.RLock()', 1)
+    if hashlib.sha256(pw.encode()).hexdigest() != "05d5d5c23834296f7880d5c915872e7849fcb4781b29f65aa8862820d5686c9f":
         raise SystemExit("Unknown PipeWire input. Regenerate vendor.")
     region = (files / "window.go.in").read_bytes()
     if window.exists() and window.read_bytes() != region:

@@ -4,9 +4,9 @@ package capture
 
 import (
 	"errors"
+	"go2tv.app/screencast/internal/pipewire"
 	"sync"
 	"syscall"
-	"go2tv.app/screencast/internal/pipewire"
 )
 
 type remote struct {
@@ -15,6 +15,7 @@ type remote struct {
 	consumed bool
 	monitor  bool
 	fill     bool
+	gate     *pipewire.WindowGate
 }
 
 var binding struct {
@@ -44,6 +45,10 @@ func DesktopFilter(base string) string {
 
 // BindPortalWithFit scopes the requested framing to this grant.
 func BindPortalWithFit(fd int, node uint32, fill bool) (release func(), err error) {
+	return BindPortalWithWindow(fd, node, fill, false)
+}
+
+func BindPortalWithWindow(fd int, node uint32, fill, window bool) (func(), error) {
 	if fd < 3 || node == 0 || node == ^uint32(0) {
 		return nil, ErrInvalidOptions
 	}
@@ -65,12 +70,16 @@ func BindPortalWithFit(fd int, node uint32, fill bool) (release func(), err erro
 	}
 	syscall.CloseOnExec(fd)
 	r := &remote{fd: fd, node: node, fill: fill}
+	if window {
+		r.gate = &pipewire.WindowGate{}
+	}
 	binding.current = r
 	pipewire.FillWindow.Store(fill)
 	return func() {
 		binding.Lock()
 		defer binding.Unlock()
 		if binding.current == r {
+			r.gate.Stop()
 			binding.current = nil
 			pipewire.FillWindow.Store(false)
 			if !r.consumed {
@@ -80,15 +89,15 @@ func BindPortalWithFit(fd int, node uint32, fill bool) (release func(), err erro
 	}, nil
 }
 
-func takeRemote() (int, uint32, error) {
+func takeRemote() (int, uint32, *pipewire.WindowGate, error) {
 	binding.Lock()
 	defer binding.Unlock()
 	r := binding.current
 	if r == nil || r.consumed {
-		return -1, 0, ErrNoStreams
+		return -1, 0, nil, ErrNoStreams
 	}
 	r.consumed = true
-	return r.fd, r.node, nil
+	return r.fd, r.node, r.gate, nil
 }
 
 func setMonitor(active bool) {

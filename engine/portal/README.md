@@ -11,3 +11,5 @@ Le script vérifie aussi le plan d’encodage par empreinte. Si FFmpeg annonce l
 `BindPortalWithFit(fd, node, true)` active le recadrage central 16/9 avant la limitation à 1080p. Après redimensionnement, ResizeWindow et le filtre FFmpeg utilisent la même origine entière, arrondie vers le bas pour une marge impaire. Le script vérifie également prepare.go.
 
 window.go.in est copié dans le paquet PipeWire du module préparé. Il limite les pixels aux coordonnées VideoCrop et réadapte la fenêtre redimensionnée au format fixé au démarrage.
+
+Seul `BindPortalWithWindow(fd, node, fill, true)` active le filtrage des éclairs noirs. Après une image visible, WindowGate attend 120 ms avant de transmettre une trame entièrement noire. Une image visible arrivée entre-temps annule cette attente. Une trame noire isolée est publiée par minuteur. Le premier noir, même après changement de cadrage, et toute image comportant un canal RVB non nul passent immédiatement. Le filtre ne conserve aucune image visible et cesse de publier à la révocation ou à l’arrêt. `TestWindowBlackGate` utilise des pixels synthétiques.

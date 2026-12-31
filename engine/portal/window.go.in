@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 package pipewire
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+	"time"
+)
 
 // The private engine has a single live portal grant per process.
 var FillWindow atomic.Bool
@@ -55,4 +59,99 @@ func ResizeWindow(dst []byte, dw, dh int, src []byte, w, h, pitch int, swap, fil
 			}
 		}
 	}
+}
+
+// WindowGate belongs to a single portal grant. Only the first packed black
+// frame is retained, never a previous image or borrowed PipeWire memory.
+type WindowGate struct {
+	mu               sync.Mutex
+	crop             [4]int
+	visible, stopped bool
+	timer            *time.Timer
+	until            time.Time
+	pending          []byte
+}
+
+func (g *WindowGate) reset() {
+	if g.timer != nil {
+		g.timer.Stop()
+		g.timer = nil
+	}
+	g.pending = nil
+	g.visible = false
+}
+
+func (g *WindowGate) Stop() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stopped = true
+	g.reset()
+}
+
+func (g *WindowGate) change(crop [4]int) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.crop != crop {
+		g.reset()
+		g.crop = crop
+	}
+}
+
+func blackBGRA(frame []byte) bool {
+	if len(frame) == 0 || len(frame)%4 != 0 {
+		return false
+	}
+	for i := 0; i < len(frame); i += 4 {
+		if frame[i]|frame[i+1]|frame[i+2] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Push serializes timer expiry with frame submission and revocation. The
+// publisher must be non-blocking and must not re-enter the gate.
+func (g *WindowGate) Push(crop [4]int, frame []byte, publish func([]byte)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stopped {
+		return
+	}
+	if g.crop != crop {
+		g.reset()
+		g.crop = crop
+	}
+	if g.timer != nil && !time.Now().Before(g.until) {
+		publish(g.pending)
+		g.reset()
+	}
+	black := blackBGRA(frame)
+	if !black || !g.visible {
+		g.reset()
+		g.visible = !black
+		publish(frame)
+		return
+	}
+	if g.timer != nil {
+		return
+	}
+	const hold = 120 * time.Millisecond
+	g.pending = frame
+	g.until = time.Now().Add(hold)
+	var timer *time.Timer
+	timer = time.AfterFunc(hold, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.timer == timer {
+			publish(g.pending)
+			g.reset()
+		}
+	})
+	g.timer = timer
 }
