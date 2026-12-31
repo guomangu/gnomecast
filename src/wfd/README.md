@@ -6,7 +6,7 @@ Une source vidéo révoquée, un élément indisponible ou un échec de liaison 
 
 La vidéo issue du pont appsrc passe par videorate avant la mise à l’échelle et le filtre négocié. La capture du bureau et la mire gardent leur chemin direct. Le test `scripts/check-file-rtsp.sh HEAD` valide le profil RTSP local, sans négociation P2P ou MICE.
 
-Le remplissage d’une fenêtre ajoute aspectratiocrop avant videoscale. Le recadrage centré démarre en 16:9 puis suit la résolution négociée. Si ce plugin est absent, la fenêtre reste entière. Le test /wfd/fill contrôle le pipeline avec et sans marquage.
+Le remplissage d’une fenêtre ajoute aspectratiocrop avant videoscale. Le recadrage centré démarre en 16:9 puis suit la résolution négociée. Si ce plugin est absent, la fenêtre reste entière. Les pixels de sortie sont carrés. Les bandes préservent les proportions en mode entier. Le remplissage désactive les bandes seulement quand le filtre de recadrage est présent. Le test `/wfd/fill` mesure le rendu après trois changements de taille.
 
 Le serveur garde RESET pour négocier les pistes après DESCRIBE, puis maintient le pipeline en pause pour préserver l’horloge lors de PAUSE et PLAY. Le multiplexeur dispose de 150 ms pour annoncer ensemble les deux pistes. À chaque PLAY, le client demande une image clé à l’encodeur compatible. La distance maximale entre images clés correspond à une demi-seconde à cadence nominale. Le parseur répète SPS et PPS pour chaque IDR. Cette distance ne garantit pas un délai de décodage sous charge.
 
