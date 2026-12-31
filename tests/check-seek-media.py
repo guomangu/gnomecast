@@ -23,38 +23,48 @@ for kind in ("audio", "video"):
     gaps = [b - a for a, b in zip(times, times[1:])]
     assert min(gaps) >= 0 and max(gaps) < .5, (kind, min(gaps), max(gaps))
 
-pixels = decode("-an", "-vf", "fps=10,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo")
+frames = json.loads(subprocess.check_output([
+    "ffprobe", "-v", "error", "-show_frames",
+    "-show_entries", "frame=media_type,pts_time,key_frame,nb_samples", "-of", "json", source
+], timeout=30))["frames"]
+images = [f for f in frames if f["media_type"] == "video"]
+sound = [f for f in frames if f["media_type"] == "audio"]
+pixels = decode("-an", "-vf", "scale=1:1", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo")
 colors = [r - b for r, _, b in zip(pixels[::3], pixels[1::3], pixels[2::3])]
-assert all(c < -80 for c in colors[6:15]), colors
+assert len(colors) == len(images)
+assert all(c < -80 for c in colors[18:45]), colors
 video = next(i for i, c in enumerate(colors) if c > 80)
-assert 18 <= video <= 45, colors
+assert 54 <= video <= 135, colors
 reverse = sys.argv[2:] == ["reverse"]
 transitions = [video]
 if reverse:
     for sign in (-1, 1):
         transitions.append(next(i for i, c in enumerate(colors)
-                                if i > transitions[-1] + 6 and sign * c > 80))
-
-video_packets = [p for p in packets if p["codec_type"] == "video" and "dts_time" in p]
-first_dts = float(video_packets[0]["dts_time"])
-keys = [float(p["dts_time"]) - first_dts for p in video_packets if "K" in p["flags"]]
-for index, start in enumerate(transitions):
-    end = transitions[index + 1] if index + 1 < len(transitions) else len(colors)
-    assert end - start > 7
-    sign = 1 if index % 2 == 0 else -1
-    assert all(sign * c > 80 for c in colors[start + 2:end - 2]), colors
-    assert any(abs(t - start / 10) <= .2 for t in keys), (start, keys)
+                                if i > transitions[-1] + 18 and sign * c > 80))
 
 pcm = array("h", decode("-vn", "-ac", "1", "-ar", "48000", "-f", "s16le"))
 tones = []
-for start in range(0, len(pcm) - 4799, 4800):
-    block = pcm[start:start + 4800]
-    tones.append(sum(a < 0 <= b for a, b in zip(block, block[1:])))
-assert all(40 <= n <= 48 for n in tones[6:15]), tones
+offset = 0
+for frame in sound:
+    size = int(frame["nb_samples"])
+    block = pcm[offset:offset + size]
+    offset += size
+    hz = sum(a < 0 <= b for a, b in zip(block, block[1:])) * 48000 / size
+    tones.append((float(frame["pts_time"]), hz))
+assert offset == len(pcm)
+assert all(abs(hz - 440) < 60 for _, hz in tones[25:65]), tones[:65]
 for index, start in enumerate(transitions):
-    end = transitions[index + 1] if index + 1 < len(transitions) else len(tones)
-    target = 88 if index % 2 == 0 else 44
-    audio = next(i for i, n in enumerate(tones) if i >= start - 4 and abs(n - target) <= 4)
-    assert abs(start - audio) <= 3 and end - audio >= 6, tones
-    assert all(abs(n - target) <= 4 for n in tones[audio + 2:end - 3]), tones
-    print(f"PASS jump in received video at {start / 10}s, audio at {audio / 10}s, continuous DTS")
+    end = transitions[index + 1] if index + 1 < len(transitions) else len(colors)
+    assert end - start > 21
+    sign = 1 if index % 2 == 0 else -1
+    assert all(sign * c > 80 for c in colors[start + 2:end - 2]), colors
+    assert any(f["key_frame"] for f in images[start - 2:start + 3]), start
+    target = 880 if index % 2 == 0 else 440
+    stamp = float(images[start]["pts_time"])
+    until = float(images[end - 1]["pts_time"])
+    audio = next(t for t, hz in tones if t > stamp - .4 and abs(hz - target) < 60)
+    print(f"Jump {index + 1}: video {stamp:.3f}s, audio {audio:.3f}s, delta {(stamp-audio)*1000:.0f} ms")
+    assert abs(stamp - audio) < .25
+    stable = [hz for t, hz in tones if stamp + .25 <= t < until - .25]
+    assert stable and all(abs(hz - target) < 60 for hz in stable), stable
+print("PASS decoded jumps with keyframes and continuous DTS")
