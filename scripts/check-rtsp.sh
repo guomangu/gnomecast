@@ -28,11 +28,9 @@ dbus-run-session -- bash -ec '
   sleep 1
   xdotool mousemove --window "$window" 160 146 click 1
   sleep 2
-  # Stop on complete access units even when the UDP capture ends mid-PES.
+  # Save the original transport stream without rewriting its timestamps.
   timeout -s INT 9 gst-launch-1.0 -e -q rtspsrc location=rtsp://127.0.0.1:7236/wfd1.0 \
-    protocols=udp latency=150 ! rtpmp2tdepay ! tsdemux name=demux \
-    demux. ! queue ! h264parse ! mux. demux. ! queue ! aacparse ! mux. \
-    mpegtsmux name=mux ! filesink location=/out/pattern.ts || test $? = 124
+    protocols=udp latency=150 ! rtpmp2tdepay ! filesink location=/out/pattern.ts || test $? = 124
   kill -0 "$app"
   sleep 1
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")
@@ -41,5 +39,16 @@ dbus-run-session -- bash -ec '
   wait "$app"
 '
 INNER
-ffprobe -v error -count_packets -show_entries stream=codec_name,width,height,duration,nb_read_packets -of csv=p=0 "$tmp/out/pattern.ts"
-ffmpeg -v error -xerror -i "$tmp/out/pattern.ts" -map 0:v:0 -map 0:a:0 -f null -
+# The timer can cut the final UDP packet mid-frame. Require at least six
+# seconds of both streams, and strictly decode the first five seconds.
+ffprobe -v error -count_packets -show_entries stream=codec_type,codec_name,width,height,duration,nb_read_packets -of json "$tmp/out/pattern.ts" |
+python3 -c '
+import json,sys
+streams={s["codec_type"]:s for s in json.load(sys.stdin)["streams"]}
+for kind, codec in [("audio","aac"),("video","h264")]:
+    stream=streams[kind]
+    print(stream)
+    if stream["codec_name"] != codec or not float(stream["duration"]) >= 6 or int(stream["nb_read_packets"]) < 90:
+        raise SystemExit("short or incorrect RTSP stream")
+'
+ffmpeg -v error -xerror -t 5 -i "$tmp/out/pattern.ts" -map 0:v:0 -map 0:a:0 -f null -
