@@ -19,6 +19,250 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1)\n"
 "X-Generator: Gtranslator 3.36.0\n"
 
+#, c-format
+msgid "GStreamer MPEG Transport Stream muxer (%s)"
+msgstr "Multiplexeur de flux de transport MPEG de GStreamer (%s)"
+
+msgid "The media service did not respond in time."
+msgstr "Le service multimédia n’a pas répondu à temps."
+
+msgid "The media request could not be sent."
+msgstr "Impossible d’envoyer la demande de lecture."
+
+msgid "The media service disconnected."
+msgstr "Le service multimédia s’est déconnecté."
+
+msgid "Conversion failed. Check FFmpeg and available disk space."
+msgstr "La conversion a échoué. Vérifiez FFmpeg et l’espace disque disponible."
+
+msgid "Pairing failed. Check the code on your receiver."
+msgstr "L’appairage a échoué. Vérifiez le code affiché sur le récepteur."
+
+msgid "The receiver or media format is not supported."
+msgstr "Le récepteur ou le format du média n’est pas pris en charge."
+
+msgid "The receiver cannot reach the file on this network."
+msgstr "Le récepteur ne peut pas accéder au fichier sur ce réseau."
+
+msgid ""
+"Could not play this file. Check the receiver, network and available space "
+"for conversion."
+msgstr ""
+"Lecture impossible. Vérifiez le récepteur, le réseau et l’espace disponible "
+"pour la conversion."
+
+msgid "Choose a local file with a UTF-8 path."
+msgstr "Choisissez un fichier local dont le chemin est en UTF‑8."
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Miracast · File"
+msgstr "Miracast · Fichier"
+
+msgid "Miracast playback failed"
+msgstr "Échec de la lecture Miracast"
+
+msgid "_Close"
+msgstr "_Fermer"
+
+msgid "The media stream could not be decoded or sent."
+msgstr "Impossible de décoder ou d’envoyer le flux multimédia."
+
+msgid "Resume"
+msgstr "Reprendre"
+
+msgid "Paused"
+msgstr "En pause"
+
+msgid "The receiver is no longer available."
+msgstr "Le récepteur n’est plus disponible."
+
+msgid "Cannot open this file. Check access permissions and installed decoders."
+msgstr ""
+"Impossible d’ouvrir ce fichier. Vérifiez les droits d’accès et les décodeurs "
+"installés."
+
+msgid "Screen sharing stopped"
+msgstr "Partage d’écran arrêté"
+
+msgid "The screen sharing session was closed."
+msgstr "La session de partage d’écran a été fermée."
+
+msgid "No screen or window was shared."
+msgstr "Aucun écran ni aucune fenêtre n’a été partagé."
+
+msgid "The screen sharing portal could not create a session."
+msgstr "Le portail de partage d’écran n’a pas pu créer de session."
+
+msgid "Choose a local file before selecting a receiver."
+msgstr "Choisissez un fichier local avant de sélectionner un récepteur."
+
+msgid "Select a native device to share your desktop."
+msgstr "Sélectionnez un appareil natif pour partager votre bureau."
+
+msgid "This file has no accessible local UTF-8 path."
+msgstr "Ce fichier n’a pas de chemin local accessible en UTF‑8."
+
+msgid "Pair with AirPlay"
+msgstr "Appairage AirPlay"
+
+msgid ""
+"Enter the four-digit code shown on the receiver. Pairing keys stay in memory "
+"until you forget them or close the window."
+msgstr ""
+"Saisissez le code à quatre chiffres affiché sur le récepteur. Les clés "
+"restent en mémoire jusqu’à l’oubli de l’appairage ou la fermeture de la "
+"fenêtre."
+
+msgid "Pair"
+msgstr "Appairer"
+
+msgid "Checking and preparing media…"
+msgstr "Vérification et préparation du média…"
+
+msgid "Stopping playback…"
+msgstr "Arrêt de la lecture…"
+
+msgid "Media service error"
+msgstr "Erreur du service multimédia"
+
+msgid "AirPlay pairings cleared from memory."
+msgstr "Les appairages AirPlay ont été effacés de la mémoire."
+
+msgid "This receiver only supports audio."
+msgstr "Ce récepteur ne prend en charge que le son."
+
+msgid "Desktop sharing is not available through this Go2TV route."
+msgstr "Ce mode de diffusion Go2TV ne permet pas de partager le bureau."
+
+msgid "Unavailable"
+msgstr "Indisponible"
+
+msgid "Show Go2TV compatibility"
+msgstr "Afficher la compatibilité Go2TV"
+
+msgid "Test pattern"
+msgstr "Mire"
+
+msgid "Desktop"
+msgstr "Bureau"
+
+msgid "GND · File"
+msgstr "GND · Fichier"
+
+msgid "Go2TV · File"
+msgstr "Go2TV · Fichier"
+
+msgid "File playback unavailable"
+msgstr "Lecture de fichiers indisponible"
+
+msgid "Audio only"
+msgstr "Audio seul"
+
+msgid "File"
+msgstr "Fichier"
+
+msgid "Desktop unavailable"
+msgstr "Bureau indisponible"
+
+msgid "Device discovery active"
+msgstr "Recherche d’appareils en cours"
+
+msgid "Go2TV discovery unavailable on this interface."
+msgstr "La détection Go2TV est indisponible sur cette interface."
+
+msgid "Go2TV unavailable. Showing native devices only."
+msgstr "Go2TV est indisponible. Seuls les appareils natifs sont affichés."
+
+msgid "Looking for devices…"
+msgstr "Recherche d’appareils…"
+
+msgid "All interfaces"
+msgstr "Toutes les interfaces"
+
+msgid "The test requires an absolute file path."
+msgstr "Le test nécessite un chemin de fichier absolu."
+
+msgid "Checking media…"
+msgstr "Vérification du média…"
+
+msgid "Available Devices"
+msgstr "Appareils disponibles"
+
+msgid "Choose File…"
+msgstr "Choisir un fichier…"
+
+msgid ""
+"Cast and AirPlay may create a private converted copy, removed when playback "
+"stops."
+msgstr ""
+"Cast et AirPlay peuvent créer une copie convertie privée. Elle sera "
+"supprimée à l’arrêt de la lecture."
+
+msgid "Miracast photo duration (s)"
+msgstr "Durée des photos Miracast (s)"
+
+msgid "Forget AirPlay Pairings"
+msgstr "Oublier les appairages AirPlay"
+
+msgid "Search devices"
+msgstr "Rechercher un appareil"
+
+msgid "Network interface"
+msgstr "Interface réseau"
+
+msgid "Refresh devices"
+msgstr "Actualiser la liste des appareils"
+
+#, c-format
+msgid "GStreamer VA H264 video encoder (%s)"
+msgstr "Encodeur vidéo GStreamer VA H.264 (%s)"
+
+#, c-format
+msgid "GStreamer On2 VP8 video encoder (%s)"
+msgstr "Encodeur vidéo GStreamer On2 VP8 (%s)"
+
+#, c-format
+msgid "GStreamer On2 VP9 video encoder (%s)"
+msgstr "Encodeur vidéo GStreamer On2 VP9 (%s)"
+
+#, c-format
+msgid "GStreamer Vorbis audio encoder (%s)"
+msgstr "Encodeur audio GStreamer Vorbis (%s)"
+
+#, c-format
+msgid "GStreamer Opus audio encoder (%s)"
+msgstr "Encodeur audio GStreamer Opus (%s)"
+
+#, c-format
+msgid "GStreamer WebM muxer (%s)"
+msgstr "Multiplexeur GStreamer WebM (%s)"
+
+#, c-format
+msgid "GStreamer Matroska muxer (%s)"
+msgstr "Multiplexeur GStreamer Matroska (%s)"
+
+msgid "Network Displays"
+msgstr "Écrans réseau"
+
+msgid "No Wi‑Fi P2P Adapter Found"
+msgstr "Aucun adaptateur Wi‑Fi P2P détecté"
+
+msgid ""
+"One of the following codec plugins is required for audio support.\n"
+"Clicking will start the installation process."
+msgstr ""
+"La lecture audio nécessite l’un des modules suivants.\n"
+"Cliquez sur un module pour lancer son installation."
+
+msgid ""
+"One of the following codec plugins is required for video support.\n"
+"Clicking will start the installation process."
+msgstr ""
+"La lecture vidéo nécessite l’un des modules suivants.\n"
+"Cliquez sur un module pour lancer son installation."
+
 #: data/org.gnome.NetworkDisplays.desktop.in:2
 #: data/org.gnome.NetworkDisplays.appdata.xml.in:7 src/app/main.c:68
 msgid "GNOME Network Displays"
@@ -52,25 +296,10 @@ msgstr "Encodeur vidéo GStreamer OpenH264 (%s)"
 msgid "GStreamer x264 video encoder (%s)"
 msgstr "Encodeur vidéo GStreamer x264 (%s)"
 
-#: src/app/nd-codec-install.c:64
-#, fuzzy, c-format
-msgid "GStreamer VA H264 video encoder (%s)"
-msgstr "Encodeur vidéo GStreamer VA-API H264 (%s)"
-
 #: src/app/nd-codec-install.c:66
 #, c-format
 msgid "GStreamer VA-API H264 video encoder (%s)"
 msgstr "Encodeur vidéo GStreamer VA-API H264 (%s)"
-
-#: src/app/nd-codec-install.c:68
-#, fuzzy, c-format
-msgid "GStreamer On2 VP8 video encoder (%s)"
-msgstr "Encodeur vidéo GStreamer OpenH264 (%s)"
-
-#: src/app/nd-codec-install.c:70
-#, fuzzy, c-format
-msgid "GStreamer On2 VP9 video encoder (%s)"
-msgstr "Encodeur vidéo GStreamer OpenH264 (%s)"
 
 #: src/app/nd-codec-install.c:73
 #, c-format
@@ -86,31 +315,6 @@ msgstr "Encodeur audio GStreamer libav AAC (%s)"
 #, c-format
 msgid "GStreamer Free AAC audio encoder (%s)"
 msgstr "Encodeur audio AAC Libre GStreamer (%s)"
-
-#: src/app/nd-codec-install.c:79
-#, fuzzy, c-format
-msgid "GStreamer Vorbis audio encoder (%s)"
-msgstr "Encodeur audio AAC Libre GStreamer (%s)"
-
-#: src/app/nd-codec-install.c:81
-#, fuzzy, c-format
-msgid "GStreamer Opus audio encoder (%s)"
-msgstr "Encodeur audio GStreamer FDK AAC (%s)"
-
-#: src/app/nd-codec-install.c:84
-#, fuzzy, c-format
-msgid "GStreamer WebM muxer (%s)"
-msgstr "Encodeur vidéo GStreamer x264 (%s)"
-
-#: src/app/nd-codec-install.c:86
-#, fuzzy, c-format
-msgid "GStreamer Matroska muxer (%s)"
-msgstr "Encodeur audio GStreamer FDK AAC (%s)"
-
-#: src/app/nd-codec-install.c:88
-#, c-format
-msgid "GStreamer MPEG Transport Stream muxer (%s)"
-msgstr ""
 
 #: src/app/nd-codec-install.c:90
 #, c-format
@@ -137,16 +341,6 @@ msgstr "Établissement de la connexion avec le récepteur"
 #: src/app/nd-window.c:254
 msgid "Starting to stream"
 msgstr "Démarrage de la diffusion"
-
-#: src/nd-window.ui:6
-#, fuzzy
-msgid "Network Displays"
-msgstr "Affichages Réseau GNOME"
-
-#: src/nd-window.ui:28
-#, fuzzy
-msgid "No Wi‑Fi P2P Adapter Found"
-msgstr "Aucun adaptateur Wi‑Fi P2P trouvé"
 
 #: src/nd-window.ui:29
 msgid ""
@@ -181,26 +375,6 @@ msgstr "Erreur"
 #: src/nd-window.ui:299
 msgid "Return"
 msgstr "Retour"
-
-#: src/nd-window.ui:308
-#, fuzzy
-msgid ""
-"One of the following codec plugins is required for audio support.\n"
-"Clicking will start the installation process."
-msgstr ""
-"L'un des plugins de codec audio suivants est requis pour la prise en charge "
-"audio.\n"
-"Cliquez sur pour démarrer le processus d'installation."
-
-#: src/nd-window.ui:314
-#, fuzzy
-msgid ""
-"One of the following codec plugins is required for video support.\n"
-"Clicking will start the installation process."
-msgstr ""
-"L'un des plugins de codec audio suivants est requis pour la prise en charge "
-"audio.\n"
-"Cliquez sur pour démarrer le processus d'installation."
 
 #: src/nd-window.ui:327
 msgid ""
