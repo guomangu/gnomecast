@@ -16,6 +16,8 @@ struct _NdFilePlayer
   gint64 generation;
   gint64 sequence;
   guint timer;
+  guint port;
+  guint phase;
   guint32 node;
   gboolean desktop;
   gboolean ready;
@@ -26,6 +28,7 @@ struct _NdFilePlayer
 
 G_DEFINE_TYPE (NdFilePlayer, nd_file_player, G_TYPE_OBJECT)
 static guint state_signal;
+static guint transport_signal;
 
 static void
 drop_client (NdFilePlayer *self)
@@ -48,6 +51,7 @@ reset (NdFilePlayer *self)
   g_clear_pointer (&self->path, g_free);
   self->pairing = self->stopping = self->forgetting = FALSE;
   self->sequence = 0;
+  self->port = self->phase = 0;
   self->desktop = FALSE;
 }
 
@@ -162,6 +166,16 @@ error_message (NdFilePlayer *self, const gchar *code)
     return _("Pairing failed. Check the code on your receiver.");
   if (g_str_equal (code, "UNSUPPORTED_ROUTE") || g_str_equal (code, "UNSUPPORTED_MEDIA"))
     return _("The receiver or media format is not supported.");
+  if (self->desktop && g_str_equal (code, "TRANSCODER_FAILED"))
+    return _("Check that FFmpeg and the live video encoder are installed.");
+  if (self->desktop && g_str_equal (code, "CAPTURE_FAILED"))
+    return _("Check screen sharing permission and the PipeWire session, then choose the screen again.");
+  if (self->desktop && self->phase == 1)
+    return _("No media request reached the local port. Check the receiver’s network and live playback support.");
+  if (self->desktop && self->phase == 2)
+    return _("The receiver requested the stream but no media could be sent. Check the connection and video codecs.");
+  if (self->desktop && self->phase == 3)
+    return _("Live transmission failed after it started. Check the receiver and network connection before retrying.");
   if (self->desktop)
     return _("Desktop streaming failed. Check screen sharing permissions and receiver support for live video.");
   if (g_str_equal (code, "TRANSCODER_FAILED") || g_str_equal (code, "CONVERSION_FAILED"))
@@ -198,8 +212,23 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
   if (!self->uuid || g_strcmp0 (text_field (obj, "session"), self->uuid) ||
       number_field (obj, "generation") != self->generation || seq <= self->sequence)
     return;
-  self->sequence = seq;
   const gchar *event = text_field (obj, "event");
+  if (g_str_equal (event, "transport"))
+    {
+      /* Never forward arbitrary helper strings or stale listener details. */
+      static const gchar *phases[] = { "listening", "requested", "sending" };
+      gint64 port = number_field (obj, "port");
+      if (!self->desktop || self->stopping || port < 1 || port > 65535 ||
+          (self->port && self->port != port) || self->phase >= G_N_ELEMENTS (phases) ||
+          !g_str_equal (text_field (obj, "phase"), phases[self->phase]))
+        return;
+      self->sequence = seq;
+      self->port = (guint) port;
+      const gchar *phase = phases[self->phase++];
+      g_signal_emit (self, transport_signal, 0, self->port, phase);
+      return;
+    }
+  self->sequence = seq;
   if (g_str_equal (event, "ended"))
     finish (self, NULL);
   else if (self->stopping)
@@ -345,6 +374,8 @@ static void
 nd_file_player_class_init (NdFilePlayerClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = nd_file_player_dispose;
+  transport_signal = g_signal_new ("transport", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
+                                   0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_STRING);
   state_signal = g_signal_new ("state", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
                                0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
 }
