@@ -42,3 +42,9 @@ Ces paquets de préversion locaux ne sont pas signés. La compilation assemble l
 La série preview7 ajoute le bureau via le moteur privé et les fichiers via Miracast. Pour le test de mise à jour, fermer la fenêtre précédente avant installation et vérifier le nouveau numéro avec `rpm -q gnomecast`. Les dépendances ELF du moteur sont détectées par rpmbuild, y compris libpipewire.
 
 Pour vérifier la mise à jour et le retour arrière dans le conteneur de test, utiliser `packaging/test-upgrade.sh 44 /ancien.rpm /nouveau.rpm`. À chaque étape, le script vérifie la version installée, les fichiers, le dialogue avec le moteur et la conservation du binaire GNOME Network Displays.
+
+## Archive des sources Linux
+
+La construction produit aussi `gnomecast-<révision>-sources.tar.xz` dans un dossier de sortie neuf. Le script source-bundle.py ajoute à l’archive Git le sous-ensemble de Go2TV et de vendor utilisé pour la cible Linux et ses tests, les avis de licence et leur inventaire. Il compare octet par octet deux constructions du moteur avant traitement RPM. Les outils hôte et bibliothèques système restent externes. Cette vérification ne garantit pas la reproductibilité du paquet complet.
+
+Depuis la racine extraite, avec la même chaîne Go, les en-têtes PipeWire et les dépendances natives du [guide Fedora](../build-aux/README.md), exécuter `meson setup build -Dgnomecast_preview=true -Dgo2tv_module="$PWD/go-module"`, puis `meson compile -C build` et `meson test -C build --print-errorlogs`. Le sous-ensemble ne permet pas de régénérer vendor pour toutes les commandes Go2TV. Pour changer la cible, repartir de la révision amont verrouillée.
