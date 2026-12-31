@@ -143,10 +143,10 @@ nd_cc_provider_class_init (NdCCProviderClass *klass)
 static gboolean
 compare_sinks (NdCCSink *a, NdCCSink *b)
 {
-  gchar *a_name = NULL;
-  gchar *b_name = NULL;
-  gchar *a_ip = NULL;
-  gchar *b_ip = NULL;
+  g_autofree gchar *a_name = NULL;
+  g_autofree gchar *b_name = NULL;
+  g_autofree gchar *a_ip = NULL;
+  g_autofree gchar *b_ip = NULL;
   gint a_iface = 0;
   gint b_iface = 0;
 
@@ -159,7 +159,9 @@ compare_sinks (NdCCSink *a, NdCCSink *b)
 
   return g_str_equal (a_name, b_name) &&
          g_str_equal (a_ip, b_ip) &&
-         (a_iface == b_iface);
+         (a_iface == b_iface) &&
+         g_strcmp0 (g_object_get_data (G_OBJECT (a), "nd-cast-id"),
+                    g_object_get_data (G_OBJECT (b), "nd-cast-id")) == 0;
 }
 
 static void
@@ -179,7 +181,7 @@ resolver_found_cb (GaServiceResolver  *resolver,
   NdCCSink *sink = NULL;
   gchar ip[AVAHI_ADDRESS_STR_MAX];
   AvahiStringList *cc_name, *cc_model;
-  gchar *display_name = NULL;
+  g_autofree gchar *display_name = NULL;
   gint interface = iface;
 
   if (avahi_address_snprint (ip, sizeof (ip), addr) == NULL)
@@ -190,14 +192,24 @@ resolver_found_cb (GaServiceResolver  *resolver,
   /* chromecast has pretty name and model in txt */
   cc_name = avahi_string_list_find (txt, "fn");
   cc_model = avahi_string_list_find (txt, "md");
+  if (cc_name && cc_name->size <= 3)
+    cc_name = NULL;
+  if (cc_model && cc_model->size <= 3)
+    cc_model = NULL;
   if (cc_name && cc_model)
     display_name = g_strdup_printf ("%s - %s", cc_name->text + 3, cc_model->text + 3);
   else if (cc_name)
     display_name = g_strdup_printf ("%s", cc_name->text + 3);
   else
-    display_name = name;
+    display_name = g_strdup (name);
 
   sink = nd_cc_sink_new (provider->signalling_client, name, ip, display_name, interface);
+  AvahiStringList *id = avahi_string_list_find (txt, "id");
+  if (id && id->size > 3 && id->text[2] == '=' &&
+      !memchr (id->text, 0, id->size) && !avahi_string_list_find (id->next, "id"))
+    g_object_set_data_full (G_OBJECT (sink), "nd-cast-id",
+                            nd_cc_normalize_id ((const gchar *) id->text + 3), g_free);
+
   if (g_ptr_array_find_with_equal_func (provider->sinks, sink,
                                         (GEqualFunc) compare_sinks, NULL))
     {
@@ -280,7 +292,7 @@ service_removed_cb (GaServiceBrowser   *browser,
     {
       g_autoptr(NdCCSink) sink = g_object_ref (g_ptr_array_index (provider->sinks, i));
 
-      gchar *remote_name = NULL;
+      g_autofree gchar *remote_name = NULL;
       gint interface = 0;
       g_object_get (sink, "name", &remote_name, NULL);
       g_object_get (sink, "interface", &interface, NULL);

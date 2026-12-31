@@ -437,12 +437,23 @@ nd_meta_sink_matches_sink (NdMetaSink *meta_sink,
     {
       g_autoptr(GPtrArray) sub_matches = NULL;
 
-      g_object_get (g_ptr_array_index (meta_sink->sinks, i),
+      NdSink *other = g_ptr_array_index (meta_sink->sinks, i);
+      NdSinkProtocol protocol, other_protocol;
+
+      if (other == sink)
+        return TRUE;
+      g_object_get (sink, "protocol", &protocol, NULL);
+      g_object_get (other, "protocol", &other_protocol, NULL);
+      if (protocol != other_protocol)
+        continue;
+
+      g_object_get (other,
                     "matches", &sub_matches,
                     NULL);
 
       for (gint j = 0; j < needles->len; j++)
-        if (g_ptr_array_find_with_equal_func (sub_matches,
+        if (!g_hostname_is_ip_address (g_ptr_array_index (needles, j)) &&
+            g_ptr_array_find_with_equal_func (sub_matches,
                                               g_ptr_array_index (needles, j),
                                               g_str_equal, NULL))
           return TRUE;

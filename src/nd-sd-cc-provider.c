@@ -200,14 +200,18 @@ extract_ip_from_services (sd_json_variant *services_array)
 
 static NdCCSink *
 find_sink_by_name (NdSdCCProvider *self,
-                   const gchar    *name)
+                   const gchar    *name,
+                   int             ifindex)
 {
   for (guint i = 0; i < self->sinks->len; i++)
     {
       NdCCSink *sink = g_ptr_array_index (self->sinks, i);
       g_autofree gchar *sink_name = NULL;
 
-      g_object_get (sink, "name", &sink_name, NULL);
+      gint iface;
+      g_object_get (sink, "name", &sink_name, "interface", &iface, NULL);
+      if (iface != ifindex)
+        continue;
       if (g_strcmp0 (sink_name, name) == 0)
         return sink;
     }
@@ -234,6 +238,7 @@ compare_sinks (NdCCSink    *sink,
 typedef struct {
   gchar *name;
   gchar *domain;
+  gchar *cast_id;
   int    ifindex;
 } ResolveCtx;
 
@@ -244,6 +249,7 @@ resolve_ctx_free (ResolveCtx *ctx)
     {
       g_free (ctx->name);
       g_free (ctx->domain);
+      g_free (ctx->cast_id);
       g_free (ctx);
     }
 }
@@ -309,6 +315,27 @@ resolve_sink_task_thread (GTask        *task,
 
   sd_json_variant *services = sd_json_variant_by_key (reply, "services");
   sd_json_variant *txt = sd_json_variant_by_key (reply, "txt");
+
+  if (txt && sd_json_variant_is_array (txt))
+    {
+      gboolean seen = FALSE;
+      for (size_t i = 0; i < sd_json_variant_elements (txt); i++)
+        {
+          sd_json_variant *entry = sd_json_variant_by_index (txt, i);
+          if (!sd_json_variant_is_string (entry))
+            continue;
+          const char *value = sd_json_variant_string (entry);
+          if (g_ascii_strncasecmp (value, "id=", 3) != 0)
+            continue;
+          if (seen)
+            {
+              g_clear_pointer (&ctx->cast_id, g_free);
+              break;
+            }
+          seen = TRUE;
+          ctx->cast_id = nd_cc_normalize_id (value + 3);
+        }
+    }
 
   gchar *ip = extract_ip_from_services (services);
   gchar *display_name = extract_friendly_name_from_txt (txt);
@@ -430,8 +457,9 @@ resolve_sink_cb (GObject      *source,
     }
 
   /* Check if we already have this exact sink */
-  NdCCSink *sink = find_sink_by_name (self, name_copy);
-  if (sink && compare_sinks (sink, name_copy, ip))
+  NdCCSink *sink = find_sink_by_name (self, name_copy, ifindex_copy);
+  if (sink && compare_sinks (sink, name_copy, ip) &&
+      g_strcmp0 (g_object_get_data (G_OBJECT (sink), "nd-cast-id"), ctx->cast_id) == 0)
     {
       g_debug ("NdSdCCProvider: Sink %s already exists with same info", name_copy);
       return;
@@ -441,18 +469,21 @@ resolve_sink_cb (GObject      *source,
     {
       /* Remove the old sink, we'll add a new one with updated info */
       g_debug ("NdSdCCProvider: Updating sink %s", name_copy);
+      g_object_ref (sink);
       g_ptr_array_remove (self->sinks, sink);
       g_signal_emit_by_name (self, "sink-removed", sink);
+      g_object_unref (sink);
     }
 
   g_debug ("NdSdCCProvider: Adding new Chromecast sink: %s (%s) at %s",
            name_copy, display_name ? display_name : name_copy, ip);
 
   sink = nd_cc_sink_new (self->signalling_client,
-                         g_strdup (name_copy),
-                         g_strdup (ip),
-                         g_strdup (display_name ? display_name : name_copy),
+                         name_copy,
+                         ip,
+                         display_name ? display_name : name_copy,
                          ifindex_copy);
+  g_object_set_data_full (G_OBJECT (sink), "nd-cast-id", g_strdup (ctx->cast_id), g_free);
 
   g_ptr_array_add (self->sinks, sink);
   g_signal_emit_by_name (self, "sink-added", sink);
@@ -473,8 +504,10 @@ sink_remove_idle_cb (gpointer user_data)
   if (g_ptr_array_find (self->sinks, sink, NULL))
     {
       g_debug ("NdSdCCProvider: Deferred removal of sink");
+      g_object_ref (sink);
       g_ptr_array_remove (self->sinks, sink);
       g_signal_emit_by_name (self, "sink-removed", sink);
+      g_object_unref (sink);
     }
 
   g_object_unref (data->provider);
@@ -534,7 +567,7 @@ handle_service_added (NdSdCCProvider *self,
   ResolveCtx *ctx = g_new0 (ResolveCtx, 1);
   ctx->name = g_strdup (name);
   ctx->domain = g_strdup (domain ? domain : "local");
-  ctx->ifindex = ifindex;
+  ctx->ifindex = ifindex > 0 ? ifindex : self->nm_ifindex;
 
   g_debug ("NdSdCCProvider: starting async resolve for \"%s\" on ifindex %d",
            ctx->name, ctx->ifindex);
@@ -560,7 +593,9 @@ handle_service_removed (NdSdCCProvider *self,
     return;
 
   name = sd_json_variant_string (name_v);
-  sink = find_sink_by_name (self, name);
+  sd_json_variant *index = sd_json_variant_by_key (service, "ifindex");
+  int iface = index ? sd_json_variant_integer (index) : 0;
+  sink = find_sink_by_name (self, name, iface > 0 ? iface : self->nm_ifindex);
 
   if (!sink)
     return;
@@ -578,8 +613,10 @@ handle_service_removed (NdSdCCProvider *self,
       return;
     }
 
+  g_object_ref (sink);
   g_ptr_array_remove (self->sinks, sink);
   g_signal_emit_by_name (self, "sink-removed", sink);
+  g_object_unref (sink);
 }
 
 static void
