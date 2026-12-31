@@ -47,3 +47,7 @@ Le lancement intégral amont sur hôte donne 37 paquets réussis, 12 sans test e
 ## Essais GTK et dépendances
 
 Dans l’image UI Fedora 45, Xvfb 1024×768 avec GSK_RENDERER=cairo, GTK_A11Y=none, G_DEBUG=fatal-criticals, NETWORK_DISPLAYS_WFD_PATTERN=1, bus privé et réseau désactivé. Sur la base f0b3a79, sélectionner la mire à 360×480 montre les codecs H.264 manquants et élargit la fenêtre à 420 px. Avec le correctif f3df3e6 seul, le même scénario reste à 360 px, Retour et fermeture réussissent. Au commit 0575a3e, la ligne de mire avec détails Miracast reste visible à 360×480. Aucun encodeur ni affichage Wayland réel testé. Le test Go internal/processutil exige ps et réussit après ajout de procps-ng.
+
+## Découverte au commit e6290a5
+
+Avahi avec moteur 12/12, resolved sans moteur 11/11, tests Go avec -race et simulations CLI/IPC 4/4 réussis sous Fedora 45. GTK dans Xvfb présente les deux appareils homonymes séparément et les détails DLNA sans ouvrir le portail. Le test de mire vérifie le retour après échec d’encodage. Les sondes actives couvrent les réponses unicast IPv4, dont les réponses mDNS fragmentées. Pas de test LAN matériel. IPv6 et annonces spontanées restent ouverts. Étape suivante, passer de l’affichage de la route à la lecture de fichiers.

@@ -1,13 +1,11 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T21:17:08+01:00_
+_Dernière mise à jour : 2026-12-31T21:23:01+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
-- [ ] **Lot 4 — Unifier découverte et sélection de route. Brancher la liste GTK et les capacités** (`IN_PROGRESS` — 2026-12-31T21:17:08+01:00)
-  - Découverte et routes GTK par interface
-- [ ] **Lot 5 — Brancher F3 puis F2 et F4. Intégrer HTTP, appairage et gestion des secrets** (`PENDING` — 2026-12-31T20:59:44+01:00)
-  - média joué jusqu’au bout, arrêt, nouvelle lecture et erreurs remontées
+- [ ] **Lot 5 — Brancher F3 puis F2 et F4. Intégrer HTTP, appairage et gestion des secrets** (`IN_PROGRESS` — 2026-12-31T21:23:01+01:00)
+  - Lecture des fichiers DLNA, Cast, AirPlay et appairage privé
 - [ ] **Lot 6 — Finaliser F1 à partir du prototype et du lot 2** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - film autonome, aucune capture du bureau, pause et fin de piste propres
 - [ ] **Lot 7 — Extraire Cast Desktop pour B3 et B4 puis secours B2** (`PENDING` — 2026-12-31T20:59:44+01:00)
