@@ -91,6 +91,8 @@ struct _NdWindow
   GtkToggleButton *desktop_source;
   GtkCheckButton  *system_audio;
   gboolean         share_audio;
+  GtkCheckButton  *economy_button;
+  gboolean         economy;
   GtkButton       *choose_file;
   GtkButton       *forget_pairing;
   GtkLabel        *media_name;
@@ -209,6 +211,8 @@ update_diagnostics (gpointer data)
     g_string_append_printf (text, " · %s %u", _("Local port"), port);
   g_string_append_printf (text, "\n%02" G_GINT64_FORMAT ":%02" G_GINT64_FORMAT " · %s",
                           elapsed / 60, elapsed % 60, phase);
+  if (self->desktop_route || self->capture)
+    g_string_append_printf (text, " · %s", self->economy ? _("Economy · 720p target") : _("Automatic"));
   if (self->playback_confirmed)
     g_string_append_printf (text, " · %s", _("Playback confirmed"));
   gtk_label_set_text (self->connect_diagnostics, text->str);
@@ -233,6 +237,7 @@ clear_diagnostics_timer (NdWindow *self)
 static void
 begin_diagnostics (NdWindow *self, NdSink *sink)
 {
+  self->economy = gtk_check_button_get_active (self->economy_button);
   clear_diagnostics_timer (self);
   if (self->desktop_route)
     {
@@ -888,6 +893,8 @@ start_native_capture (NdWindow *self, CastRequest *request)
     }
   if (request->source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW)
     nd_capture_source_set_fill (self->capture, self->fill_window);
+  nd_capture_source_set_economy (self->capture, self->economy);
+  nd_cast_session_set_economy (self->cast, self->economy);
   start_transport (self, request->generation);
 }
 
@@ -999,7 +1006,8 @@ start_portal_stream (NdWindow *self, CastRequest *request)
       return;
     }
   nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
-                                self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW);
+                                self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
+                                self->economy);
 }
 
 static void
@@ -1142,6 +1150,7 @@ source_changed (NdWindow *self)
     g_file_get_basename (nd_source_spec_get_file (self->media)) : NULL;
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
   gtk_widget_set_visible (GTK_WIDGET (self->system_audio), !file);
+  gtk_widget_set_visible (GTK_WIDGET (self->economy_button), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->media_name), file);
   gtk_label_set_text (self->media_name, display ? display : _("Choose a local file before selecting a receiver."));
   gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), TRUE);
@@ -1913,6 +1922,8 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, system_audio);
+  gtk_widget_class_bind_template_child_full (widget_class, "economy", FALSE,
+                                             G_STRUCT_OFFSET (NdWindow, economy_button));
   gtk_widget_class_bind_template_child (widget_class, NdWindow, choose_file);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, queue_edit);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, media_name);
@@ -2022,6 +2033,10 @@ gnome_nd_window_init (NdWindow *self)
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
+      const gchar *economy_help = _("Automatic when unchecked. Economy targets 720p to reduce encoding load. Miracast uses a compatible resolution if 720p is unavailable. Playback may still lag.");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->economy_button), economy_help);
+      gtk_accessible_update_property (GTK_ACCESSIBLE (self->economy_button),
+                                      GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, economy_help, -1);
       const gchar *help = _("Select a receiver, then choose a screen or window in the GNOME portal. Numbered workspaces are not separate sources. A virtual monitor is available only if the portal offers one.");
       gtk_widget_set_tooltip_text (GTK_WIDGET (self->desktop_source), help);
       gtk_accessible_update_property (GTK_ACCESSIBLE (self->desktop_source),
