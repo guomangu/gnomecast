@@ -445,3 +445,31 @@ msgstr "Le portail n’a fourni aucun flux PipeWire utilisable."
 #: src/app/nd-window.c
 msgid "The receiver changed or disappeared. Select it again."
 msgstr "Le récepteur a changé ou a disparu. Sélectionnez-le à nouveau."
+
+#: src/app/nd-window.c
+msgid "Go2TV discovery blocked"
+msgstr "Recherche Go2TV bloquée"
+
+#: src/app/nd-window.c
+msgid "Go2TV discovery partially available"
+msgstr "Recherche Go2TV partiellement disponible"
+
+#: src/app/nd-window.c
+msgid "Network diagnostics"
+msgstr "Diagnostic réseau"
+
+#: src/app/nd-window.c
+msgid "Blocked"
+msgstr "Bloqué"
+
+#: src/app/nd-window.c
+msgid "Active"
+msgstr "Actif"
+
+#: src/app/nd-window.c
+msgid "Check UDP traffic for mDNS (224.0.0.251:5353) and SSDP (239.255.255.250:1900), then refresh devices. Keep your firewall and VPN protections enabled."
+msgstr "Vérifiez le trafic UDP pour mDNS (224.0.0.251:5353) et SSDP (239.255.255.250:1900), puis actualisez la liste des appareils. Gardez le pare-feu et les protections du VPN activés."
+
+#: src/app/nd-window.c
+msgid "Miracast over Wi-Fi Direct works independently. On a compatible Fire TV, enable Display Mirroring."
+msgstr "Miracast via Wi-Fi Direct fonctionne indépendamment. Sur une Fire TV compatible, activez la duplication d’écran."
