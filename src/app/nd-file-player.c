@@ -5,6 +5,12 @@
 #include <unistd.h>
 #include <json-glib/json-glib.h>
 
+#ifdef ND_TEST_CONNECT_MS
+#define DESKTOP_LIMIT_MS ND_TEST_CONNECT_MS
+#else
+#define DESKTOP_LIMIT_MS 15000
+#endif
+
 struct _NdFilePlayer
 {
   GObject parent;
@@ -16,6 +22,9 @@ struct _NdFilePlayer
   gint64 generation;
   gint64 sequence;
   guint timer;
+  gint64 deadline_us;
+  gint64 remaining_us;
+  gboolean confirmed;
   guint port;
   guint phase;
   guint32 node;
@@ -51,6 +60,8 @@ reset (NdFilePlayer *self)
   g_clear_pointer (&self->path, g_free);
   self->pairing = self->stopping = self->forgetting = FALSE;
   self->sequence = 0;
+  self->confirmed = FALSE;
+  self->deadline_us = self->remaining_us = 0;
   self->port = self->phase = 0;
   self->desktop = FALSE;
 }
@@ -66,14 +77,34 @@ finish (NdFilePlayer *self, const gchar *failure)
                  failure ? failure : "");
 }
 
+static const gchar *error_message (NdFilePlayer *self, const gchar *code);
+
 static gboolean
 expired (gpointer data)
 {
   NdFilePlayer *self = data;
   self->timer = 0;
   drop_client (self);
-  finish (self, _("The media service did not respond in time."));
+  finish (self, self->desktop && self->phase && self->phase < 3 ?
+          error_message (self, "HTTP_UNREACHABLE") :
+          _("The media service did not respond in time."));
   return G_SOURCE_REMOVE;
+}
+
+/* The capture startup and LAN handshake have independent budgets. Neither
+ * repeated progress nor a playback acknowledgement buys extra LAN time. */
+static void
+desktop_deadline (NdFilePlayer *self, gboolean restart)
+{
+  g_clear_handle_id (&self->timer, g_source_remove);
+  if (self->phase == 3 && self->confirmed)
+    return;
+  if (restart)
+    self->remaining_us = (gint64) DESKTOP_LIMIT_MS * 1000;
+  if (self->pairing)
+    return;
+  self->deadline_us = g_get_monotonic_time () + self->remaining_us;
+  self->timer = g_timeout_add ((self->remaining_us + 999) / 1000, expired, self);
 }
 
 static void
@@ -126,7 +157,10 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
       return;
     }
   g_clear_handle_id (&self->timer, g_source_remove);
-  self->timer = g_timeout_add (self->stopping || self->forgetting ? 3000 : 45000, expired, self);
+  if (self->desktop)
+    desktop_deadline (self, g_str_equal (op, "start"));
+  else
+    self->timer = g_timeout_add (self->stopping || self->forgetting ? 3000 : 45000, expired, self);
 }
 
 static void
@@ -170,7 +204,7 @@ error_message (NdFilePlayer *self, const gchar *code)
     return _("Check that FFmpeg and the live video encoder are installed.");
   if (self->desktop && g_str_equal (code, "CAPTURE_FAILED"))
     return _("Check screen sharing permission and the PipeWire session, then choose the screen again.");
-  if (self->desktop && self->phase == 1)
+  if (self->desktop && (self->phase == 1 || (!self->phase && g_str_equal (code, "HTTP_UNREACHABLE"))))
     return _("No media request reached the local port. Check the receiver’s network and live playback support.");
   if (self->desktop && self->phase == 2)
     return _("The receiver requested the stream but no media could be sent. Check the connection and video codecs.");
@@ -225,6 +259,10 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       self->sequence = seq;
       self->port = (guint) port;
       const gchar *phase = phases[self->phase++];
+      if (self->phase == 1)
+        desktop_deadline (self, TRUE);
+      else if (self->phase == 3 && self->confirmed)
+        g_clear_handle_id (&self->timer, g_source_remove);
       g_signal_emit (self, transport_signal, 0, self->port, phase);
       return;
     }
@@ -237,25 +275,35 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
     finish (self, error_message (self, text_field (obj, "code")));
   else if (g_str_equal (event, "pairing_required") && !self->pairing)
     {
+      if (self->desktop)
+        self->remaining_us = MAX (1, self->deadline_us - g_get_monotonic_time ());
       self->pairing = TRUE;
       g_clear_handle_id (&self->timer, g_source_remove);
       g_signal_emit (self, state_signal, 0, "pairing", self->route->name);
     }
   else if (g_str_equal (event, "state") && g_str_equal (text_field (obj, "state"), "preparing"))
     {
-      g_clear_handle_id (&self->timer, g_source_remove);
+      if (!self->desktop)
+        g_clear_handle_id (&self->timer, g_source_remove);
       g_signal_emit (self, state_signal, 0, "preparing", self->route->name);
     }
   else if (g_str_equal (event, "state") && g_str_equal (text_field (obj, "state"), "connecting"))
     {
-      g_clear_handle_id (&self->timer, g_source_remove);
-      self->timer = g_timeout_add_seconds (125, expired, self);
+      if (!self->desktop)
+        {
+          g_clear_handle_id (&self->timer, g_source_remove);
+          self->timer = g_timeout_add_seconds (125, expired, self);
+        }
       g_signal_emit (self, state_signal, 0, "connecting", self->route->name);
     }
   else if (g_str_equal (event, "state") && g_str_equal (text_field (obj, "state"), "playing"))
     {
+      if (self->desktop && self->pairing)
+        return;
       self->pairing = FALSE;
-      g_clear_handle_id (&self->timer, g_source_remove);
+      self->confirmed = TRUE;
+      if (!self->desktop || self->phase == 3)
+        g_clear_handle_id (&self->timer, g_source_remove);
       const gchar *detail = self->route->name;
       if (self->desktop)
         detail = g_str_equal (text_field (obj, "detail"), "video_only") ? "video_only" : "live";
@@ -319,7 +367,11 @@ nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, 
   drop_client (self);
   self->desktop = TRUE;
   self->node = node;
+#ifdef ND_TEST_HELPER
+  self->client = nd_go_client_new_desktop (ND_TEST_HELPER, fd);
+#else
   self->client = nd_go_client_new_desktop (NULL, fd);
+#endif
   launch (self, route);
 }
 
