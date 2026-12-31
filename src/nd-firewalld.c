@@ -4,8 +4,6 @@
 #define FIREWALLD_NAME "org.fedoraproject.FirewallD1"
 #define FIREWALLD_PATH "/org/fedoraproject/FirewallD1"
 
-#define ZONE_TYPE "(sssbsasa(ss)asba(ssss)asasasasa(ss)b)"
-
 struct _NdFirewalld
 {
   GObject parent_instance;
@@ -39,31 +37,30 @@ nd_firewalld_init (NdFirewalld *self)
 }
 
 static void
-get_zone_settings_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
+get_zones_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
 {
   g_autoptr (GTask) task = G_TASK (user_data);
   g_autoptr (GError) error = NULL;
   g_autoptr (GVariant) value =
     g_dbus_connection_call_finish (G_DBUS_CONNECTION (source_object), res, &error);
 
-  /* As upstream, do not require firewalld on systems without the service. */
-  if (value || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN))
+  if (value)
     {
-      g_task_return_boolean (task, TRUE);
+      g_autoptr(GVariant) zones = g_variant_get_child_value (value, 0);
+      g_autofree const gchar **names = g_variant_get_strv (zones, NULL);
+      if (g_strv_contains (names, ND_WFD_ZONE))
+        g_task_return_boolean (task, TRUE);
+      else
+        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                                 "Missing firewalld zone %s", ND_WFD_ZONE);
       return;
     }
 
-  g_autofree gchar *remote = g_dbus_error_get_remote_error (error);
-  if (g_strcmp0 (remote, FIREWALLD_NAME ".Exception") == 0)
+  /* As upstream, do not require firewalld on systems without the service. */
+  if (g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN))
     {
-      g_dbus_error_strip_remote_error (error);
-      if (g_str_has_prefix (error->message, "INVALID_ZONE:") ||
-          g_str_equal (error->message, "INVALID_ZONE"))
-        {
-          g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                                   "Missing firewalld zone %s", ND_WFD_ZONE);
-          return;
-        }
+      g_task_return_boolean (task, TRUE);
+      return;
     }
   g_task_return_error (task, g_steal_pointer (&error));
 }
@@ -86,11 +83,12 @@ system_bus_ready (GObject *source_object, GAsyncResult *res, gpointer user_data)
       return;
     }
 
-  g_dbus_connection_call (connection, FIREWALLD_NAME, FIREWALLD_PATH, FIREWALLD_NAME,
-                          "getZoneSettings", g_variant_new ("(s)", ND_WFD_ZONE),
-                          G_VARIANT_TYPE ("(" ZONE_TYPE ")"), G_DBUS_CALL_FLAGS_NONE,
+  /* Only membership in the runtime list is needed. Reading detailed
+   * configuration can trigger an administrative PolicyKit challenge. */
+  g_dbus_connection_call (connection, FIREWALLD_NAME, FIREWALLD_PATH, FIREWALLD_NAME ".zone",
+                          "getZones", NULL, G_VARIANT_TYPE ("(as)"), G_DBUS_CALL_FLAGS_NONE,
                           25000, g_task_get_cancellable (task),
-                          get_zone_settings_cb, g_object_ref (task));
+                          get_zones_cb, g_object_ref (task));
 }
 
 void

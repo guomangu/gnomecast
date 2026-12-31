@@ -3,9 +3,8 @@
 
 #define NAME "org.fedoraproject.FirewallD1"
 #define PATH "/org/fedoraproject/FirewallD1"
-#define ZONE "(sssbsasa(ss)asba(ssss)asasasasa(ss)b)"
 
-typedef enum { ABSENT, SLOW, DENIED, MISSING, OTHER, CANCEL } Scenario;
+typedef enum { ABSENT, SLOW, DENIED, MISSING, EMPTY, OTHER, CANCEL } Scenario;
 static Scenario scenario;
 static guint calls;
 static GCancellable *cancel;
@@ -17,7 +16,8 @@ observe (GDBusConnection *connection, GDBusMessage *message, gboolean incoming, 
   if (!incoming && g_dbus_message_get_message_type (message) == G_DBUS_MESSAGE_TYPE_METHOD_CALL &&
       g_strcmp0 (g_dbus_message_get_destination (message), NAME) == 0)
     {
-      g_assert_cmpstr (g_dbus_message_get_member (message), ==, "getZoneSettings");
+      g_assert_cmpstr (g_dbus_message_get_member (message), ==, "getZones");
+      g_assert_cmpstr (g_dbus_message_get_interface (message), ==, NAME ".zone");
       g_assert_cmpstr (g_dbus_message_get_path (message), ==, PATH);
       g_assert_false (g_dbus_message_get_flags (message) & G_DBUS_MESSAGE_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION);
       g_atomic_int_inc (&requests);
@@ -28,11 +28,8 @@ observe (GDBusConnection *connection, GDBusMessage *message, gboolean incoming, 
 static gboolean
 respond (gpointer data)
 {
-  GVariant *value = g_variant_parse (G_VARIANT_TYPE ("(" ZONE ")"),
-    "(('', '', '', false, '', [], [], [], false, [], [], [], [], [], [], false),)",
-    NULL, NULL, NULL);
-  g_assert_nonnull (value);
-  g_dbus_method_invocation_return_value (data, value);
+  const gchar *names[] = { "public", ND_WFD_ZONE, "trusted", NULL };
+  g_dbus_method_invocation_return_value (data, g_variant_new ("(^as)", names));
   return G_SOURCE_REMOVE;
 }
 
@@ -41,9 +38,7 @@ service (GDBusConnection *connection, const gchar *sender, const gchar *path,
          const gchar *interface, const gchar *method, GVariant *args,
          GDBusMethodInvocation *invocation, gpointer data)
 {
-  const gchar *zone;
-  g_variant_get (args, "(&s)", &zone);
-  g_assert_cmpstr (zone, ==, ND_WFD_ZONE);
+  g_assert_true (g_variant_is_of_type (args, G_VARIANT_TYPE_UNIT));
   calls++;
   switch (scenario)
     {
@@ -51,8 +46,13 @@ service (GDBusConnection *connection, const gchar *sender, const gchar *path,
       g_timeout_add (650, respond, invocation);
       return;
     case MISSING:
-      g_dbus_method_invocation_return_dbus_error (invocation, NAME ".Exception", "INVALID_ZONE: " ND_WFD_ZONE);
-      return;
+    case EMPTY:
+      {
+        const gchar *names[] = { ND_WFD_ZONE "-other", "p2p-wifi-display", "public", NULL };
+        g_dbus_method_invocation_return_value (invocation,
+          g_variant_new ("(^as)", scenario == EMPTY ? names + 3 : names));
+        return;
+      }
     case DENIED:
       g_dbus_method_invocation_return_dbus_error (invocation, "org.freedesktop.DBus.Error.AccessDenied", "Denied");
       return;
@@ -73,7 +73,7 @@ completed (GObject *source, GAsyncResult *result, gpointer data)
   g_autoptr (GError) error = NULL;
   gboolean ok = nd_firewalld_ensure_wfd_zone_finish (ND_FIREWALLD (source), result, &error);
   g_assert_cmpint (ok, ==, scenario == ABSENT || scenario == SLOW);
-  if (scenario == MISSING)
+  if (scenario == MISSING || scenario == EMPTY)
     g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
   else if (scenario == DENIED)
     g_assert_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
@@ -101,8 +101,8 @@ check_zone (void)
   guint filter = g_dbus_connection_add_filter (conn, observe, NULL, NULL);
   static const GDBusInterfaceVTable vtable = { .method_call = service };
   g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (
-    "<node><interface name='" NAME "'><method name='getZoneSettings'>"
-    "<arg type='s' direction='in'/><arg type='" ZONE "' direction='out'/>"
+    "<node><interface name='" NAME ".zone'><method name='getZones'>"
+    "<arg type='as' direction='out'/>"
     "</method></interface></node>", &error);
   g_assert_no_error (error);
   guint registration = g_dbus_connection_register_object (conn, PATH, node->interfaces[0],
