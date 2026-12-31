@@ -172,6 +172,53 @@ test_interrupt (void)
 }
 
 static void
+test_portal_generation (void)
+{
+  g_autoptr(NdCastSession) session = nd_cast_session_new ();
+  g_autoptr(TestSink) route = g_object_new (test_sink_get_type (), NULL);
+  g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+  guint64 native = nd_cast_session_begin (session, ND_SINK (route), source);
+  g_assert_true (nd_cast_session_start (session, native, NULL, NULL, NULL) == ND_SINK (route));
+
+  guint64 first = nd_cast_session_begin_portal (session);
+  g_autoptr(GCancellable) token = g_object_ref (nd_cast_session_get_cancellable (session));
+  g_assert_cmpuint (route->stops, ==, 1);
+  g_assert_false (nd_cast_session_is_current (session, native));
+  g_assert_cmpint (nd_source_spec_get_kind (nd_cast_session_get_source (session)), ==, ND_SOURCE_DESKTOP);
+  g_assert_null (nd_cast_session_get_sink (session));
+  g_assert_null (nd_cast_session_start (session, first, G_CALLBACK (video),
+                                        G_CALLBACK (audio), G_OBJECT (route)));
+  g_assert_true (nd_cast_session_is_current (session, first));
+  g_assert_false (g_cancellable_is_cancelled (token));
+
+  guint64 next = nd_cast_session_begin_portal (session);
+  g_autoptr(GCancellable) current = g_object_ref (nd_cast_session_get_cancellable (session));
+  g_assert_true (g_cancellable_is_cancelled (token));
+  g_assert_false (nd_cast_session_is_current (session, first));
+  g_assert_null (nd_cast_session_start (session, first, NULL, NULL, NULL));
+  g_assert_true (nd_cast_session_is_current (session, next));
+  g_assert_null (nd_cast_session_start (session, next, NULL, NULL, NULL));
+  g_assert_null (nd_cast_session_get_sink (session));
+  nd_cast_session_stop (session);
+  nd_cast_session_stop (session);
+  g_assert_true (g_cancellable_is_cancelled (current));
+  g_assert_false (nd_cast_session_is_current (session, next));
+  g_assert_null (nd_cast_session_get_source (session));
+  g_assert_null (nd_cast_session_get_cancellable (session));
+  g_assert_null (nd_cast_session_get_uuid (session));
+
+  guint64 resumed = nd_cast_session_begin (session, ND_SINK (route), source);
+  g_assert_null (nd_cast_session_start (session, next, NULL, NULL, NULL));
+  g_assert_cmpuint (route->starts, ==, 1);
+  g_assert_true (nd_cast_session_start (session, resumed, NULL, NULL, NULL) == ND_SINK (route));
+  emit_sources (route);
+  g_assert_cmpuint (route->audio, ==, 0);
+  g_assert_cmpuint (route->video, ==, 0);
+  nd_cast_session_stop (session);
+  g_assert_cmpuint (route->stops, ==, 2);
+}
+
+static void
 test_portal (void)
 {
   g_autoptr(GError) denied = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "denied");
@@ -194,5 +241,6 @@ main (int argc, char **argv)
   g_test_add_func ("/cast/cancel-before-transport", test_cancel_before_transport);
   g_test_add_func ("/cast/interrupt", test_interrupt);
   g_test_add_func ("/cast/portal", test_portal);
+  g_test_add_func ("/cast/portal-generation", test_portal_generation);
   return g_test_run ();
 }
