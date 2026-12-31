@@ -1,0 +1,114 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "app/nd-file-player.h"
+#include <sys/socket.h>
+#include <unistd.h>
+
+typedef struct {
+  guint phases;
+  gboolean pairing, playing, failed, ended;
+} Probe;
+
+static void
+transport (NdFilePlayer *player, guint port, const char *phase, Probe *p)
+{
+  static const char *expected[] = { "listening", "requested", "sending" };
+  g_assert_cmpuint (port, ==, 45678);
+  g_assert_cmpuint (p->phases, <, G_N_ELEMENTS (expected));
+  g_assert_cmpstr (phase, ==, expected[p->phases]);
+  p->phases++;
+}
+
+static void
+state (NdFilePlayer *player, const char *name, const char *detail, Probe *p)
+{
+  g_assert_nonnull (detail);
+  g_assert_null (strstr (detail, "://"));
+  g_assert_null (strstr (detail, "private-test-token"));
+  if (g_str_equal (name, "pairing"))
+    p->pairing = TRUE;
+  if (g_str_equal (name, "playing"))
+    {
+      g_assert_cmpstr (detail, ==, "live");
+      p->playing = TRUE;
+    }
+  if (g_str_equal (name, "error"))
+    {
+      g_assert_nonnull (strstr (detail, "No media request reached the local port"));
+      p->failed = TRUE;
+    }
+  if (g_str_equal (name, "ended"))
+    p->ended = TRUE;
+}
+
+static void
+pump (const gboolean *until, guint ms)
+{
+  gint64 deadline = g_get_monotonic_time () + ms * G_TIME_SPAN_MILLISECOND;
+  while ((!until || !*until) && g_get_monotonic_time () < deadline)
+    {
+      g_main_context_iteration (NULL, FALSE);
+      g_usleep (1000);
+    }
+  if (until)
+    g_assert_true (*until);
+}
+
+static void
+run (gconstpointer data)
+{
+  NdRoute route = { "airplay", (char *) data, "test0", "127.0.0.1:7000", "Test", FALSE };
+  g_autoptr(NdFilePlayer) player = nd_file_player_new ();
+  Probe probe = { 0 };
+  int pair[2];
+  g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), ==, 0);
+  g_assert_cmpint (write (pair[0], "X", 1), ==, 1);
+  g_signal_connect (player, "transport", G_CALLBACK (transport), &probe);
+  g_signal_connect (player, "state", G_CALLBACK (state), &probe);
+  nd_file_player_start_desktop (player, &route, pair[1], 42);
+
+  if (!g_str_equal (route.device, "no-get"))
+    {
+      pump (&probe.pairing, 3000);
+      pump (NULL, ND_TEST_CONNECT_MS + 250);
+      g_assert_true (nd_file_player_busy (player));
+      g_assert_false (probe.failed);
+      nd_file_player_pair (player, "1234");
+    }
+  if (g_str_equal (route.device, "success"))
+    {
+      pump (&probe.playing, 3000);
+      g_assert_cmpuint (probe.phases, ==, 3);
+      pump (NULL, ND_TEST_CONNECT_MS + 250);
+      g_assert_true (nd_file_player_busy (player));
+      g_assert_false (probe.failed);
+      g_assert_false (probe.ended);
+      nd_file_player_stop (player);
+      g_assert_true (probe.ended);
+    }
+  else
+    {
+      pump (&probe.failed, 3000);
+      g_assert_cmpuint (probe.phases, ==, 1);
+      g_assert_cmpint (probe.playing, ==, g_str_equal (route.device, "no-get"));
+      g_assert_false (probe.ended);
+    }
+  g_assert_false (nd_file_player_busy (player));
+  gint64 end = g_get_monotonic_time () + 4 * G_USEC_PER_SEC;
+  char byte;
+  while (recv (pair[0], &byte, 1, MSG_DONTWAIT) != 0)
+    {
+      g_assert_cmpint (g_get_monotonic_time (), <, end);
+      pump (NULL, 10);
+    }
+  close (pair[0]);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  g_test_add_data_func ("/desktop/no-get", "no-get", run);
+  g_test_add_data_func ("/desktop/pin-resume-timeout", "pin-stall", run);
+  g_test_add_data_func ("/desktop/pin-success", "success", run);
+  return g_test_run ();
+}

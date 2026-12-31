@@ -1,0 +1,39 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Simulate a desktop receiver without opening any network connection."""
+import json
+import os
+import sys
+
+
+def emit(**fields):
+    print(json.dumps(dict(v=1, **fields)), flush=True)
+
+
+def command(op):
+    req = json.loads(sys.stdin.readline())
+    assert req["op"] == op and req["v"] == 1
+    emit(reply=req["id"], ok=True, features=["desktop"])
+    return req
+
+
+assert sys.argv[1:] == ["--ipc-desktop"]
+assert os.read(3, 1) == b"X"
+command("hello")
+start = command("start")
+assert start["source"] == {"kind": "desktop", "node": 42}
+mode = start["route"]["device"]
+identity = dict(session=start["session"], generation=start["generation"])
+emit(**identity, seq=1, event="transport", phase="listening", port=45678,
+     url="http://127.0.0.1:45678/private-test-token")
+if mode == "no-get":
+    emit(**identity, seq=2, event="state", state="playing", detail="live")
+else:
+    emit(**identity, seq=2, event="pairing_required")
+    pair = command("pair_reply")
+    assert pair["pin"] == "1234" and all(pair[k] == v for k, v in identity.items())
+    if mode == "success":
+        emit(**identity, seq=3, event="transport", phase="requested", port=45678)
+        emit(**identity, seq=4, event="transport", phase="sending", port=45678)
+        emit(**identity, seq=5, event="state", state="playing", detail="live")
+sys.stdin.read()
