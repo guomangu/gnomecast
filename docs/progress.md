@@ -195,3 +195,7 @@ Deux tentatives avant la correction ont quitté la phase de configuration après
 ## RPM Fedora 44 préversion 12
 
 Paquet local non signé cfbcf4b. Installation, retrait et aller-retour DNF isolés depuis les préversions 5, 7, 8, 10 et 11. Empreintes vérifiées. Sur les exécutables extraits, 24 scénarios PipeWire, 10 parcours GTK, 12 essais de pistes et 5 de sous-titres réussis. RTSP 1080p local avec 149 images et 234 blocs audio après reprise, sans perte RTP. Reste à confirmer sur le Fire TV Stick et en changeant directement de bureau GNOME.
+
+## Profils après la préversion 12
+
+À c8cf9b1, le profil Économie limite la résolution du moteur Go et du Google Cast natif. Miracast cherche un couple codec et résolution progressive annoncé par le lecteur. Les tests sur Fedora 44 et 45 incluent 24 tests Meson, 10 parcours GTK par version, puis une vérification WFD ciblée après ajout du choix multi-codec. La capture et le moteur Go passent le détecteur de concurrence. Limite à traiter pour les lecteurs High uniquement, la fabrique native peut encore imposer Baseline avec OpenH264. Aucun test sur téléviseur.
