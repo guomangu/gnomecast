@@ -150,6 +150,31 @@ def stop_generator(proc):
     assert result == 0, f"generator failed: {result}"
 
 
+def encoder_environment():
+    # Only the helper sees this wrapper, inside the private tmpfs. Announce
+    # QSV, fail its probe deterministically, and run all software jobs for real.
+    tools = Path("/tmp/encoder-tools")
+    tools.mkdir(mode=0o700)
+    wrapper = tools / "ffmpeg"
+    wrapper.write_text("""#!/usr/bin/python3
+import os, sys
+args = sys.argv[1:]
+if "-encoders" in args:
+    print(" V..... h264_qsv")
+    print(" V..... libx264")
+    sys.exit(0)
+if "-c:v" in args:
+    codec = args[args.index("-c:v") + 1]
+    with open("/tmp/codecs", "a") as log:
+        print("live" if "rawvideo" in args else "probe", codec, file=log)
+    if codec.startswith("h264_"):
+        sys.exit(1)
+os.execv("/usr/bin/ffmpeg", ["ffmpeg", *args])
+""")
+    wrapper.chmod(0o700)
+    return dict(os.environ, PATH=f"{tools}:/usr/bin")
+
+
 def run():
     if (os.getenv("PIPEWIRE_RUNTIME_DIR") != "/tmp/runtime" or
             Path("/tmp/runtime/pipewire-0").exists() or not Path("/renderer.py").is_file()):
@@ -172,6 +197,10 @@ def run():
     detail = "live" if audio else "video_only"
     fill = mode == "fill" or mode.endswith(("-fill", "-suspend", "-flash")) or not audio
     transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend").removesuffix("-flash")
+    test_encoder = mode.endswith(("-software", "-fallback"))
+    if test_encoder:
+        transport = mode.split("-")[0]
+        fill = transport == "cast"
     hd = mode.endswith(("-hd", "-eco"))
     eco = mode.endswith("-eco")
     if hd:
@@ -200,10 +229,11 @@ def run():
     flash = mode.startswith("flash") or mode.endswith("-flash")
     generator = sp.Popen(["python3", "/test.py", "flashes"] if flash else command)
     video = wait_until(lambda: node("GnomecastTest"))
+    helper_env = encoder_environment() if test_encoder else None
     with socket.socket(socket.AF_UNIX) as grant:
         grant.connect("/tmp/runtime/pipewire-0")
         assert grant.fileno() == 3
-        proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
+        proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), env=helper_env, stdin=sp.PIPE,
                         stdout=sp.PIPE, bufsize=0)
     case = runpy.run_path("/renderer.py")["DLNA"]()
     hls = runpy.run_path("/airplay-loop.py") if transport in ("cast", "airplay1") else None
@@ -227,8 +257,10 @@ def run():
         desktop["window"] = True
     if fill:
         desktop["fill"] = True
-    if hd and transport != "dlna":
+    if (hd or test_encoder) and transport != "dlna":
         desktop["window"] = True
+    if mode.endswith("-software"):
+        desktop["software"] = True
     if eco:
         desktop["economy"] = True
     send(op="start", id="2", **session, source=desktop,
@@ -373,6 +405,13 @@ def run():
     if not hls:
         reader.close()
     case.doCleanups()
+    if test_encoder:
+        expected = [] if mode.endswith("-software") else ["probe h264_qsv"]
+        attempts = Path("/tmp/codecs").read_text().splitlines()
+        print("ENCODER", mode, attempts)
+        assert attempts == expected + ["live libx264"], attempts
+        reports = [e.get("encoder") for e in events if e.get("phase") == "sending"]
+        assert reports and all(name == "libx264" for name in reports), reports
     with socket.socket() as probe:
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
