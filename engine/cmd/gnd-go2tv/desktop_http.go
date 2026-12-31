@@ -45,7 +45,15 @@ func gatedLiveHandler(prefix, peer string, stream io.Reader, dir string, report 
 	return func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		name, match := strings.CutPrefix(r.URL.EscapedPath(), prefix)
-		if err != nil || host != peer || !match || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		if err != nil || host != peer {
+			http.NotFound(w, r)
+			return
+		}
+		if trace != nil {
+			w = &transportWriter{ResponseWriter: w, trace: trace, head: r.Method == http.MethodHead,
+				media: stream != nil || liveSegment.MatchString(name)}
+		}
+		if !match || r.URL.RawQuery != "" || r.URL.ForceQuery {
 			http.NotFound(w, r)
 			return
 		}
@@ -53,9 +61,6 @@ func gatedLiveHandler(prefix, peer string, stream io.Reader, dir string, report 
 			w.Header().Set("Allow", "GET, HEAD")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
-		}
-		if trace != nil && r.Method == http.MethodGet {
-			w = &transportWriter{ResponseWriter: w, trace: trace, media: stream != nil || liveSegment.MatchString(name)}
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
