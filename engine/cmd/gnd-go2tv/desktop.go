@@ -63,7 +63,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 	if err != nil {
 		return errCapture
 	}
-	release, err := capture.BindPortal(copyFD, r.Source.Node)
+	release, err := capture.BindPortalWithFit(copyFD, r.Source.Node, r.Source.Fill)
 	if err != nil {
 		syscall.Close(copyFD)
 		return errCapture
