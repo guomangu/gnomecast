@@ -2,6 +2,12 @@
 
 Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) communique avec le [moteur Go](engine/README.md) selon le [contrat privé](protocol/README.md).
 
+## Si la Freebox ou le Fire TV Stick n’apparaît pas
+
+Dans les versions postérieures à preview5, choisir **Bureau**, sélectionner la carte Wi-Fi ou toutes les interfaces, puis actualiser. Activer la duplication d’écran sur un Fire TV compatible et laisser cet écran ouvert pendant la recherche. Miracast utilise Wi-Fi Direct. Un blocage des sondes de réseau local ne suffit donc pas à expliquer l’absence du Fire TV.
+
+Pour la Freebox, vérifier que le lecteur est actif, sur le même réseau et qu’il propose un service de réception compatible. La présence du serveur de fichiers Freebox ne garantit pas celle d’un lecteur DLNA acceptant le direct. En cas de découverte bloquée ou partielle, ouvrir le diagnostic réseau. Les codes EPERM et EACCES indiquent qu’une opération a été refusée localement. Le diagnostic ne détermine pas quel composant l’a refusée. Vérifier les règles applicables au trafic UDP mDNS vers 224.0.0.251:5353 et SSDP vers 239.255.255.250:1900 sans désactiver le pare-feu ni le VPN. Actualiser après un changement de réseau.
+
 ## Essayer la préversion RPM
 
 Le paquet de test lance **Gnomecast** sous l’identité `org.gnomecast.Preview`. Il peut cohabiter avec GNOME Network Displays. Vérifier le [guide de la préversion](packaging/README.md) pour l’installation, les limites et le retour arrière.

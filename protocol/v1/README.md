@@ -26,6 +26,16 @@ Les protocoles sont cast, airplay et dlna. Une adresse de contrôle DLNA est une
 
 Vérifier les exemples avec `python3 tests/test-dlna.py /chemin/gnd-go2tv`. Les chemins GTK, les lecteurs réels et le décodage ne sont pas couverts.
 
+### État des sondes
+
+La réponse positive à discover confirme la prise en compte de la demande. Chaque couple interface et sonde envoie séparément son premier état puis ses transitions. L’arrêt abandonne les notifications en attente du balayage précédent.
+
+```json
+{"v":1,"event":"discovery_status","interface":"wlo1","probe":"mdns","state":"blocked","code":"EPERM"}
+```
+
+Les sondes sont `mdns` et `ssdp`. L’état `blocked` précise `EPERM` ou `EACCES`, `unavailable` indique `IO`, et `active` utilise un code vide. Ce dernier signale une sonde opérationnelle, sans garantir une réponse du réseau ni la présence d’un lecteur.
+
 ## Bureau autorisé
 
 Le processus dédié `--ipc-desktop` reçoit le socket PipeWire UNIX connecté sur le descripteur 3 dès le lancement. Le portail appartient à GTK. Un numéro de nœud seul ne donne aucun accès. La réponse à hello doit annoncer la capacité `desktop`. La découverte et les fichiers restent réservés à `--ipc`.
