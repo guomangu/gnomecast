@@ -14,6 +14,24 @@ config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
 config_h.set_quoted('GETTEXT_PACKAGE', 'gnome-network-displays')
 config_h.set_quoted('LOCALEDIR', join_paths(get_option('prefix'), get_option('localedir')))
 
+helper_dir = join_paths(get_option('prefix'), get_option('libexecdir'))
+config_h.set_quoted('ND_GO_HELPER_PATH', join_paths(helper_dir, 'gnd-go2tv'))
+go2tv_module = get_option('go2tv_module')
+if go2tv_module != ''
+  if not go2tv_module.startswith('/')
+    error('go2tv_module must be an absolute path')
+  endif
+  custom_target('gnd-go2tv',
+    output: 'gnd-go2tv',
+    command: [find_program('python3'), files('scripts/build-go2tv.py'),
+              find_program('go'), go2tv_module, '@OUTPUT@'],
+    build_always_stale: true,
+    build_by_default: true,
+    install: true,
+    install_dir: helper_dir,
+  )
+endif
+
 if get_option('systemd_resolved')
   config_h.set('HAVE_SYSTEMD_RESOLVED', 1)
 else
