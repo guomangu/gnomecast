@@ -34,6 +34,7 @@ meson compile -C build -j 3
 meson test -C build --num-processes 2 --print-errorlogs
 desktop-file-validate packaging/org.gnomecast.Preview.desktop
 python3 tests/test-dlna.py "$PWD/gnd-go2tv"
+python3 tests/check-reuse.py "$PWD/gnd-go2tv"
 
 %install
 install -Dm755 build/src/gnome-network-displays %{buildroot}%{_bindir}/gnomecast
