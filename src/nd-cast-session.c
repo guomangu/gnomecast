@@ -48,15 +48,14 @@ nd_cast_session_new (void)
   return g_object_new (ND_TYPE_CAST_SESSION, NULL);
 }
 
-guint64
-nd_cast_session_begin (NdCastSession *self,
-                       NdSink        *route,
-                       NdSourceSpec  *source)
+static guint64
+begin_generation (NdCastSession *self,
+                  NdSink        *route,
+                  NdSourceSpec  *source)
 {
   g_autoptr(NdCastSession) guard = NULL;
 
   g_return_val_if_fail (ND_IS_CAST_SESSION (self), 0);
-  g_return_val_if_fail (ND_IS_SINK (route), 0);
   g_return_val_if_fail (ND_IS_SOURCE_SPEC (source), 0);
 
   if (self->starting || self->stopping || self->disposed)
@@ -64,12 +63,13 @@ nd_cast_session_begin (NdCastSession *self,
 
   guard = g_object_ref (self);
   /* The caller may reuse a borrowed source or sink from the previous run. */
-  g_object_ref (route);
+  if (route)
+    g_object_ref (route);
   g_object_ref (source);
   nd_cast_session_stop (self);
   if (self->disposed)
     {
-      g_object_unref (route);
+      g_clear_object (&route);
       g_object_unref (source);
       return 0;
     }
@@ -81,6 +81,20 @@ nd_cast_session_begin (NdCastSession *self,
   if (++self->generation == 0)
     self->generation++;
   return self->generation;
+}
+
+guint64
+nd_cast_session_begin (NdCastSession *self, NdSink *route, NdSourceSpec *source)
+{
+  g_return_val_if_fail (ND_IS_SINK (route), 0);
+  return begin_generation (self, route, source);
+}
+
+guint64
+nd_cast_session_begin_portal (NdCastSession *self)
+{
+  g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+  return begin_generation (self, NULL, source);
 }
 
 gboolean
@@ -128,7 +142,7 @@ nd_cast_session_start (NdCastSession *self,
   g_autoptr(GObject) target = NULL;
 
   if (!nd_cast_session_is_current (self, generation) ||
-      self->starting || self->sink)
+      !self->route || self->starting || self->sink)
     return NULL;
   if (video || audio)
     {
