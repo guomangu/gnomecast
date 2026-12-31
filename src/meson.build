@@ -285,3 +285,9 @@ test('desktop-timeout', executable('test-desktop-timeout',
   link_with: [wfd_server, cc_cast_channel],
   build_by_default: false),
   env: ['LC_ALL=C', 'G_DEBUG=fatal-criticals'], timeout: 25)
+
+test('firewalld', executable('test-firewalld',
+  '../tests/test-firewalld.c', 'nd-firewalld.c',
+  include_directories: include_directories('.'),
+  dependencies: dependency('gio-2.0'),
+  build_by_default: false), timeout: 35)
