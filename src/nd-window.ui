@@ -283,6 +283,15 @@
                                     </child>
                                   </object>
                                 </child>
+                                <child>
+                                  <object class="GtkLabel" id="connect_diagnostics">
+                                    <property name="visible">False</property>
+                                    <property name="xalign">0</property>
+                                    <property name="wrap">True</property>
+                                    <property name="wrap-mode">word-char</property>
+                                    <property name="selectable">True</property>
+                                  </object>
+                                </child>
                               </object>
                             </property>
                           </object>
@@ -358,6 +367,15 @@
                                     </child>
                                   </object>
                                 </child>
+                                <child>
+                                  <object class="GtkLabel" id="stream_diagnostics">
+                                    <property name="visible">False</property>
+                                    <property name="xalign">0</property>
+                                    <property name="wrap">True</property>
+                                    <property name="wrap-mode">word-char</property>
+                                    <property name="selectable">True</property>
+                                  </object>
+                                </child>
                               </object>
                             </property>
                           </object>
@@ -424,6 +442,15 @@
                                         <property name="receives-default">True</property>
                                       </object>
                                     </child>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="error_diagnostics">
+                                    <property name="label" translatable="yes">Check the receiver and network interface. For Miracast, enable screen mirroring on the receiver.</property>
+                                    <property name="xalign">0</property>
+                                    <property name="wrap">True</property>
+                                    <property name="wrap-mode">word-char</property>
+                                    <property name="selectable">True</property>
                                   </object>
                                 </child>
                                 <child>
