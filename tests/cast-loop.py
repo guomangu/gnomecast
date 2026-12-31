@@ -8,14 +8,14 @@ import struct
 import subprocess
 import threading
 
-from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+from google.protobuf import descriptor_pb2, message_factory
 
 # Wire layout of CastMessage. Only JSON messages are needed for this fixture.
 schema = descriptor_pb2.FileDescriptorProto(name="local.proto", syntax="proto2")
 envelope = schema.message_type.add(name="Envelope")
 for i, name in enumerate(("version", "source", "destination", "namespace", "kind", "payload"), 1):
     envelope.field.add(name=name, number=i, type=5 if i in (1, 5) else 9, label=1)
-Envelope = message_factory.GetMessageClass(descriptor_pool.DescriptorPool().Add(schema).message_types_by_name["Envelope"])
+Envelope = message_factory.GetMessages([schema])["Envelope"]
 
 
 class Handler(socketserver.StreamRequestHandler):
