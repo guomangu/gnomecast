@@ -35,9 +35,12 @@ for line in sys.stdin:
         node = 73 if os.getenv("VIRTUAL") else 42
         audio = not os.getenv("MUTE_AUDIO")
         economy = bool(os.getenv("TEST_ECONOMY"))
+        software = bool(os.getenv("TEST_SOFTWARE"))
+        assert req["source"].get("software") is software
         assert req["source"].get("economy") is economy
         assert req["source"].get("audio") is audio
         assert desktop and req["source"] == dict(kind="desktop", node=node, audio=audio, economy=economy,
+                                                software=software,
                                                 window=os.getenv("WINDOW_MODE") in ("fit", "fill"),
                                                 fill=os.getenv("WINDOW_MODE") == "fill")
         assert req["route"]["protocol"] == protocol
@@ -49,10 +52,12 @@ for line in sys.stdin:
             if phase == "playing":
                 emit(event="state", state="playing", detail="live", seq=seq, **session)
             else:
+                extra = {}
                 if phase == "sending":
+                    extra["encoder"] = os.environ["TEST_ENCODER"]
                     Path("/tmp/sending-issued").touch()
                 emit(event="transport", port=45678, phase=phase, seq=seq,
-                     url="http://192.0.2.1:45678/test-secret", token="test-secret", **session)
+                     url="http://192.0.2.1:45678/test-secret", token="test-secret", **extra, **session)
             # Advance only after the mapped GTK label actually showed this phase.
             until = time.monotonic() + 5
             while not Path("/tmp/seen-" + phase).exists():

@@ -21,7 +21,12 @@ Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 25 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
 for mode in deny accept muted cancel fit fill virtual-airplay virtual-cast virtual-dlna native; do
   echo "GTK portal test $mode"
-  unset VIRTUAL PROTOCOL MUTE_AUDIO TEST_ECONOMY
+  unset VIRTUAL PROTOCOL MUTE_AUDIO TEST_ECONOMY TEST_SOFTWARE
+  case $mode in muted|fill|virtual-airplay|virtual-cast) export TEST_SOFTWARE=1 ;; esac
+  case $mode in
+    fit|virtual-airplay|virtual-dlna) export TEST_ENCODER=libopenh264 ;;
+    *) export TEST_ENCODER=libx264 ;;
+  esac
   case $mode in muted|fit|virtual-cast) export TEST_ECONOMY=1 ;; esac
   case $mode in muted|fill|native) export MUTE_AUDIO=1 ;; esac
   case $mode in virtual-*) export VIRTUAL=1 PROTOCOL="${mode#virtual-}" ;; esac
