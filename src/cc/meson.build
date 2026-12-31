@@ -2,6 +2,7 @@
 cc_sources = [
   'cast_channel.pb-c.c',
   'cc-comm.c',
+  'cc-network.c',
   'cc-ctrl.c',
   'cc-json-helper.c',
   'cc-http-server.c',
