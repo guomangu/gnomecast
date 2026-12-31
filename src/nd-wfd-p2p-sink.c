@@ -17,6 +17,8 @@
  */
 
 #include "gnome-network-displays-config.h"
+#include <string.h>
+#include <sys/socket.h>
 #include "nd-client-event.h"
 #include "nd-enum-types.h"
 #include "nd-firewalld.h"
@@ -45,6 +47,7 @@ struct _NdWFDP2PSink
   char               *device_path;
   char               *peer_path;
   char               *peer_address;
+  char               *ipv4;
 
   gchar              *uuid;
 
@@ -472,6 +475,7 @@ nd_wfd_p2p_sink_finalize (GObject *object)
   g_free (sink->device_path);
   g_free (sink->peer_path);
   g_free (sink->peer_address);
+  g_free (sink->ipv4);
   g_clear_pointer (&sink->uuid, g_free);
 
   g_clear_object (&sink->missing_video_codec);
@@ -833,6 +837,74 @@ peer_current (NdWFDP2PSink *self)
          receiver_ies (nm_wifi_p2p_peer_get_wfd_ies (self->nm_peer));
 }
 
+/* Require canonical dotted decimal. Comparing the round trip excludes
+ * shorthand, leading zeroes and IPv4-mapped IPv6 spellings. */
+static gboolean
+parse_ipv4 (const char *cidr, NMIPAddress **result)
+{
+  if (!cidr || strlen (cidr) > 18)
+    return FALSE;
+  const char *slash = strchr (cidr, '/');
+  if (!slash || slash == cidr || !g_ascii_isdigit (slash[1]) || slash[1] == '0')
+    return FALSE;
+  char *end = NULL;
+  guint64 prefix = g_ascii_strtoull (slash + 1, &end, 10);
+  if (*end || prefix < 8 || prefix > 30)
+    return FALSE;
+
+  g_autofree char *host = g_strndup (cidr, slash - cidr);
+  g_autoptr(GInetAddress) address = g_inet_address_new_from_string (host);
+  if (!address || g_inet_address_get_family (address) != G_SOCKET_FAMILY_IPV4)
+    return FALSE;
+  g_autofree char *canonical = g_inet_address_to_string (address);
+  if (!g_str_equal (host, canonical))
+    return FALSE;
+
+  const guint8 *octets = g_inet_address_to_bytes (address);
+  if (!(octets[0] == 10 ||
+        (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31 && prefix >= 12) ||
+        (octets[0] == 192 && octets[1] == 168 && prefix >= 16)))
+    return FALSE;
+
+  guint32 ip;
+  memcpy (&ip, octets, sizeof ip);
+  guint32 hosts = G_MAXUINT32 >> prefix;
+  guint32 number = GUINT32_FROM_BE (ip) & hosts;
+  if (number == 0 || number == hosts)
+    return FALSE;
+
+  if (result)
+    {
+      *result = nm_ip_address_new (AF_INET, host, (guint) prefix, NULL);
+      return *result != NULL;
+    }
+  return TRUE;
+}
+
+gboolean
+nd_wfd_p2p_ipv4_valid (const char *cidr)
+{
+  return parse_ipv4 (cidr, NULL);
+}
+
+gboolean
+nd_wfd_p2p_sink_set_ipv4 (NdWFDP2PSink *self, const char *cidr)
+{
+  if (!ND_IS_WFD_P2P_SINK (self) || self->stopping ||
+      self->state != ND_SINK_STATE_DISCONNECTED || (cidr && !nd_wfd_p2p_ipv4_valid (cidr)))
+    return FALSE;
+  char *copy = g_strdup (cidr);
+  g_free (self->ipv4);
+  self->ipv4 = copy;
+  return TRUE;
+}
+
+const char *
+nd_wfd_p2p_sink_get_ipv4 (NdWFDP2PSink *self)
+{
+  return self->ipv4;
+}
+
 static void
 firewall_ready (GObject      *source_object,
                 GAsyncResult *res,
@@ -918,20 +990,40 @@ firewall_ready (GObject      *source_object,
   nm_connection_add_setting (connection, p2p_setting);
   g_object_set (p2p_setting, NM_SETTING_WIFI_P2P_WFD_IES, wfd_ies, NULL);
 
-  /* We never want to route on IPv4 */
+  /* No default route, including when the user supplies the local address. */
   ipv4_setting = nm_setting_ip4_config_new ();
   nm_connection_add_setting (connection, ipv4_setting);
   g_object_set (ipv4_setting,
-                NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP4_CONFIG_METHOD_AUTO,
+                NM_SETTING_IP_CONFIG_METHOD, self->ipv4 ? NM_SETTING_IP4_CONFIG_METHOD_MANUAL
+                                                        : NM_SETTING_IP4_CONFIG_METHOD_AUTO,
                 NM_SETTING_IP_CONFIG_MAY_FAIL, FALSE,
                 NM_SETTING_IP_CONFIG_NEVER_DEFAULT, TRUE,
                 NULL);
 
-  /* We do not need IPv6 */
+  if (self->ipv4)
+    {
+      NMIPAddress *address = NULL;
+      gboolean added = parse_ipv4 (self->ipv4, &address) &&
+                       nm_setting_ip_config_add_address (NM_SETTING_IP_CONFIG (ipv4_setting), address);
+      if (address)
+        nm_ip_address_unref (address);
+      if (!added)
+        {
+          activation_failed (self, "ip-failed");
+          return;
+        }
+      g_object_set (ipv4_setting,
+                    NM_SETTING_IP_CONFIG_IGNORE_AUTO_DNS, TRUE,
+                    NM_SETTING_IP_CONFIG_IGNORE_AUTO_ROUTES, TRUE,
+                    NULL);
+    }
+
+  /* A manual IPv4-only profile must not acquire IPv6 routes or DNS. */
   ipv6_setting = nm_setting_ip6_config_new ();
   nm_connection_add_setting (connection, ipv6_setting);
   g_object_set (ipv6_setting,
-                NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP6_CONFIG_METHOD_AUTO,
+                NM_SETTING_IP_CONFIG_METHOD, self->ipv4 ? NM_SETTING_IP6_CONFIG_METHOD_DISABLED
+                                                        : NM_SETTING_IP6_CONFIG_METHOD_AUTO,
                 NM_SETTING_IP_CONFIG_NEVER_DEFAULT, TRUE,
                 NM_SETTING_IP_CONFIG_MAY_FAIL, TRUE,
                 NULL);
