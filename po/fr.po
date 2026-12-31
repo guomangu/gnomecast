@@ -477,3 +477,48 @@ msgstr "Miracast via Wi-Fi Direct fonctionne indépendamment. Sur une Fire TV co
 #: src/app/nd-window.c
 msgid "Go2TV discovery unavailable"
 msgstr "Recherche Go2TV indisponible"
+
+msgid "Interface unknown"
+msgstr "Interface inconnue"
+
+msgid "Local port"
+msgstr "Port local"
+
+msgid "Waiting for screen selection"
+msgstr "En attente du choix de l’écran"
+
+msgid "Connecting to receiver"
+msgstr "Connexion au récepteur"
+
+msgid "Listening for the receiver"
+msgstr "En attente de la première demande du récepteur"
+
+msgid "Stream requested"
+msgstr "Flux demandé par le récepteur"
+
+msgid "Sending media"
+msgstr "Envoi du média en cours"
+
+msgid "Playback confirmed"
+msgstr "Lecture confirmée par le récepteur"
+
+msgid "Check the receiver and network interface. For Miracast, enable screen mirroring on the receiver."
+msgstr "Vérifiez le récepteur et l’interface réseau. Pour Miracast, activez la duplication d’écran sur le récepteur."
+
+msgid "Check that the receiver supports live video and can reach the local port. Keep network protections enabled."
+msgstr "Vérifiez que le récepteur prend en charge la vidéo en direct et peut joindre le port local. Gardez les protections réseau activées."
+
+msgid "Check that FFmpeg and the live video encoder are installed."
+msgstr "Vérifiez que FFmpeg et l’encodeur vidéo pour le direct sont installés."
+
+msgid "Check screen sharing permission and the PipeWire session, then choose the screen again."
+msgstr "Vérifiez l’autorisation de partage et la session PipeWire, puis sélectionnez à nouveau l’écran."
+
+msgid "No media request reached the local port. Check the receiver’s network and live playback support."
+msgstr "Aucune demande de média n’a atteint le port local. Vérifiez le réseau du récepteur et sa prise en charge du direct."
+
+msgid "The receiver requested the stream but no media could be sent. Check the connection and video codecs."
+msgstr "Le récepteur a demandé le flux, mais aucun média n’a pu être envoyé. Vérifiez la connexion et les codecs vidéo."
+
+msgid "Live transmission failed after it started. Check the receiver and network connection before retrying."
+msgstr "La diffusion en direct s’est interrompue. Vérifiez le récepteur et la connexion réseau avant de réessayer."
