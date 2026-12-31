@@ -17,7 +17,7 @@ void nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRou
 /* "transport" (guint port, const gchar *phase) reports listening,
  * requested and sending for the same live desktop listener in that order.
  * Always consumes fd. Desktop playing detail is "live" or "video_only". */
-void nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node);
+void nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill);
 void nd_file_player_pair (NdFilePlayer *self, const gchar *pin);
 void nd_file_player_stop (NdFilePlayer *self);
 void nd_file_player_forget (NdFilePlayer *self);

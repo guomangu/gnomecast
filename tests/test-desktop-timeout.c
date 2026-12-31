@@ -65,7 +65,7 @@ run (gconstpointer data)
   g_assert_cmpint (write (pair[0], "X", 1), ==, 1);
   g_signal_connect (player, "transport", G_CALLBACK (transport), &probe);
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
-  nd_file_player_start_desktop (player, &route, pair[1], 42);
+  nd_file_player_start_desktop (player, &route, pair[1], 42, probe.legacy);
 
   if (!probe.legacy && !g_str_equal (route.device, "no-get"))
     {

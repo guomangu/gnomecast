@@ -11,6 +11,7 @@ struct _NdCaptureSource
   GMutex lock;
   GstElement *video;
   GstElement *audio;
+  gboolean window;
 };
 
 G_DEFINE_TYPE (NdCaptureSource, nd_capture_source, G_TYPE_OBJECT)
@@ -122,6 +123,7 @@ prepare (gboolean x11, int fd, guint32 node, guint32 type, GstElement *audio, GE
   GstElement *src, *sink, *bridge;
   GstPad *ghost;
 
+  self->window = !x11 && type == 2;
   self->audio = audio;
   if (audio && g_object_is_floating (audio))
     gst_object_ref_sink (audio);
@@ -205,6 +207,14 @@ NdCaptureSource *
 nd_capture_source_new_x11 (GstElement *audio, GError **error)
 {
   return prepare (TRUE, -1, 0, 0, audio, error);
+}
+
+void
+nd_capture_source_set_fill (NdCaptureSource *self, gboolean fill)
+{
+  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&self->lock);
+  if (self->window && self->video)
+    g_object_set_data (G_OBJECT (self->video), "nd-fill", GINT_TO_POINTER (!!fill));
 }
 
 GstElement *

@@ -21,6 +21,9 @@ NdCaptureSource *nd_capture_source_new_pipewire (int fd, guint32 node, guint32 t
                                                 GstElement *audio, GError **error);
 NdCaptureSource *nd_capture_source_new_x11 (GstElement *audio, GError **error);
 
+/* Apply the per-window choice before handing the source to the transport. */
+void nd_capture_source_set_fill (NdCaptureSource *self, gboolean fill);
+
 /* Transfer full, non-floating, once per track. Safe from pipeline threads. */
 GstElement *nd_capture_source_take_video (NdCaptureSource *self);
 GstElement *nd_capture_source_take_audio (NdCaptureSource *self);
