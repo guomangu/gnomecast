@@ -1,3 +1,5 @@
 # Miracast
 
 wfd-server.c gère le serveur RTSP. wfd-client.c négocie les capacités et wfd-media-factory.c assemble les sources et les encodeurs. Exécuter le test wfd-qos-segment puis contrôler séparément son et image sur un récepteur P2P ou MICE.
+
+La vidéo issue du pont appsrc passe par videorate avant la mise à l’échelle et le filtre négocié. La capture du bureau et la mire gardent leur chemin direct. Le test `scripts/check-file-rtsp.sh HEAD` valide le profil RTSP local, sans négociation P2P ou MICE.

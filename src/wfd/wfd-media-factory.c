@@ -139,10 +139,21 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
 
   gboolean success = TRUE;
 
-  /* Test input, will be replaced by real source */
+  /* Each sink supplies a separate source with a static src pad. */
   g_signal_emit (self, signals[SIGNAL_CREATE_SOURCE], 0, &source);
   g_assert (source);
   success &= gst_bin_add (bin, source);
+
+  /* The file bridge has a fixed cadence. The receiver chooses the final
+   * refresh rate, which can differ from the initial RTSP profile. */
+  GstElement *input = source;
+  GstElementFactory *factory = gst_element_get_factory (source);
+  if (factory && g_str_equal (GST_OBJECT_NAME (factory), "appsrc"))
+    {
+      input = gst_element_factory_make ("videorate", "wfd-file-rate");
+      success &= gst_bin_add (bin, input);
+      success &= gst_element_link (source, input);
+    }
 
   scale = gst_element_factory_make ("videoscale", "wfd-scale");
   g_object_set (scale,
@@ -316,7 +327,7 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                 "max-size-time", 500 * GST_MSECOND,
                 NULL);
 
-  success &= gst_element_link_many (source,
+  success &= gst_element_link_many (input,
                                     scale,
                                     sinkfilter,
                                     convert,
