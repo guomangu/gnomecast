@@ -63,3 +63,5 @@ Après scripts/media-fixtures.sh, lancer `python3 tests/check-audio-selection.py
 Avec `GND_MEDIA_FIXTURES` défini, le test `/subtitle/pixels` compare cinq images du MKV témoin aux mêmes images avec sous-titres intégrés ou externes (SRT, WebVTT, ASS et SSA). Il contrôle la variation de luminance en bas de l’image pendant les deux répliques en français et en arabe, leur intervalle, un retard de 500 ms et les avances de 900 ms et 2 100 ms qui coupent ou suppriment la première réplique. Il ne vérifie pas la forme des glyphes. Le test de file contrôle le déplacement et la désactivation des choix indépendants sur deux occurrences du même fichier.
 
 Avec `--subtitles`, le script `check-audio-selection.py` utilise un fond noir, la piste audio 2 et deux répliques. La mesure à 20 images/s contrôle apparition et disparition en DLNA simulé pour MKV intégré, SRT +200 ms, VTT −200 ms, ASS et SSA. Vérifier séparément la lisibilité des glyphes.
+
+cast-loop.py répond aux commandes Cast V2 sur la boucle locale du test PipeWire. Le scénario cast vérifie la demande de direct et décode le segment HLS. Aucun appareil Google ni service externe ne participe.

@@ -6,7 +6,7 @@ root=$(realpath "$(dirname "$0")/..")
 helper=$(realpath "${1:?path to the private helper}")
 test -x "$helper"
 mode=${2:-stop}
-case $mode in stop|no-get|eof|kill|fill|suspend|airplay1) ;; *) exit 2 ;; esac
+case $mode in stop|no-get|eof|kill|cast|fill|suspend|airplay1) ;; *) exit 2 ;; esac
 exec timeout -k 3 80 bwrap --die-with-parent --unshare-all --clearenv \
   --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/passwd /etc/passwd \
@@ -16,5 +16,6 @@ exec timeout -k 3 80 bwrap --die-with-parent --unshare-all --clearenv \
   --setenv GND_TEST_END "$mode" --setenv PIPEWIRE_RUNTIME_DIR /tmp/runtime --ro-bind "$helper" /helper \
   --ro-bind "$root/tests/test-dlna.py" /renderer.py \
   --ro-bind "$root/tests/airplay-loop.py" /airplay-loop.py \
+  --ro-bind "$root/tests/cast-loop.py" /cast-loop.py \
   --ro-bind "$root/tests/pipewire-live.py" /test.py --chdir /tmp \
   /usr/bin/bash -ec 'chmod 700 /tmp/runtime; exec dbus-run-session -- python3 /test.py'

@@ -79,3 +79,5 @@ Le scénario check-desktop-ui.sh vérifie aussi les trois réponses du dialogue 
 Les contrôles GTK, RTSP et check-revision.sh acceptent GNOMECAST_TEST_IMAGE pour sélectionner une image locale. Pour Fedora 44, utiliser localhost/gnomecast-media:44 du [guide de construction](../build-aux/README.md).
 
 Pour la qualification multimédia de la matrice, monter le dossier synthétique en lecture seule et définir GND_MEDIA_FIXTURES dans le conteneur. Les huit configurations utilisent les fixtures. La première avec moteur vérifie aussi les pistes audio reçues et les sous-titres chronométrés sur la boucle locale. Sans cette variable, la matrice ne prouve pas le décodage de ces médias.
+
+Le mode cast de check-pipewire.sh utilise Python protobuf et la commande openssl dans le bac à sable. Le certificat local éphémère reste dans le tmpfs.

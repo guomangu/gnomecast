@@ -118,8 +118,9 @@ def run():
         proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
                         stdout=sp.PIPE, bufsize=0)
     case = runpy.run_path("/renderer.py")["DLNA"]()
-    air = runpy.run_path("/airplay-loop.py") if mode == "airplay1" else None
-    device = air["receiver"](case) if air else case.renderer()
+    hls = runpy.run_path("/airplay-loop.py") if mode in ("cast", "airplay1") else None
+    receiver = runpy.run_path("/cast-loop.py") if mode == "cast" else hls
+    device = receiver["receiver"](case) if receiver else case.renderer()
 
     def send(**fields):
         proc.stdin.write(json.dumps({"v": 1, **fields}).encode() + b"\n")
@@ -136,7 +137,9 @@ def run():
     send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if mode == "fill" else {})),
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
-         if air else dict(protocol="dlna", device="uuid:test", interface="lo",
+         if mode == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
+                    location=f"127.0.0.1:{device.server_port}")
+         if mode == "cast" else dict(protocol="dlna", device="uuid:test", interface="lo",
                     location=f"http://127.0.0.1:{device.server_port}/description.xml"))
     assert receive()["ok"]
     for _ in range(6):
@@ -146,7 +149,7 @@ def run():
     else:
         raise AssertionError("no live listener")
     method, url = device.actions.get(timeout=8)
-    if air:
+    if hls:
         assert method == "Play"
     else:
         assert method == "SetAVTransportURI"
@@ -179,8 +182,8 @@ def run():
         case.doCleanups()
         print(f"PASS PipeWire → DLNA: {mode}, encoder exit and port closure")
         return
-    if air:
-        data = air["read_hls"](source)
+    if hls:
+        data = hls["read_hls"](source)
     else:
         reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
         reader.request("GET", source.path)
@@ -213,13 +216,13 @@ def run():
     assert device.actions.get(timeout=6)[0] == "Stop"
     proc.stdin.close()
     assert proc.wait(timeout=6) == 0
-    if not air:
+    if not hls:
         reader.close()
     case.doCleanups()
     with socket.socket() as probe:
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
-    if not air:
+    if not hls:
         data = complete_sample(data)
     verify(data)
     if mode in ("fill", "suspend"):
