@@ -251,3 +251,9 @@ Voir [audit Fire TV](audit-fire-tv.md). Délais séparés et cause NetworkManage
 ## Interface de groupe et motif nftables
 
 Code à 61fe2ac et simulations à 7b5837f. Fedora 44 et 45 ont chacune validé huit tests Meson ciblés et onze scénarios GTK sous Xvfb, dont le groupe observé, le partage, la persistance du rapport et sa réinitialisation. Aucun avertissement Gnomecast dans cette dernière série. En espace réseau isolé, des interfaces factices du noyau ont confirmé que le résolveur ignore un groupe préexistant et une autre carte, écarte deux candidats ambigus et accepte le nom confirmé par NetworkManager simulé. Le symbole nftables et les compteurs sont détaillés dans [l’audit](audit-fire-tv.md). Aucun changement de nom sur l’hôte.
+
+## RPM Fedora 44 preview14
+
+Produit 61fe2ac. Les archives hors ligne incluent les tests de sélection d’encodeur et réussissent la comparaison du moteur reconstruit. RPM local non signé, empreintes vérifiées. DNF en environnement isolé avec installation, suppression, mises à jour et retours depuis les versions 5, 7, 8, 10, 11, 12 et 13. Simulation RPM sur le poste sans installation.
+
+Les 24 tests Meson et 30 répétitions cc-http passent. Sur les binaires extraits, dix scénarios GTK Bureau, 39 essais PipeWire, sept commandes ou remplacements de média, douze choix audio et cinq contrôles de sous-titres réussissent. RTSP local et négociation simulée 720p avec AAC et H.264 Baseline contraint ou High, mode incompatible refusé. Le guide et les fragments nftables accompagnent le RPM. La liaison réelle Fire TV reste à qualifier avec cette version.
