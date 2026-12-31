@@ -22,6 +22,9 @@
 #include <libportal-gtk4/portal-gtk4.h>
 #include "gnome-network-displays-config.h"
 #include "nd-codec-install.h"
+#include "nd-cast-session.h"
+#include "nd-capture-policy.h"
+#include "nd-source-spec.h"
 #include "nd-dummy-provider.h"
 #include "nd-meta-provider.h"
 #include "nd-nm-device-registry.h"
@@ -55,7 +58,7 @@ struct _NdWindow
 
   NdPulseaudio          *pulse;
 
-  GCancellable          *cancellable;
+  NdCastSession         *cast;
 
   NdSink                *stream_sink;
 
@@ -100,7 +103,7 @@ nd_window_screencast_get_source (NdWindow * self)
   GVariant *streams = NULL;
   GVariantIter iter;
   guint32 node_id;
-  guint32 screencast_type;
+  guint32 screencast_type = ND_SCREEN_CAST_SOURCE_TYPE_MONITOR;
 
   if (!self->session)
     g_error ("XDP session not found!");
@@ -225,6 +228,41 @@ sink_create_audio_source_cb (NdWindow * self, NdSink * sink)
 }
 
 static void
+release_binding (gpointer binding)
+{
+  g_binding_unbind (binding);
+  g_object_unref (binding);
+}
+
+static void
+stop_cast (NdWindow *self)
+{
+  if (self->stream_sink)
+    g_signal_handlers_disconnect_by_data (self->stream_sink, self);
+  g_ptr_array_set_size (self->sink_property_bindings, 0);
+  nd_cast_session_stop (self->cast);
+  g_clear_object (&self->stream_sink);
+  if (self->session)
+    {
+      g_signal_handlers_disconnect_by_data (self->session, self);
+      xdp_session_close (self->session);
+      g_clear_object (&self->session);
+    }
+  if (self->pulse)
+    {
+      nd_pulseaudio_unload (self->pulse);
+      g_clear_object (&self->pulse);
+    }
+  self->use_x11 = FALSE;
+  self->screencast_type = ND_SCREEN_CAST_SOURCE_TYPE_MONITOR;
+  g_list_store_remove_all (self->connect_sink_list_model);
+  g_list_store_remove_all (self->stream_sink_list_model);
+  g_list_store_remove_all (self->error_sink_list_model);
+  gtk_stack_set_visible_child_name (self->step_stack, "find");
+  g_object_set (self->meta_provider, "discover", TRUE, NULL);
+}
+
+static void
 sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
 {
   NdSinkState state;
@@ -284,17 +322,7 @@ sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
       break;
 
     case ND_SINK_STATE_DISCONNECTED:
-      g_list_store_remove_all (self->connect_sink_list_model);
-      g_list_store_remove_all (self->stream_sink_list_model);
-      g_list_store_remove_all (self->error_sink_list_model);
-
-      gtk_stack_set_visible_child_name (self->step_stack, "find");
-      g_object_set (self->meta_provider, "discover", TRUE, NULL);
-
-      g_ptr_array_set_size (self->sink_property_bindings, 0);
-
-      g_signal_handlers_disconnect_by_data (self->stream_sink, self);
-      g_clear_object (&self->stream_sink);
+      stop_cast (self);
       break;
     }
 }
@@ -310,137 +338,59 @@ transform_str_is_set_to_bool (GBinding     *binding,
   return TRUE;
 }
 
-static void
-nd_screencast_started_cb (GObject      *source_object,
-                          GAsyncResult *result,
-                          gpointer      user_data)
+typedef struct
 {
-  g_autoptr(GError) error = NULL;
-  XdpSession *session = XDP_SESSION (source_object);
-  NdWindow *window = ND_WINDOW (user_data);
+  GWeakRef window;
+  guint64 generation;
+} CastRequest;
 
-  if (!xdp_session_start_finish (session, result, &error))
-    {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        {
-          g_warning ("Error initializing screencast portal: %s", error->message);
-
-          /* Unknown method means the portal does not exist, give a slightly
-           * more specific warning then.
-           */
-          if (g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD))
-            g_warning ("Screencasting portal is unavailable! It is required to select the monitor to stream!");
-
-          g_warning ("Falling back to X11! You need to fix your setup to avoid issues (XDG Portals and/or mutter screencasting support)!");
-          window->use_x11 = TRUE;
-        }
-
-      g_warning ("Failed to start screencast session: %s", error->message);
-      return;
-    }
-  g_debug ("Created screencast session");
+static CastRequest *
+cast_request_new (NdWindow *self, guint64 generation)
+{
+  CastRequest *request = g_new0 (CastRequest, 1);
+  g_weak_ref_init (&request->window, self);
+  request->generation = generation;
+  return request;
 }
 
 static void
-session_closed_cb (NdWindow *self)
+cast_request_free (CastRequest *request)
 {
-  g_debug ("Session closed");
-  if (self->stream_sink)
-    nd_sink_stop_stream (self->stream_sink);
+  g_weak_ref_clear (&request->window);
+  g_free (request);
+}
 
-  g_clear_object (&self->session);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (CastRequest, cast_request_free)
+
+static NdWindow *
+cast_request_window (CastRequest *request)
+{
+  NdWindow *self = g_weak_ref_get (&request->window);
+  if (self && (!self->cast || !nd_cast_session_is_current (self->cast, request->generation)))
+    g_clear_object (&self);
+  return self;
 }
 
 static void
-nd_screencast_init_cb (GObject      *source_object,
-                       GAsyncResult *result,
-                       gpointer      user_data)
+start_transport (NdWindow *self, guint64 generation)
 {
-  g_autoptr(GError) error = NULL;
-  XdpPortal *portal = XDP_PORTAL (source_object);
-  NdWindow *window = ND_WINDOW (user_data);
-  XdpParent *parent = NULL;
-
-  window->portal = portal;
-  window->session = xdp_portal_create_screencast_session_finish (window->portal, result, &error);
-  if (window->session == NULL)
+  NdSink *sink = nd_cast_session_start (self->cast, generation,
+                                        self->test_pattern ? NULL : G_CALLBACK (sink_create_source_cb),
+                                        self->test_pattern ? NULL : G_CALLBACK (sink_create_audio_source_cb),
+                                        G_OBJECT (self));
+  if (!sink)
     {
-      g_warning ("Failed to create screencast session: %s", error->message);
-      window->use_x11 = TRUE;
+      if (self->cast && !nd_cast_session_get_source (self->cast))
+        stop_cast (self);
       return;
     }
-
-  g_signal_connect_object (window->session,
-                           "closed",
-                           (GCallback) session_closed_cb,
-                           window,
-                           G_CONNECT_SWAPPED);
-
-  parent = xdp_parent_new_gtk (GTK_WINDOW (window));
-  xdp_session_start (window->session, parent, NULL, nd_screencast_started_cb, window);
-  xdp_parent_free (parent);
-}
-
-static void
-find_sink_list_row_activated_cb (NdWindow *self, NdSinkRow *row, GtkListBox *sink_list)
-{
-  NdSink *sink;
-
-  if (!self->test_pattern && !self->use_x11 && !self->portal)
-    {
-      g_warning ("Cannot start streaming right now as we don't have a portal!");
-      return;
-    }
-
-  if (!self->use_x11 && self->portal && !self->session)
-    {
-      xdp_portal_create_screencast_session (self->portal,
-                                            XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL,
-                                            XDP_SCREENCAST_FLAG_NONE,
-                                            XDP_CURSOR_MODE_EMBEDDED,
-                                            XDP_PERSIST_MODE_NONE,
-                                            NULL,
-                                            self->cancellable,
-                                            nd_screencast_init_cb,
-                                            self);
-      g_debug ("NdWindow: Re-creating portal session!");
-      return;
-    }
-
-  g_assert (ND_IS_SINK_ROW (row));
-
-  sink = nd_sink_row_get_sink (row);
-  self->stream_sink = nd_sink_start_stream (sink);
-
-  if (!self->stream_sink)
-    {
-      g_warning ("NdWindow: Could not start streaming!");
-      return;
-    }
-
-  if (!self->test_pattern)
-    {
-      g_signal_connect_object (self->stream_sink,
-                               "create-source",
-                               (GCallback) sink_create_source_cb,
-                               self,
-                               G_CONNECT_SWAPPED);
-
-      g_signal_connect_object (self->stream_sink,
-                               "create-audio-source",
-                               (GCallback) sink_create_audio_source_cb,
-                               self,
-                               G_CONNECT_SWAPPED);
-    }
+  self->stream_sink = g_object_ref (sink);
 
   g_signal_connect_object (self->stream_sink,
                            "notify::state",
                            (GCallback) sink_notify_state_cb,
                            self,
                            G_CONNECT_SWAPPED);
-
-  /* We might have moved into the error state in the meantime. */
-  sink_notify_state_cb (self, NULL, self->stream_sink);
 
   g_ptr_array_add (self->sink_property_bindings,
                    g_object_ref (g_object_bind_property (self->stream_sink,
@@ -469,6 +419,154 @@ find_sink_list_row_activated_cb (NdWindow *self, NdSinkRow *row, GtkListBox *sin
 
   g_object_set (self->meta_provider, "discover", FALSE, NULL);
   g_list_store_append (self->connect_sink_list_model, self->stream_sink);
+  sink_notify_state_cb (self, NULL, self->stream_sink);
+}
+
+static void
+pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(CastRequest) request = data;
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  g_autoptr(GError) error = NULL;
+
+  if (g_async_initable_init_finish (G_ASYNC_INITABLE (object), result, &error))
+    {
+      if (!self)
+        {
+          nd_pulseaudio_unload (ND_PULSEAUDIO (object));
+          return;
+        }
+      self->pulse = g_object_ref (ND_PULSEAUDIO (object));
+    }
+  else if (self)
+    g_warning ("System audio unavailable: %s", error->message);
+  if (self)
+    start_transport (self, request->generation);
+}
+
+static void
+prepare_audio (NdWindow *self, guint64 generation)
+{
+  g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new ("GNOME Network Displays",
+                                                    (gchar *) nd_cast_session_get_uuid (self->cast));
+  /* PulseAudio does not implement cancellation. Finish even obsolete requests
+   * so their private module can be unloaded. */
+  g_async_initable_init_async (G_ASYNC_INITABLE (pulse), G_PRIORITY_DEFAULT, NULL,
+                               pulse_ready, cast_request_new (self, generation));
+}
+
+static void
+capture_failed (NdWindow *self, const gchar *detail)
+{
+  stop_cast (self);
+  AdwDialog *dialog = adw_alert_dialog_new (_("Screen sharing stopped"), detail);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static void
+portal_closed (XdpSession *session, NdWindow *self)
+{
+  if (self->session == session)
+    {
+      g_clear_object (&self->session);
+      capture_failed (self, _("The screen sharing session was closed."));
+    }
+}
+
+static void
+portal_started (GObject *object, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(CastRequest) request = data;
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  g_autoptr(GError) error = NULL;
+  gboolean ok = xdp_session_start_finish (XDP_SESSION (object), result, &error);
+
+  if (!self || self->session != XDP_SESSION (object))
+    return;
+  GVariant *streams = ok ? xdp_session_get_streams (self->session) : NULL;
+  if (!streams || !g_variant_n_children (streams))
+    {
+      capture_failed (self, _("No screen or window was shared."));
+      return;
+    }
+  prepare_audio (self, request->generation);
+}
+
+static void
+portal_unavailable (NdWindow *self, guint64 generation, GError *error)
+{
+  GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (self));
+  if (g_strcmp0 (G_OBJECT_TYPE_NAME (display), "GdkX11Display") == 0 &&
+      nd_capture_can_fallback_x11 (g_getenv ("XDG_SESSION_TYPE"), error))
+    {
+      self->use_x11 = TRUE;
+      prepare_audio (self, generation);
+      return;
+    }
+  capture_failed (self, _("The screen sharing portal could not create a session."));
+}
+
+static void
+portal_created (GObject *object, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(CastRequest) request = data;
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(XdpSession) session =
+    xdp_portal_create_screencast_session_finish (XDP_PORTAL (object), result, &error);
+
+  if (!self)
+    {
+      if (session)
+        xdp_session_close (session);
+      return;
+    }
+  if (!session)
+    {
+      portal_unavailable (self, request->generation, error);
+      return;
+    }
+  self->session = g_steal_pointer (&session);
+  g_signal_connect_object (self->session, "closed", G_CALLBACK (portal_closed), self, 0);
+  XdpParent *parent = xdp_parent_new_gtk (GTK_WINDOW (self));
+  xdp_session_start (self->session, parent, nd_cast_session_get_cancellable (self->cast),
+                     portal_started, g_steal_pointer (&request));
+  xdp_parent_free (parent);
+}
+
+static void
+find_sink_list_row_activated_cb (NdWindow *self, NdSinkRow *row, GtkListBox *sink_list)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(NdSourceSpec) source = self->test_pattern ? nd_source_spec_new_pattern () :
+                                                       nd_source_spec_new_desktop ();
+  if (nd_cast_session_get_source (self->cast))
+    return;
+  guint64 generation = nd_cast_session_begin (self->cast, nd_sink_row_get_sink (row), source);
+  if (!generation)
+    return;
+  if (self->test_pattern)
+    {
+      start_transport (self, generation);
+      return;
+    }
+
+  gtk_label_set_text (self->connect_state_label, _("Starting to stream"));
+  gtk_stack_set_visible_child_name (self->step_stack, "connect");
+  if (!self->portal)
+    self->portal = xdp_portal_initable_new (&error);
+  if (!self->portal)
+    {
+      portal_unavailable (self, generation, error);
+      return;
+    }
+  xdp_portal_create_screencast_session (self->portal,
+                                        XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL,
+                                        XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
+                                        XDP_PERSIST_MODE_NONE, NULL,
+                                        nd_cast_session_get_cancellable (self->cast),
+                                        portal_created, cast_request_new (self, generation));
 }
 
 static void
@@ -536,15 +634,7 @@ gnome_nd_window_finalize (GObject *obj)
 {
   NdWindow *self = ND_WINDOW (obj);
 
-  g_cancellable_cancel (self->cancellable);
-  g_clear_object (&self->cancellable);
-  if (self->pulse)
-    nd_pulseaudio_unload (self->pulse);
   g_clear_object (&self->portal);
-  g_clear_object (&self->pulse);
-
-  g_clear_object (&self->stream_sink);
-
   g_clear_object (&self->meta_provider);
   g_clear_object (&self->nm_device_registry);
 #ifdef HAVE_AVAHI
@@ -552,12 +642,6 @@ gnome_nd_window_finalize (GObject *obj)
 #endif
 
   g_clear_pointer (&self->sink_property_bindings, g_ptr_array_unref);
-
-  if (self->session)
-    xdp_session_close (self->session);
-
-  if (self->session)
-    g_clear_object (&self->session);
 
   G_OBJECT_CLASS (gnome_nd_window_parent_class)->finalize (obj);
 }
@@ -567,8 +651,14 @@ gnome_nd_window_dispose (GObject *obj)
 {
   NdWindow *self = ND_WINDOW (obj);
 
+  if (self->cast)
+    {
+      stop_cast (self);
+      g_clear_object (&self->cast);
+    }
 #ifdef HAVE_AVAHI
-  g_object_run_dispose (G_OBJECT (self->avahi_client));
+  if (self->avahi_client)
+    g_object_run_dispose (G_OBJECT (self->avahi_client));
 #endif
 
   G_OBJECT_CLASS (gnome_nd_window_parent_class)->dispose (obj);
@@ -604,34 +694,9 @@ gnome_nd_window_class_init (NdWindowClass *klass)
 }
 
 static void
-nd_pulseaudio_init_async_cb (GObject      *source_object,
-                             GAsyncResult *res,
-                             gpointer      user_data)
-{
-  NdWindow *window;
-
-  g_autoptr(GError) error = NULL;
-
-  if (!g_async_initable_init_finish (G_ASYNC_INITABLE (source_object), res, &error))
-    {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        g_warning ("Error initializing pulse audio sink: %s", error->message);
-
-      g_object_unref (source_object);
-      return;
-    }
-
-  window = ND_WINDOW (user_data);
-  window->pulse = ND_PULSEAUDIO (source_object);
-}
-
-static void
 stream_stop_clicked_cb (NdWindow *self)
 {
-  if (!self->stream_sink)
-    return;
-
-  nd_sink_stop_stream (self->stream_sink);
+  stop_cast (self);
 }
 
 static void
@@ -649,8 +714,6 @@ on_meta_provider_has_provider_changed_cb (NdWindow *self, GParamSpec *pspec, NdM
 static void
 gnome_nd_window_init (NdWindow *self)
 {
-  g_autoptr(GError) error = NULL;
-  NdPulseaudio *pulse;
 
   g_debug ("GNOME Network Displays v%s started", PACKAGE_VERSION);
 
@@ -699,7 +762,7 @@ gnome_nd_window_init (NdWindow *self)
                            self,
                            G_CONNECT_SWAPPED);
 
-  self->cancellable = g_cancellable_new ();
+  self->cast = nd_cast_session_new ();
 
   /* All of these buttons just stop the stream, which will return us
    * to the DISCONNECTED state and the selection page. */
@@ -721,36 +784,5 @@ gnome_nd_window_init (NdWindow *self)
                            self,
                            G_CONNECT_SWAPPED);
 
-  self->sink_property_bindings = g_ptr_array_new_full (0, (GDestroyNotify) g_binding_unbind);
-  if (self->test_pattern)
-    return;
-
-  self->portal = xdp_portal_initable_new (&error);
-  if (error)
-    {
-      g_warning ("Failed to create screencast portal: %s", error->message);
-      self->use_x11 = TRUE;
-      g_clear_object (&self->portal);
-    }
-
-  if (self->portal)
-    {
-      xdp_portal_create_screencast_session (self->portal,
-                                            XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL,
-                                            XDP_SCREENCAST_FLAG_NONE,
-                                            XDP_CURSOR_MODE_EMBEDDED,
-                                            XDP_PERSIST_MODE_NONE,
-                                            NULL,
-                                            self->cancellable,
-                                            nd_screencast_init_cb,
-                                            self);
-      g_debug ("NdWindow: Creating portal session!");
-    }
-
-  pulse = nd_pulseaudio_new ("GNOME Network Displays", "gnome-network-displays");
-  g_async_initable_init_async (G_ASYNC_INITABLE (pulse),
-                               G_PRIORITY_LOW,
-                               self->cancellable,
-                               nd_pulseaudio_init_async_cb,
-                               self);
+  self->sink_property_bindings = g_ptr_array_new_full (0, release_binding);
 }
