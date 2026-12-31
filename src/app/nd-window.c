@@ -70,6 +70,7 @@ struct _NdWindow
   NdFileStream          *file_stream;
   guint                  file_drain;
   GtkButton             *file_pause;
+  GtkLabel              *control_status;
   GtkWidget             *photo_options;
   GtkSpinButton         *photo_seconds;
   gboolean               paused;
@@ -347,6 +348,8 @@ stop_cast (NdWindow *self)
       nd_file_stream_stop (self->file_stream);
     }
   self->paused = FALSE;
+  gtk_widget_set_visible (GTK_WIDGET (self->control_status), FALSE);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
   gtk_button_set_label (self->file_pause, _("Pause"));
   gtk_widget_set_visible (GTK_WIDGET (self->file_pause), FALSE);
   gtk_label_set_text (self->stream_state_label, "");
@@ -700,6 +703,20 @@ file_error (NdFileStream *stream, const gchar *message, NdWindow *self)
 static void
 toggle_pause (NdWindow *self)
 {
+  if (self->file_route && !self->file_stream)
+    {
+      if (!gtk_widget_get_sensitive (GTK_WIDGET (self->file_pause)))
+        return;
+      if (nd_file_player_set_paused (self->player, !self->paused))
+        {
+          gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
+          gtk_label_set_text (self->control_status, _("Waiting for the receiver…"));
+        }
+      else
+        gtk_label_set_text (self->control_status, _("The receiver did not confirm the playback command. Try again."));
+      gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
+      return;
+    }
   if (!self->file_stream)
     return;
   self->paused = !self->paused;
@@ -1323,6 +1340,19 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
 {
   close_pair_dialog (self);
   gtk_widget_set_sensitive (GTK_WIDGET (self->forget_pairing), !nd_file_player_busy (player));
+  if (g_str_equal (state, "control_failed"))
+    {
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+      gtk_label_set_text (self->control_status, detail);
+      gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
+      return;
+    }
+  gtk_widget_set_visible (GTK_WIDGET (self->control_status), FALSE);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+  self->paused = g_str_equal (state, "paused");
+  gtk_button_set_label (self->file_pause, self->paused ? _("Resume") : _("Pause"));
+  gtk_widget_set_visible (GTK_WIDGET (self->file_pause), self->file_route &&
+                          (self->paused || g_str_equal (state, "playing")));
   if (g_str_equal (state, "pairing"))
     {
       self->pair_dialog = adw_alert_dialog_new (_("Pair with AirPlay"), _("Enter the four-digit code shown on the receiver. Pairing keys stay in memory until you forget them or close the window."));
@@ -1346,9 +1376,9 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       gtk_stack_set_visible_child_name (self->step_stack, "connect");
       return;
     }
-  if (g_str_equal (state, "connecting") || g_str_equal (state, "playing"))
+  if (g_str_equal (state, "connecting") || g_str_equal (state, "playing") || self->paused)
     {
-      gboolean playing = g_str_equal (state, "playing");
+      gboolean playing = self->paused || g_str_equal (state, "playing");
       gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), playing && self->file_route);
       const gchar *source = gtk_label_get_text (self->media_name);
       const gchar *target = detail;
@@ -1363,7 +1393,9 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
           source = !playing ? _("Desktop") :
                    (!self->share_audio || g_strcmp0 (detail, "video_only") == 0) ? _("Live · No system audio") : _("Live");
         }
-      g_autofree gchar *label = g_strdup_printf ("%s → %s · Go2TV", source, target);
+      g_autofree gchar *label = self->paused ?
+        g_strdup_printf ("%s · %s → %s · Go2TV", _("Paused"), source, target) :
+        g_strdup_printf ("%s → %s · Go2TV", source, target);
       gtk_label_set_text (playing ? self->stream_state_label : self->connect_state_label, label);
       gtk_stack_set_visible_child_name (self->step_stack, playing ? "stream" : "connect");
       return;
@@ -2051,6 +2083,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, codec_install_audio);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, codec_install_video);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, file_pause);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, control_status);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_options);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_seconds);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_cancel);

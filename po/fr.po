@@ -753,3 +753,9 @@ msgstr "Encodage logiciel"
 
 msgid "Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load."
 msgstr "L’accélération matérielle est automatique si la case est décochée. L’encodage logiciel peut augmenter la charge du processeur."
+
+msgid "Waiting for the receiver…"
+msgstr "En attente du récepteur…"
+
+msgid "The receiver did not confirm the playback command. Try again."
+msgstr "Le récepteur n’a pas confirmé la commande de lecture. Réessayez."
