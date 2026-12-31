@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+version=${1:?Fedora release}
+case "$version" in 44|45) ;; *) exit 2 ;; esac
+module=$(realpath "${2:?prepared Go module with vendor}")
+out=$(realpath -m "${3:?output directory}")
+mkdir -p "$out"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/gnomecast"
+git archive HEAD | tar -x -C "$tmp/gnomecast"
+git rev-parse HEAD >"$tmp/gnomecast/REVISION"
+cd "$tmp/gnomecast"
+export GOTOOLCHAIN=local GOPROXY=off GOWORK=off
+python3 scripts/build-go2tv.py "$(command -v go)" "$module" gnd-go2tv
+python3 packaging/collect-go-licenses.py "$module" go-licenses
+tar -cf "$tmp/gnomecast.tar" -C "$tmp" gnomecast
+podman run --rm --network none --security-opt label=disable \
+  -v "$tmp:/inputs:ro" -v "$out:/rpm" "localhost/gnomecast:$version" \
+  rpmbuild -bb --define '_sourcedir /inputs' --define '_rpmdir /rpm' \
+  --define '_smp_build_ncpus 3' /inputs/gnomecast/packaging/gnomecast.spec
