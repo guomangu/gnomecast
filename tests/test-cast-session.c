@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <gst/gst.h>
-#include "nd-capture-policy.h"
 #include "nd-cast-session.h"
 
 typedef struct {
@@ -270,17 +269,35 @@ test_portal_generation (void)
 }
 
 static void
-test_portal (void)
+test_portal_revoked (void)
 {
-  g_autoptr(GError) denied = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "denied");
-  g_autoptr(GError) cancel = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_CANCELLED, "cancelled");
-  g_autoptr(GError) missing = g_error_new_literal (G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN, "missing");
+  g_autoptr(NdCastSession) session = nd_cast_session_new ();
+  guint64 first = nd_cast_session_begin_portal (session);
+  g_autoptr(GCancellable) pending = g_object_ref (nd_cast_session_get_cancellable (session));
+  g_autoptr(NdSourceSpec) original = g_object_ref (nd_cast_session_get_source (session));
+  g_autoptr(GError) error = NULL;
 
-  g_assert_false (nd_capture_can_fallback_x11 ("x11", denied));
-  g_assert_false (nd_capture_can_fallback_x11 ("x11", cancel));
-  g_assert_true (nd_capture_can_fallback_x11 ("x11", missing));
-  g_assert_false (nd_capture_can_fallback_x11 ("wayland", missing));
-  g_assert_false (nd_capture_can_fallback_x11 (NULL, missing));
+  /* Revoke while the portal's remote FD is still pending, before stop. */
+  g_cancellable_cancel (pending);
+  g_assert_true (g_cancellable_set_error_if_cancelled (pending, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  g_assert_false (nd_cast_session_is_current (session, first));
+  g_assert_true (nd_cast_session_get_source (session) == original);
+  g_assert_null (nd_cast_session_start (session, first, NULL, NULL, NULL));
+  g_assert_null (nd_cast_session_get_sink (session));
+  nd_cast_session_stop (session);
+  g_assert_null (nd_cast_session_get_source (session));
+
+  guint64 next = nd_cast_session_begin_portal (session);
+  g_assert_cmpuint (next, >, first);
+  g_assert_true (nd_cast_session_get_cancellable (session) != pending);
+  g_assert_true (nd_cast_session_get_source (session) != original);
+  g_assert_cmpint (nd_source_spec_get_kind (nd_cast_session_get_source (session)), ==, ND_SOURCE_DESKTOP);
+  g_assert_false (nd_cast_session_is_current (session, first));
+  g_assert_true (nd_cast_session_is_current (session, next));
+  g_assert_null (nd_cast_session_start (session, next, NULL, NULL, NULL));
+  g_assert_null (nd_cast_session_get_sink (session));
+  nd_cast_session_stop (session);
 }
 
 int
@@ -292,7 +309,7 @@ main (int argc, char **argv)
   g_test_add_func ("/cast/restart", test_restart);
   g_test_add_func ("/cast/cancel-before-transport", test_cancel_before_transport);
   g_test_add_func ("/cast/interrupt", test_interrupt);
-  g_test_add_func ("/cast/portal", test_portal);
+  g_test_add_func ("/cast/portal-revoked", test_portal_revoked);
   g_test_add_func ("/cast/portal-generation", test_portal_generation);
   return g_test_run ();
 }
