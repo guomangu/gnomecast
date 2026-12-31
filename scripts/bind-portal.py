@@ -161,7 +161,21 @@ def apply(module, check):
     region = (files / "window.go.in").read_bytes()
     if window.exists() and window.read_bytes() != region:
         raise SystemExit("Unexpected window adapter. Regenerate vendor.")
-    for path, content in ((encoder_test, encoder_test_code), (wire, pw.encode()), (window, region), (prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
+    # Upstream SeekFromStart refreshes the media ID and forces playback.
+    cast_files = []
+    for name, target, digest in (
+        ("cast_seek.go.in", "castprotocol/client.go", "69c86aff520320432cc2642bd4812650ac88128991dc0e560e1f1792f237698d"),
+        ("cast_application_seek.go.in", "castprotocol/v2/application/application.go", "fcbd034c3443d95d206e45daea5ab7230f100f8bc3dbe988f265b64d26226e17"),
+    ):
+        upstream = root / target
+        overlay = upstream.with_name("gnomecast_seek.go")
+        if upstream.resolve() != upstream or hashlib.sha256(upstream.read_bytes()).hexdigest() != digest:
+            raise SystemExit("Unexpected Cast sources. Regenerate the locked module.")
+        contents = (files / name).read_bytes()
+        if overlay.resolve() != overlay or (overlay.exists() and overlay.read_bytes() != contents):
+            raise SystemExit("Unexpected Cast adapter. Regenerate the locked module.")
+        cast_files.append((overlay, contents))
+    for path, content in (*cast_files, (encoder_test, encoder_test_code), (wire, pw.encode()), (window, region), (prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
         if path.exists() and path.read_bytes() == content:
             continue
         if check:
