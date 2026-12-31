@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <gst/gst.h>
 #include "nd-dummy-provider.h"
+#include "wfd/wfd-media-factory.h"
 #include "nd-dummy-wfd-sink.h"
 
 static void
@@ -27,6 +28,13 @@ add_branch (GstElement *pipeline, NdSink *sink, gboolean audio)
   g_object_set (source, "num-buffers", 3, NULL);
   gst_bin_add_many (GST_BIN (pipeline), source, target, NULL);
   g_assert_true (gst_element_link_filtered (source, target, caps));
+}
+
+static void
+test_revoked (void)
+{
+  g_autoptr(WfdMediaFactory) factory = wfd_media_factory_new ();
+  g_assert_null (wfd_media_factory_create_element (GST_RTSP_MEDIA_FACTORY (factory), NULL));
 }
 
 static void
@@ -66,6 +74,7 @@ main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   g_test_init (&argc, &argv, NULL);
+  g_test_add_func ("/wfd/revoked", test_revoked);
   g_test_add_func ("/wfd/pattern", test_pattern);
   return g_test_run ();
 }

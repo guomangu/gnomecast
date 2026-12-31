@@ -109,6 +109,20 @@ start (CcHttpServer *server)
 }
 
 static void
+test_revoked (void)
+{
+  g_autoptr(CcHttpServer) server = cc_http_server_new (LOCAL);
+  g_autoptr(GError) error = NULL;
+  /* The first profile requires video. Even available audio must not be
+   * sent when the screen source disappears before pipeline construction. */
+  g_signal_connect (server, "create-audio-source", G_CALLBACK (audio_source), NULL);
+  g_assert_false (cc_http_server_start_server (server, LOCAL, if_nametoindex ("lo"), &error));
+  g_assert_nonnull (error);
+  g_assert_null (cc_http_server_dup_url (server));
+  g_assert_cmpuint (cc_http_server_listening_port (server), ==, 0);
+}
+
+static void
 test_http (void)
 {
   g_autoptr(CcHttpServer) server = cc_http_server_new (LOCAL);
@@ -166,6 +180,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
+  g_test_add_func ("/cc/http/revoked", test_revoked);
   g_test_add_func ("/cc/http/loopback", test_http);
   return g_test_run ();
 }
