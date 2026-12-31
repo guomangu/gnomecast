@@ -247,3 +247,7 @@ Voir [audit Fire TV](audit-fire-tv.md). Délais séparés et cause NetworkManage
 ## IPv4 facultative
 
 À 6247aea, huit tests Meson ciblés et neuf scénarios GTK par version Fedora 44 et 45. Validation libnm et retour au mode automatique, sans activation réelle.
+
+## Interface de groupe et motif nftables
+
+Code à 61fe2ac et simulations à 7b5837f. Fedora 44 et 45 ont chacune validé huit tests Meson ciblés et onze scénarios GTK sous Xvfb, dont le groupe observé, le partage, la persistance du rapport et sa réinitialisation. Aucun avertissement Gnomecast dans cette dernière série. En espace réseau isolé, des interfaces factices du noyau ont confirmé que le résolveur ignore un groupe préexistant et une autre carte, écarte deux candidats ambigus et accepte le nom confirmé par NetworkManager simulé. Le symbole nftables et les compteurs sont détaillés dans [l’audit](audit-fire-tv.md). Aucun changement de nom sur l’hôte.
