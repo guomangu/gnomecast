@@ -6,6 +6,8 @@
 static GtkWidget *
 find (GtkWidget *root, const gchar *icon)
 {
+  if (icon && !strcmp (icon, "audio") && GTK_IS_DROP_DOWN (root))
+    return root;
   if (icon ? GTK_IS_BUTTON (root) &&
       !g_strcmp0 (gtk_button_get_icon_name (GTK_BUTTON (root)), icon) : GTK_IS_LIST_BOX (root))
     return root;
@@ -46,6 +48,8 @@ exercise (NdMediaQueue *queue, gboolean playing)
   GtkWidget *dialog = GTK_WIDGET (adw_window_get_visible_dialog (ADW_WINDOW (window)));
   g_assert_nonnull (dialog);
   GtkListBox *list = GTK_LIST_BOX (find (dialog, NULL));
+  GtkWidget *audio = find (dialog, "audio");
+  g_assert_nonnull (audio);
   GtkWidget *up = find (dialog, "go-up-symbolic");
   GtkWidget *down = find (dialog, "go-down-symbolic");
   GtkWidget *remove = find (dialog, "list-remove-symbolic");
@@ -60,17 +64,32 @@ exercise (NdMediaQueue *queue, gboolean playing)
   g_assert_cmpint (gtk_widget_is_sensitive (remove), ==, !playing);
   if (playing)
     {
+      g_assert_false (gtk_widget_is_sensitive (audio));
       /* Emitting clicked also exercises the guard behind disabled controls. */
       g_signal_emit_by_name (remove, "clicked");
       g_signal_emit_by_name (down, "clicked");
       gtk_list_box_select_row (list, gtk_list_box_get_row_at_index (list, 1));
       g_assert_false (gtk_widget_is_sensitive (up));
+      gint64 limit = g_get_monotonic_time () + 9 * G_USEC_PER_SEC;
+      while (!gtk_widget_is_sensitive (audio) && g_get_monotonic_time () < limit)
+        {
+          g_main_context_iteration (NULL, FALSE);
+          g_usleep (1000);
+        }
+      g_assert_true (gtk_widget_is_sensitive (audio));
+      GtkDropDown *tracks = GTK_DROP_DOWN (audio);
+      g_assert_cmpuint (g_list_model_get_n_items (gtk_drop_down_get_model (tracks)), ==, 3);
+      g_assert_cmpuint (gtk_drop_down_get_selected (tracks), ==, 0);
+      gtk_drop_down_set_selected (tracks, 2);
+      g_assert_cmpuint (nd_media_queue_get_audio (queue, 1), ==, 2);
       g_signal_emit_by_name (up, "clicked");
       check (queue, 0, "a.mp4");
       g_assert_cmpuint (nd_media_queue_length (queue), ==, 3);
       g_assert_true (gtk_widget_is_sensitive (down));
       g_signal_emit_by_name (down, "clicked");
       check (queue, 1, "c.mp4");
+      g_assert_cmpuint (nd_media_queue_get_audio (queue, 1), ==, 0);
+      g_assert_cmpuint (nd_media_queue_get_audio (queue, 2), ==, 2);
       g_assert_false (gtk_widget_is_sensitive (down));
       g_assert_true (gtk_widget_is_sensitive (up));
       g_signal_emit_by_name (up, "clicked");
