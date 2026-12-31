@@ -6,9 +6,11 @@ Ce guide concerne la préversion 8 sur GNOME. Pour installer ou retirer le RPM, 
 
 1. Préparez le téléviseur. Pour un premier essai, ouvrez une fenêtre contenant uniquement une mire ou un contenu que vous voulez partager.
 2. Dans **Gnomecast**, choisissez **Bureau**. Laissez **Toutes les interfaces**, effacez le champ de recherche et actualisez la liste. Repérez le nom et le protocole.
-3. Choisissez le récepteur. Lorsque GNOME demande quoi partager, sélectionnez **une fenêtre** pour montrer uniquement cette fenêtre, ou **un écran** pour inclure les changements de fenêtre sur cet écran. Le portail détermine les choix disponibles. Une fenêtre ne couvre pas automatiquement toutes celles de l’application.
+3. Choisissez le récepteur. Lorsque GNOME demande quoi partager, ouvrez l’onglet **Fenêtres** puis sélectionnez une fenêtre pour montrer uniquement cette fenêtre, ou **un écran** pour inclure les changements de fenêtre sur cet écran. Le portail détermine les choix disponibles. Une fenêtre ne couvre pas automatiquement toutes celles de l’application.
 4. Confirmez dans GNOME. Vérifiez sur le téléviseur l’image, le mouvement et le son. Le partage d’une fenêtre ne limite pas le son à cette application. Le son système peut inclure d’autres programmes. Fermez les sources sonores privées.
 5. Pour terminer, utilisez la commande d’arrêt dans Gnomecast ou révoquez le partage depuis GNOME. Vérifiez que l’indicateur de partage disparaît.
+
+Le portail ne propose pas de verrouiller la diffusion sur un espace de travail GNOME numéroté. Si vous partagez un écran, changer d’espace modifie ce que voit le téléviseur. Un nouvel écran virtuel, si GNOME le propose, est une surface supplémentaire.
 
 Après un refus, choisissez à nouveau le récepteur si vous souhaitez partager. Pendant une connexion, **Annuler** met fin à la tentative. Une cible audio seule ne peut pas recevoir le bureau.
 
