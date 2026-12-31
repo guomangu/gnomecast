@@ -828,3 +828,27 @@ msgstr "La durée du média doit être connue pour changer la position de lectur
 
 msgid "This file does not support seeking."
 msgstr "Ce fichier ne permet pas de changer la position de lecture."
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Receiver volume"
+msgstr "Volume du récepteur"
+
+msgid "Mute"
+msgstr "Sourdine"
+
+msgid "Waiting for receiver audio settings…"
+msgstr "En attente des réglages audio du récepteur…"
+
+msgid "Receiver audio controls unavailable."
+msgstr "Commandes audio du récepteur indisponibles."
+
+msgid "Volume control unavailable."
+msgstr "Réglage du volume indisponible."
+
+msgid "Mute unavailable."
+msgstr "Sourdine indisponible."
+
+msgid "The receiver did not confirm the audio setting. Try again."
+msgstr "Le récepteur n’a pas confirmé le réglage audio. Réessayez."

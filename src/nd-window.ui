@@ -469,6 +469,51 @@
                                   </object>
                                 </child>
                                 <child>
+                                  <object class="GtkBox" id="mixer_box">
+                                    <property name="orientation">vertical</property>
+                                    <property name="visible">False</property>
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="spacing">6</property>
+                                        <child>
+                                          <object class="GtkLabel">
+                                            <property name="label" translatable="yes">Volume</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkScale" id="file_volume">
+                                            <property name="hexpand">True</property>
+                                            <property name="sensitive">False</property>
+                                            <property name="round-digits">0</property>
+                                            <property name="adjustment">
+                                              <object class="GtkAdjustment">
+                                                <property name="upper">100</property>
+                                                <property name="step-increment">1</property>
+                                                <property name="page-increment">5</property>
+                                              </object>
+                                            </property>
+                                            <accessibility>
+                                              <property name="label" translatable="yes">Receiver volume</property>
+                                            </accessibility>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkCheckButton" id="file_mute">
+                                            <property name="sensitive">False</property>
+                                            <property name="label" translatable="yes">Mute</property>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="mixer_status">
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">True</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
                                   <object class="GtkLabel" id="control_status">
                                     <property name="visible">False</property>
                                     <property name="xalign">0</property>

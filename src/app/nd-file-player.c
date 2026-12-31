@@ -28,6 +28,11 @@ struct _NdFilePlayer
   gboolean confirmed;
   gboolean paused;
   gboolean controlling;
+  gboolean mixing;
+  gboolean can_volume;
+  gboolean can_mute;
+  gdouble target_volume;
+  gboolean target_mute;
   gboolean seeking;
   gboolean seekable;
   gint64 duration_ms;
@@ -51,6 +56,7 @@ struct _NdFilePlayer
 
 G_DEFINE_TYPE (NdFilePlayer, nd_file_player, G_TYPE_OBJECT)
 static guint state_signal;
+static guint mixer_signal;
 static guint progress_signal;
 static guint transport_signal;
 
@@ -78,6 +84,9 @@ reset (NdFilePlayer *self)
   self->sequence = 0;
   self->confirmed = FALSE;
   self->paused = self->controlling = FALSE;
+  self->mixing = self->can_volume = self->can_mute = FALSE;
+  self->target_volume = -1;
+  self->target_mute = FALSE;
   self->seeking = self->seekable = FALSE;
   self->duration_ms = self->target_ms = -1;
   self->deadline_us = self->remaining_us = 0;
@@ -120,9 +129,12 @@ control_failed (NdFilePlayer *self)
 {
   g_clear_handle_id (&self->timer, g_source_remove);
   g_clear_pointer (&self->pending, g_free);
+  gboolean mix = self->mixing;
+  self->mixing = FALSE;
   gboolean seek = self->seeking;
   self->seeking = self->controlling = FALSE;
   g_signal_emit (self, state_signal, 0, "control_failed",
+                 mix ? _("The receiver did not confirm the audio setting. Try again.") :
                  seek ? _("The receiver did not confirm the seek. Try again.") :
                  _("The receiver did not confirm the playback command. Try again."));
 }
@@ -175,6 +187,10 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
       json_object_set_string_member (request, "session", self->uuid);
       json_object_set_int_member (request, "generation", self->generation);
     }
+  if (g_str_equal (op, "volume"))
+    json_object_set_double_member (request, "volume", self->target_volume);
+  if (g_str_equal (op, "mute"))
+    json_object_set_boolean_member (request, "mute", self->target_mute);
   if (g_str_equal (op, "seek"))
     json_object_set_int_member (request, "position_ms", self->target_ms);
   if (pin)
@@ -208,6 +224,7 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
       else
         {
           json_object_set_boolean_member (request, "progress", TRUE);
+          json_object_set_boolean_member (request, "mixer", TRUE);
           json_object_set_string_member (source, "kind", "file");
           json_object_set_string_member (source, "path", self->path);
           guint audio = nd_source_spec_get_audio_track (self->media);
@@ -344,6 +361,40 @@ file_progress (NdFilePlayer *self, JsonObject *obj, gint64 seq, gboolean seeked)
 }
 
 static void
+file_mixer (NdFilePlayer *self, JsonObject *obj, gint64 seq, gboolean changed)
+{
+  if (!self->confirmed || self->desktop || self->stopping || self->pairing ||
+      self->mixing != changed || self->controlling != changed ||
+      (changed && self->pending) ||
+      !g_str_equal (text_field (obj, "state"), self->paused ? "paused" : "playing"))
+    return;
+
+  JsonNode *volume = json_object_get_member (obj, "volume");
+  JsonNode *mute = json_object_get_member (obj, "mute");
+  JsonNode *can_volume = json_object_get_member (obj, "can_volume");
+  JsonNode *can_mute = json_object_get_member (obj, "can_mute");
+  if (!volume || (json_node_get_value_type (volume) != G_TYPE_DOUBLE &&
+                  json_node_get_value_type (volume) != G_TYPE_INT64) ||
+      !mute || json_node_get_value_type (mute) != G_TYPE_BOOLEAN ||
+      !can_volume || json_node_get_value_type (can_volume) != G_TYPE_BOOLEAN ||
+      !can_mute || json_node_get_value_type (can_mute) != G_TYPE_BOOLEAN)
+    return;
+  gdouble level = json_node_get_double (volume);
+  if (level != -1 && !(level >= 0 && level <= 1))
+    return;
+  self->sequence = seq;
+  self->can_volume = json_node_get_boolean (can_volume) && level >= 0;
+  self->can_mute = json_node_get_boolean (can_mute);
+  if (changed)
+    {
+      self->mixing = self->controlling = FALSE;
+      g_clear_handle_id (&self->timer, g_source_remove);
+    }
+  g_signal_emit (self, mixer_signal, 0, level, json_node_get_boolean (mute),
+                 self->can_volume, self->can_mute);
+}
+
+static void
 on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
 {
   g_autoptr(JsonParser) parser = json_parser_new ();
@@ -379,6 +430,11 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       number_field (obj, "generation") != self->generation || seq <= self->sequence)
     return;
   const gchar *event = text_field (obj, "event");
+  if (g_str_equal (event, "mixer") || g_str_equal (event, "mixer_changed"))
+    {
+      file_mixer (self, obj, seq, g_str_equal (event, "mixer_changed"));
+      return;
+    }
   if (g_str_equal (event, "progress") || g_str_equal (event, "seeked"))
     {
       file_progress (self, obj, seq, g_str_equal (event, "seeked"));
@@ -439,7 +495,7 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
           control_failed (self);
           return;
         }
-      if (self->seeking)
+      if (self->seeking || self->mixing)
         return;
       const gchar *expected = self->paused ? "playing" : "paused";
       if (!g_str_equal (event, "state") || !g_str_equal (text_field (obj, "state"), expected))
@@ -593,12 +649,38 @@ nd_file_player_seek (NdFilePlayer *self, gint64 position_ms)
   return self->seeking;
 }
 
+static gboolean
+submit_mixer (NdFilePlayer *self, gboolean volume, gdouble level, gboolean mute)
+{
+  if (!self->uuid || !self->ready || self->desktop || !self->confirmed ||
+      self->stopping || self->pairing || self->controlling || self->pending ||
+      (volume ? !self->can_volume || !(level >= 0 && level <= 1) : !self->can_mute))
+    return FALSE;
+  self->target_volume = level;
+  self->target_mute = mute;
+  self->mixing = self->controlling = TRUE;
+  command (self, volume ? "volume" : "mute", NULL);
+  return self->mixing;
+}
+
+gboolean
+nd_file_player_set_volume (NdFilePlayer *self, gdouble volume)
+{
+  return submit_mixer (self, TRUE, volume, FALSE);
+}
+
+gboolean
+nd_file_player_set_mute (NdFilePlayer *self, gboolean mute)
+{
+  return submit_mixer (self, FALSE, -1, mute);
+}
+
 void
 nd_file_player_stop (NdFilePlayer *self)
 {
   if (!self->uuid || self->stopping)
     return;
-  self->seeking = self->controlling = FALSE;
+  self->mixing = self->seeking = self->controlling = FALSE;
   self->stopping = TRUE;
   if (!self->ready || self->desktop)
     {
@@ -637,6 +719,9 @@ nd_file_player_class_init (NdFilePlayerClass *klass)
   G_OBJECT_CLASS (klass)->dispose = nd_file_player_dispose;
   transport_signal = g_signal_new ("transport", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
                                    0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_STRING);
+  mixer_signal = g_signal_new ("mixer", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
+                               0, NULL, NULL, NULL, G_TYPE_NONE, 4,
+                               G_TYPE_DOUBLE, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
   progress_signal = g_signal_new ("progress", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
                                   0, NULL, NULL, NULL, G_TYPE_NONE, 3,
                                   G_TYPE_INT64, G_TYPE_INT64, G_TYPE_BOOLEAN);
