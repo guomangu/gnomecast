@@ -67,7 +67,8 @@ run (gconstpointer data)
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
   nd_file_player_start_desktop (player, &route, pair[1], 42, probe.legacy,
                                 !g_str_equal (route.device, "success"),
-                                probe.legacy || g_str_equal (route.device, "success"));
+                                probe.legacy || g_str_equal (route.device, "success"),
+                                g_str_equal (route.device, "no-get"));
 
   if (!probe.legacy && !g_str_equal (route.device, "no-get"))
     {
@@ -117,7 +118,7 @@ cancel_and_retry (void)
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, first), ==, 0);
   g_assert_cmpint (write (first[0], "X", 1), ==, 1);
-  nd_file_player_start_desktop (player, &route, first[1], 42, FALSE, TRUE, FALSE);
+  nd_file_player_start_desktop (player, &route, first[1], 42, FALSE, TRUE, FALSE, TRUE);
   pump (&probe.playing, 3000);
   nd_file_player_stop (player);
   g_assert_true (probe.ended);
@@ -128,7 +129,7 @@ cancel_and_retry (void)
   route.device = "success";
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, second), ==, 0);
   g_assert_cmpint (write (second[0], "X", 1), ==, 1);
-  nd_file_player_start_desktop (player, &route, second[1], 42, FALSE, FALSE, TRUE);
+  nd_file_player_start_desktop (player, &route, second[1], 42, FALSE, FALSE, TRUE, FALSE);
   pump (&probe.pairing, 3000);
   pump (NULL, ND_TEST_CONNECT_MS + 250);
   g_assert_false (probe.failed);

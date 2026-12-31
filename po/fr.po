@@ -711,3 +711,15 @@ msgstr "Négociation de la lecture Miracast…"
 
 msgid "If prompted, check the network authorization request. On Fire TV, keep display mirroring open. Allow up to 45 seconds for pairing and 15 seconds for playback to start. You can cancel at any time."
 msgstr "Vérifiez toute demande d’autorisation réseau. Sur Fire TV, laissez la duplication d’affichage ouverte. Comptez jusqu’à 45 secondes pour l’appairage puis 15 secondes pour le démarrage de la lecture. Vous pouvez annuler à tout moment."
+
+msgid "Economy · 720p"
+msgstr "Économie · 720p"
+
+msgid "Automatic when unchecked. Economy targets 720p to reduce encoding load. Miracast uses a compatible resolution if 720p is unavailable. Playback may still lag."
+msgstr "Mode automatique si la case est décochée. Le mode économie vise le 720p pour alléger l’encodage. Si le 720p est indisponible, Miracast utilise une résolution compatible. Un décalage reste possible."
+
+msgid "Economy · 720p target"
+msgstr "Économie · Objectif 720p"
+
+msgid "Automatic"
+msgstr "Automatique"
