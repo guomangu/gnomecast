@@ -397,3 +397,51 @@ msgstr ""
 #~ msgstr ""
 #~ "L'un des plugins de codec vidéo suivants est requis.\n"
 #~ "Cliquez sur pour démarrer le processus d'installation."
+
+#: src/app/nd-window.c
+msgid "Desktop requires support for live streams"
+msgstr "Le partage du bureau nécessite la prise en charge des flux en direct"
+
+#: src/app/nd-window.c
+msgid "Desktop sharing requires a video receiver."
+msgstr "Le partage du bureau nécessite un récepteur vidéo."
+
+#: src/app/nd-window.c
+msgid "Live"
+msgstr "En direct"
+
+#: src/app/nd-window.c
+msgid "Live desktop"
+msgstr "Bureau en direct"
+
+#: src/app/nd-window.c
+msgid "Live desktop may lag by several seconds"
+msgstr "Le bureau peut s’afficher avec plusieurs secondes de retard"
+
+#: src/app/nd-window.c
+msgid "Live · No system audio"
+msgstr "En direct · Sans le son du système"
+
+#: src/app/nd-window.c
+msgid "Preparing the live stream…"
+msgstr "Préparation de la diffusion en direct…"
+
+#: src/app/nd-window.c
+msgid "Select a receiver to share a screen or window."
+msgstr "Sélectionnez un récepteur pour partager un écran ou une fenêtre."
+
+#: src/app/nd-window.c
+msgid "Share the desktop through Go2TV"
+msgstr "Partager le bureau via Go2TV"
+
+#: src/app/nd-window.c
+msgid "The PipeWire connection could not be opened."
+msgstr "Impossible d’ouvrir la connexion PipeWire."
+
+#: src/app/nd-window.c
+msgid "The portal did not return a usable PipeWire stream."
+msgstr "Le portail n’a fourni aucun flux PipeWire utilisable."
+
+#: src/app/nd-window.c
+msgid "The receiver changed or disappeared. Select it again."
+msgstr "Le récepteur a changé ou a disparu. Sélectionnez-le à nouveau."
