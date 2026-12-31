@@ -12,6 +12,8 @@ Ce guide décrit la préversion 13 sur GNOME. Pour installer ou retirer le RPM, 
 
 Avant de choisir un récepteur, laissez **Économie · 720p** décoché pour la qualité automatique. Cochez-le si le PC ralentit pendant le partage. Le réglage concerne les écrans et les fenêtres, y compris les écrans virtuels. Il ne réduit pas la qualité des fichiers. Miracast choisit un format progressif annoncé par le récepteur et peut dépasser 720p si nécessaire. Un lecteur HLS peut conserver plusieurs secondes de retard. Pour changer le réglage, arrêtez la diffusion et relancez-la.
 
+
+**Après la préversion 13.** Dans Bureau, cochez **Encodage logiciel** avant de démarrer si vous soupçonnez un problème d’accélération vidéo. Ce choix évite les essais matériels et peut augmenter la charge du processeur. Laissez la case décochée pour la sélection automatique. Le choix concerne les écrans et les fenêtres. Il ne modifie pas l’appairage Wi-Fi Direct.
 En mode **Fenêtres**, Gnomecast conserve la dernière image visible si le portail transmet un noir uniforme pendant moins de 120 ms, à cadrage constant. Une coupure volontaire au noir très brève peut donc disparaître. Un noir prolongé reste visible. Le partage d’écran entier ne reçoit pas ce traitement.
 
 Pour vérifier le changement de bureau, partagez une fenêtre animée, passez directement au bureau voisin puis revenez. Refaites le trajet par la vue d’ensemble GNOME. Comparez les deux trajets avec le même cadrage. Le passage par la vue d’ensemble peut éviter le clignotement.
