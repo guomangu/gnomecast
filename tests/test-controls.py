@@ -198,8 +198,6 @@ class Controls(unittest.TestCase):
                     self.assertEqual(proc.wait(timeout=5), 0)
                     self.assertTrue(device.actions.empty(), list(device.actions.queue))
                     return
-                device.ignore_mixer = True
-                mixer_request(33, "volume", .9)
                 device.ignore_mixer = False
                 for i, (op, value, expected, muted) in enumerate((
                         ("mute", True, .4, True), ("volume", 0, 0, True),
@@ -282,6 +280,14 @@ class Controls(unittest.TestCase):
                 paused = mixer_request(41, "volume", .3)
                 self.assertEqual(paused["state"], "paused")
                 self.assertAlmostEqual(paused["volume"], .3, places=4)
+                device.ignore_mixer = True
+                mixer_request(42, "volume", .9)
+                device.ignore_mixer = False
+                if protocol == "cast":
+                    mixer_request(43, "volume", .4, error="UNAVAILABLE")
+                    still_mutable = mixer_request(44, "mute", True)
+                    self.assertIs(still_mutable["mute"], True)
+                    self.assertFalse(still_mutable["can_volume"])
             if seek and not getattr(device, "no_seek", False):
                 jump(25, 31000, playback="paused")
         command(12, "stop")
