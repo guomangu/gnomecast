@@ -162,7 +162,10 @@ wrote_body_cb (SoupServerMessage *msg, CcHttpServer *self)
   g_signal_emit_by_name (sink, "add", socket);
   g_autoptr(GIOStream) active = g_object_ref (self->stream);
   if (!cc_media_factory_set_pipeline_state (factory, GST_STATE_PLAYING))
-    g_io_stream_close (active, NULL, NULL);
+    {
+      if (self->stream == active)
+        cc_http_server_stop (self);
+    }
   else if (self->stream == active && self->server)
     g_signal_emit (self, signals[SIGNAL_STREAM_STARTED], 0);
 }
@@ -333,11 +336,13 @@ cc_http_server_stop (CcHttpServer *self)
       g_clear_object (&self->server);
     }
   g_hash_table_remove_all (self->pending);
+  /* Stop multisocketsink and join its polling thread before closing the
+   * stolen Soup connection. Otherwise GSocket can be closed during poll. */
+  cc_media_factory_clear_pipeline (factory);
   if (self->stream)
     g_io_stream_close (self->stream, NULL, NULL);
   g_clear_object (&self->stream);
   g_clear_object (&self->socket);
-  cc_media_factory_clear_pipeline (factory);
 }
 
 CcHttpServer *
