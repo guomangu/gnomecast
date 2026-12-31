@@ -23,11 +23,17 @@ import (
 )
 
 func main() {
+	ipc := flag.Bool("ipc", false, "JSONL session protocol")
 	device := flag.String("device", "", "loopback renderer description URL")
 	file := flag.String("file", "", "local media file")
 	flag.Parse()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, *device, *file)
+	var err error
+	if *ipc {
+		err = serveIPC(ctx, os.Stdin, os.Stdout)
+	} else {
+		err = run(ctx, *device, *file, nil)
+	}
 	cancel()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -87,7 +93,7 @@ func mediaHandler(file *os.File, info os.FileInfo, path, mediaType string) http.
 	}
 }
 
-func run(ctx context.Context, device, filename string) (result error) {
+func run(ctx context.Context, device, filename string, playing chan<- struct{}) (result error) {
 	file, err := os.OpenFile(filename, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return errors.New("cannot open media")
@@ -141,6 +147,23 @@ func run(ctx context.Context, device, filename string) (result error) {
 	}()
 	if tv.PlayPauseStopSoapCallContext(startup, "Play") != nil {
 		return errors.New("Play failed")
+	}
+	if playing != nil {
+		for {
+			state, err := tv.GetTransportInfoContext(startup)
+			if err == nil && len(state) > 0 && state[0] == "PLAYING" {
+				close(playing)
+				break
+			}
+			select {
+			case <-startup.Done():
+				if ctx.Err() != nil {
+					return nil
+				}
+				return errors.New("playback not confirmed")
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 	}
 	select {
 	case <-ctx.Done():
