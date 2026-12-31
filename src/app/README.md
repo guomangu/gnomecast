@@ -35,3 +35,5 @@ Si une fenêtre devient noire après un changement de bureau GNOME, l’activer 
 Pour un média sélectionné hors lecture, le bouton Sous-titres propose les pistes intégrées détectées et les fichiers locaux SRT, VTT, ASS ou SSA. Le décalage va de −600 000 à +600 000 ms. « Incruster » autorise le réencodage pour cet élément de la file. « Désactiver » efface le choix et le décalage. Une modification de la file pendant le réglage invalide la demande.
 
 Pour Wi-Fi Direct, nd-window consulte la propriété temporaire `p2p-error` du récepteur en échec. Les diagnostics différencient le contrôle du pare-feu, la connexion au pair et le démarrage du flux. Vérifier avec `meson test -C build p2p-client-event firewalld desktop-timeout`.
+
+Le type de flux sélectionné dans le portail détermine le filtrage des flashes. GTK transmet `source.window=true` au lecteur Go uniquement pour une fenêtre (type 2), indépendamment du choix de recadrage. Le moteur natif reçoit le même type. Les écrans, moniteurs virtuels et fichiers restent inchangés. Un bref passage intentionnel au noir uniforme peut lui aussi disparaître.

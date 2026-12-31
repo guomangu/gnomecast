@@ -55,3 +55,5 @@ live_start.go accorde 15 secondes à la connexion au lecteur après démarrage d
 Le bureau exige le bit HLS. Une sonde précédant l’acceptation de /play reçoit une playlist vide sans segment. Le moteur démarre la capture après acceptation. Vérifier avec `go test -race ./cmd/gnd-go2tv` et le lecteur simulé de check-pipewire.sh en mode airplay1.
 
 Le champ desktop `source.fill` est attaché au seul descripteur autorisé par BindPortalWithFit. Les demandes fichier ne peuvent pas le spécifier. Le test TestSourceFill couvre la validation JSON avant lancement du moteur.
+
+En mode bureau, `desktop.go` passe séparément `source.fill` et `source.window` à BindPortalWithWindow. Seul le second active le [filtre de fenêtre](../../portal/README.md). Sans ce champ, aucun noir n’est différé. Après préparation du module, tester les deux couches par `go test -mod=vendor -race go2tv.app/screencast/capture ./cmd/gnd-go2tv`.
