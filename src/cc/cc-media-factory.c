@@ -157,7 +157,10 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       gst_preset_load_preset (GST_PRESET (encoder), "Zero Latency");
       gst_preset_load_preset (GST_PRESET (encoder), "Profile High");
       g_object_set (encoder,
-                    "ref", (guint) 5,
+                    "ref", (guint) 2,
+                    "key-int-max", (guint) 30,
+                    "bframes", (guint) 0,
+                    "dct8x8", TRUE,
                     "speed-preset", (guint) 1,
                     "tune", 0x00000004,
                     NULL);
@@ -174,6 +177,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
         return NULL;
       g_object_set (encoder,
                     "rate-control", 2,
+                    "key-int-max", (guint) 30,
                     NULL);
 
       parser = make_in_bin (bin, "h264parse", "cc-h264parse");
@@ -188,6 +192,8 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
         return NULL;
       g_object_set (encoder,
                     "prediction-type", 1,
+                    "keyframe-period", (guint) 30,
+                    "max-bframes", (guint) 0,
                     "rate-control", 2,
                     "compliance-mode", 0,
                     NULL);
@@ -203,34 +209,29 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       if (!encoder)
         return NULL;
 
-      /* TODO: in search of the perfect settings */
-      /* TODO: change the encoder settings on renegotiation of caps */
+      /* Profile 0, no lookahead and at most one second between keyframes
+       * at the negotiated 30 fps. */
       g_object_set (encoder,
-                    "arnr-maxframes", 0, /* AltRef maximum number of frames: 0 */
-                    "arnr-strength", 0, /* AltRef strength: 0 */
-                    "auto-alt-ref", TRUE, /* Automatically generate AltRef frames */
-                    "cpu-used", -16, /* CPU used: maximum quality */
-                    "end-usage", 1, /* Rate control mode: Constant Bit Rate (CBR) */
-                    "keyframe-mode", 1, /* Keyframe placement: disabled */
-                    "static-threshold", 100, /* Motion detection threshold for screen sharing: 100 */
-                    "target-bitrate", 3000000, /* Target bitrate: 3 Mbps */
-                    /* TODO: this is not working, looks like a bug in gstreamer
-                        "target-bitrate", 0,  // Target bitrate: 3 Mbps
-                        "bits-per-pixel", 0.1,  // Bits per pixel: 0.1
-                     */
-                    "deadline", 1,
-                    "resize-allowed", FALSE, /* Disable spatial resampling */
-                    NULL
-                   );
-
-      /* TODO: This was 2, but that doesn't work because "Codec bit-depth 8 not supported in profile > 1" (see gstvpxenc.c) */
-      caps = gst_caps_from_string ("video/x-vp8,profile=(string)1");
+                    "auto-alt-ref", FALSE,
+                    "cpu-used", 8,
+                    "threads", 2,
+                    "end-usage", 1,
+                    "keyframe-mode", 1,
+                    "keyframe-max-dist", 30,
+                    "target-bitrate", 3000000,
+                    "deadline", (gint64) 1,
+                    "lag-in-frames", 0,
+                    "resize-allowed", FALSE,
+                    NULL);
+      caps = gst_caps_from_string ("video/x-vp8,profile=(string)0");
       break;
 
     default:
       return NULL;
     }
 
+  if (parser)
+    g_object_set (parser, "config-interval", -1, NULL);
   codecfilter = make_in_bin (bin, "capsfilter", "cc-codecfilter");
   if (!codecfilter)
     return NULL;
@@ -464,6 +465,11 @@ cc_media_factory_create_element (CcMediaFactory *self)
     }
 
 
+  /* Start a new WebM/Matroska cluster at each keyframe. A reconnecting
+   * decoder needs both the container header and an independent picture. */
+  if (video_pipeline && cc_media_factory_profiles[self->factory_profile].muxer != ELEMENT_MP4)
+    g_object_set (muxer, "min-cluster-duration", (gint64) 0, NULL);
+
   queue_post_muxer = make_in_bin (bin, "queue", "cc-queue-post-muxer");
   if (!queue_post_muxer)
     return FALSE;
@@ -476,7 +482,8 @@ cc_media_factory_create_element (CcMediaFactory *self)
                 "blocksize", (guint) 32768, /* 32 KiB */
                 "burst-format", (guint) 4, /* buffers */
                 "recover-policy", 3, /* most recent keyframe */
-                "sync-method", 2, /* latest keyframe */
+                "resend-streamheader", TRUE,
+                "sync-method", video_pipeline ? 1 : 2, /* next video keyframe or latest audio */
                 NULL);
 
   if (video_pipeline != NULL)
@@ -683,6 +690,13 @@ cc_gst_media_profile_present (CcMediaProfile media_profile)
 
   if (media_profile < 0 || media_profile >= PROFILE_LAST)
     return -1;
+
+  if (media_profile == PROFILE_HIGH_H264)
+    {
+      g_autoptr (GstElementFactory) parser = gst_element_factory_find ("h264parse");
+      if (!parser)
+        return -1;
+    }
 
   for (factory_profile = 0; factory_profile < (sizeof (cc_media_factory_profiles) / sizeof (cc_media_factory_profiles[0])); ++factory_profile)
     {
