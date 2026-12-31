@@ -530,8 +530,26 @@ msgstr "Sélectionnez un récepteur, puis un écran ou une fenêtre dans le port
 msgid "Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."
 msgstr "Impossible de préparer la capture d’écran. Vérifiez PipeWire et les greffons GStreamer pipewiresrc et inter, puis réessayez."
 
-msgid "Wi-Fi Direct connection timed out. Enable screen mirroring on the receiver and try again."
-msgstr "Le délai de connexion Wi-Fi Direct a expiré. Activez la duplication d’écran sur le récepteur et réessayez."
+msgid "The firewall check timed out. Ask an administrator to check firewalld and the system bus. No settings were changed."
+msgstr "La vérification du pare-feu a expiré. Demandez à un administrateur de vérifier firewalld et le bus système. Aucun réglage n’a été modifié."
+
+msgid "The firewall check was denied. Ask an administrator to verify read access to firewalld. Keep protections enabled."
+msgstr "La vérification du pare-feu a été refusée. Demandez à un administrateur de vérifier l’accès en lecture à firewalld. Gardez les protections activées."
+
+msgid "The Miracast server could not start. Close other screen sharing sessions and try again."
+msgstr "Le serveur Miracast n’a pas pu démarrer. Fermez les autres sessions de partage d’écran et réessayez."
+
+msgid "The Wi-Fi Direct connection was lost. Reopen screen mirroring on the receiver, then select it again."
+msgstr "La connexion Wi-Fi Direct a été perdue. Rouvrez la duplication d’écran sur le récepteur puis sélectionnez-le à nouveau."
+
+msgid "Wi-Fi Direct could not connect. Check Wi-Fi and refresh the list. On Fire TV, keep the display mirroring screen open."
+msgstr "Échec de la connexion Wi-Fi Direct. Vérifiez le Wi-Fi et actualisez la liste. Sur Fire TV, laissez ouvert l’écran de duplication d’affichage."
+
+msgid "Wi-Fi Direct connection timed out. On Fire TV, keep display mirroring open. Refresh the list and select the receiver again."
+msgstr "Le délai de connexion Wi-Fi Direct a expiré. Sur Fire TV, laissez la duplication d’affichage ouverte. Actualisez la liste et sélectionnez à nouveau le récepteur."
+
+msgid "The receiver did not start Miracast playback in time. Reopen screen mirroring on the receiver and try again."
+msgstr "Le récepteur n’a pas lancé la lecture Miracast à temps. Rouvrez la duplication d’écran sur le récepteur et réessayez."
 
 msgid "Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer."
 msgstr "Le délai de connexion au réseau local a expiré. Vérifiez que les deux appareils sont sur le même réseau et que le récepteur peut joindre cet ordinateur."
