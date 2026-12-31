@@ -50,15 +50,28 @@ class Controls(unittest.TestCase):
     def test_read_only_dlna(self):
         self.dlna_case(False, seek=True, no_seek=True)
 
-    def dlna_case(self, replaced, seek=False, no_seek=False):
+    def test_mixer_dlna(self):
+        self.dlna_case(False, mixer=True)
+
+    def test_mixer_cast(self):
+        self.exercise("cast", cast["receiver"](self, "BUFFERED"), mixer=True)
+
+    def test_mixer_airplay(self):
+        self.exercise("airplay", air["receiver"](self), mixer=True)
+
+    def dlna_case(self, replaced, seek=False, no_seek=False, mixer=False):
         case = dlna["DLNA"]()
         self.addCleanup(case.doCleanups)
         device = case.renderer()
         device.controls = True
         device.no_seek = no_seek
-        self.exercise("dlna", device, replaced, seek=seek)
+        if mixer:
+            device.levels = {"Volume": 40, "Mute": 0}
+            device.description = device.description.replace(
+                b"</serviceList>", dlna["MIXER"] + b"</serviceList>")
+        self.exercise("dlna", device, replaced, seek=seek, mixer=mixer)
 
-    def exercise(self, protocol, device, replaced=False, stop_now=False, seek=False):
+    def exercise(self, protocol, device, replaced=False, stop_now=False, seek=False, mixer=False):
         start = json.loads((HERE.parent / "protocol/v1/start.jsonl").read_text())
         addr = f"127.0.0.1:{device.server_port}"
         route = start["route"]
@@ -71,6 +84,8 @@ class Controls(unittest.TestCase):
         if seek:
             device.position = 2
             start["progress"] = True
+        if mixer:
+            start["mixer"] = True
         proc = subprocess.Popen([helper, "--ipc"], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, bufsize=0)
         self.addCleanup(proc.stdout.close)
@@ -79,6 +94,7 @@ class Controls(unittest.TestCase):
         self.addCleanup(proc.kill)
 
         updates = []
+        levels = []
 
         def receive():
             self.assertTrue(select.select([proc.stdout], [], [], 15)[0], "IPC timeout")
@@ -89,6 +105,10 @@ class Controls(unittest.TestCase):
         def read():
             for _ in range(20):
                 msg = receive()
+                if msg.get("event") == "mixer":
+                    self.assertTrue(mixer)
+                    levels.append(msg)
+                    continue
                 if msg.get("event") != "progress":
                     return msg
                 self.assertTrue(seek, "unexpected progress without opt-in")
@@ -128,6 +148,51 @@ class Controls(unittest.TestCase):
         wire("Play")
         self.assertEqual(command(8, "pause", 2)["error"], "STALE_SESSION")
         self.assertTrue(device.actions.empty())
+        if mixer:
+            first = levels.pop(0) if levels else receive()
+            self.assertEqual(first.get("event"), "mixer", first)
+            self.assertEqual((first["session"], first["generation"]), ("s1", 1))
+            self.assertTrue(device.actions.empty(), "unsolicited volume change")
+
+            def mixer_request(i, op, value, gen=1, error=None):
+                req = dict(v=1, id=str(i), op=op, session="s1", generation=gen)
+                req[op] = value
+                response = send(req, not error)
+                if error:
+                    self.assertEqual(response["error"], error)
+                    self.assertTrue(device.actions.empty())
+                    return
+                method, actual = device.actions.get(timeout=5)
+                self.assertEqual(method, op)
+                self.assertAlmostEqual(actual, value, places=4)
+                result = read()
+                self.assertEqual((result["session"], result["generation"]), ("s1", 1))
+                if device.ignore_mixer:
+                    self.assertEqual(result["event"], "control_failed", result)
+                    self.assertEqual(result["code"], "CONTROL_FAILED")
+                else:
+                    self.assertEqual(result["event"], "mixer_changed", result)
+                return result
+
+            if protocol == "airplay":
+                self.assertFalse(first["can_volume"] or first["can_mute"])
+                self.assertEqual(first["code"], "MIXER_UNAVAILABLE")
+                mixer_request(30, "volume", .5, error="UNAVAILABLE")
+            else:
+                self.assertTrue(first["can_volume"] and first["can_mute"], first)
+                self.assertAlmostEqual(first["volume"], .4, places=4)
+                self.assertFalse(first["mute"])
+                mixer_request(31, "volume", .7, gen=2, error="STALE_SESSION")
+                mixer_request(32, "volume", 1.1, error="INVALID_VOLUME")
+                device.ignore_mixer = True
+                mixer_request(33, "volume", .9)
+                device.ignore_mixer = False
+                for i, (op, value, expected, muted) in enumerate((
+                        ("mute", True, .4, True), ("volume", 0, 0, True),
+                        ("volume", .2, .2, True), ("mute", False, .2, False)), 34):
+                    result = mixer_request(i, op, value)
+                    self.assertAlmostEqual(result["volume"], expected, places=4)
+                    self.assertIs(result["mute"], muted)
         if getattr(device, "no_seek", False):
             progress = updates.pop(0) if updates else receive()
             self.assertEqual(progress.get("event"), "progress", progress)

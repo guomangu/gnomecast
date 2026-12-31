@@ -44,6 +44,17 @@ class Handler(socketserver.StreamRequestHandler):
             if action == "PING":
                 reply = dict(type="PONG")
             elif ns == "receiver":
+                if action == "SET_VOLUME":
+                    change = body["volume"]
+                    assert len(change) == 1, change
+                    if "muted" in change:
+                        assert isinstance(change["muted"], bool)
+                        self.server.actions.put(("mute", change["muted"]))
+                    else:
+                        assert 0 <= change["level"] <= 1
+                        self.server.actions.put(("volume", change["level"]))
+                    if not getattr(self.server, "ignore_mixer", False):
+                        self.server.volume.update(change)
                 if action == "LAUNCH":
                     app = dict(appId=body["appId"], sessionId="local", transportId="stream",
                                displayName="Simulated", isIdleScreen=False)
@@ -51,7 +62,7 @@ class Handler(socketserver.StreamRequestHandler):
                     self.server.actions.put(("Stop", None))
                     app = None
                 reply = dict(type="RECEIVER_STATUS", status=dict(
-                    applications=[app] if app else [], volume=dict(level=0.4, muted=False)))
+                    applications=[app] if app else [], volume=self.server.volume))
             elif ns == "media":
                 if action == "LOAD":
                     media = body["media"]
@@ -105,6 +116,7 @@ def receiver(case, stream_type="LIVE"):
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
     server.stream_type = stream_type
     server.media_id = 1
+    server.volume = dict(level=0.4, muted=False)
     server.daemon_threads = True
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     server.server_port = server.server_address[1]

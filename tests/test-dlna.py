@@ -22,7 +22,43 @@ DESCRIPTION = b"""<root><device><deviceType>urn:schemas-upnp-org:device:MediaRen
 </service></serviceList></device></root>"""
 
 
+MIXER = b"""<service>
+<serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+<serviceId>urn:upnp-org:serviceId:RenderingControl</serviceId>
+<controlURL>/mixer</controlURL><eventSubURL>/events</eventSubURL>
+</service>"""
+
+
 class Renderer(http.server.BaseHTTPRequestHandler):
+    def render_control(self):
+        root = ET.fromstring(self.rfile.read(int(self.headers["Content-Length"])))
+        action = root.find(".//{*}Body")[0]
+        service = "urn:schemas-upnp-org:service:RenderingControl:1"
+        method = action.tag.split("}")[-1]
+        assert self.headers["SOAPAction"].strip('"') == service + "#" + method
+        assert action.findtext("{*}Channel") == "Master"
+        assert action.findtext("{*}InstanceID") == "0"
+        assert method in ("GetVolume", "GetMute", "SetVolume", "SetMute")
+        key = method[3:]
+        if method.startswith("Get"):
+            value = self.server.levels[key]
+            content = f"<Current{key}>{value}</Current{key}>"
+        else:
+            value = int(action.findtext("{*}Desired" + key))
+            assert 0 <= value <= (1 if key == "Mute" else 100)
+            self.server.actions.put((key.lower(), bool(value) if key == "Mute" else value / 100))
+            if not getattr(self.server, "ignore_mixer", False):
+                self.server.levels[key] = value
+            content = ""
+        body = f"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+            <s:Body><u:{method}Response xmlns:u="{service}">{content}</u:{method}Response>
+            </s:Body></s:Envelope>""".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path != "/description.xml":
             return self.send_error(404)
@@ -32,6 +68,8 @@ class Renderer(http.server.BaseHTTPRequestHandler):
         self.wfile.write(self.server.description)
 
     def do_POST(self):
+        if self.path == "/mixer" and hasattr(self.server, "levels"):
+            return self.render_control()
         if self.path != "/control":
             return self.send_error(404)
         root = ET.fromstring(self.rfile.read(int(self.headers["Content-Length"])))
