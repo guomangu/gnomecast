@@ -48,3 +48,28 @@ Exemple de conditions combinées, sans activation automatique ni changement des 
 ```
 
 Ce motif englobe les groupes P2P de cette carte. Le chemin du programme limite la portée. Une autorisation de sortie ne valide ni le trafic entrant ni les flux d’autres processus. Vérifier les refus réels avant de modifier les règles. Aucun test sur le filtrage en production.
+
+## Filtrage nftables avant la file OpenSnitch
+
+Dans les chaînes fournies, une sortie IPv4 qui ne bénéficie d’aucune exception et ne porte pas l’adresse source imposée est rejetée avant la file OpenSnitch. Une décision dans l’éditeur ne peut récupérer ce paquet. Le LAN autorisé ne couvre pas nécessairement le groupe P2P. Les requêtes DHCP sortantes vers 67 sont déjà acceptées, tout comme les flux établis. Le mode automatique peut aussi placer le PC du côté serveur DHCP.
+
+Le [manuel nftables](https://netfilter.org/projects/nftables/manpage.html) permet une étoile terminale avec iifname et oifname. Exemple de fragments à intégrer dans les chaînes existantes du gestionnaire de règles, sans remplacer la table. Ne pas charger ce document comme un fichier nft. Aucune règle n’a été installée sur l’hôte.
+
+Dans filter_input, avant le rejet final par défaut, pour le contrôle RTSP et les deux rôles DHCP possibles.
+
+```nft
+iifname "p2p-wlo1-*" tcp dport 7236 counter accept
+iifname "p2p-wlo1-*" udp sport 67 udp dport 68 counter accept
+iifname "p2p-wlo1-*" udp sport 68 udp dport 67 counter accept
+```
+
+Dans mangle_output, avant le rejet sur l’adresse source, pour la réponse du serveur DHCP et le flux multimédia. Adapter 1000 au résultat de `id -u` sur le poste.
+
+```nft
+oifname "p2p-wlo1-*" udp sport 67 udp dport 68 counter accept
+oifname "p2p-wlo1-*" meta skuid 1000 udp dport 1024-65535 counter accept
+```
+
+La dernière ligne autorise les programmes de cet utilisateur sur tous les groupes correspondant au préfixe, en contournant la file de sortie pour ces ports. Pour une règle plus étroite, limiter au récepteur et aux ports effectivement négociés une fois connus. Le port RTP initial de 16384 peut changer selon wfd_client_rtp_ports dans src/wfd/wfd-params.c. Une autre chaîne de base peut encore bloquer les paquets. Cette configuration ne traite que le trafic IP après association.
+
+Le 1er janvier 2027, nft 1.1.6 a validé les fragments dans une table de test avec règles de rejet. Dans deux espaces réseau isolés, une paire veth et un UID de test remappé, les compteurs TCP 7236 entrant et UDP 16384 sortant sont passés chacun de 1 à 2 en renommant p2p-wlo1-14 en p2p-wlo1-15. Ils sont restés à 2 après renommage en wlo1 et la sortie a été refusée. Ce test ne couvre ni DHCP réel ni les autres chaînes du poste.
