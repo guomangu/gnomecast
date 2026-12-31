@@ -147,6 +147,7 @@ gnome_nd_app_sources = [
   'nd-go-client.c',
   'nd-source-spec.c',
   'nd-cast-session.c',
+  'nd-capture-source.c',
   'app/main.c',
   'app/nd-codec-install.c',
   'app/nd-sink-list-model.c',
