@@ -13,6 +13,7 @@ type remote struct {
 	node     uint32
 	consumed bool
 	monitor  bool
+	fill     bool
 }
 
 var binding struct {
@@ -24,6 +25,22 @@ var binding struct {
 // Exactly one capture.Open can consume it. Call release even on startup failure.
 // GTK remains the sole owner of the desktop portal session.
 func BindPortal(fd int, node uint32) (release func(), err error) {
+	return BindPortalWithFit(fd, node, false)
+}
+
+// DesktopFilter crops around the centre before the normal encoder size cap.
+// Even multiples keep 4:2:0 output exactly 16:9, including in encoder probes.
+func DesktopFilter(base string) string {
+	binding.Lock()
+	defer binding.Unlock()
+	if binding.current == nil || !binding.current.fill {
+		return base
+	}
+	return "crop='if(lt(min(iw/32,ih/18),1),iw,trunc(min(iw/32,ih/18))*32)':'if(lt(min(iw/32,ih/18),1),ih,trunc(min(iw/32,ih/18))*18)':exact=1,setsar=1," + base
+}
+
+// BindPortalWithFit scopes the requested framing to this grant.
+func BindPortalWithFit(fd int, node uint32, fill bool) (release func(), err error) {
 	if fd < 3 || node == 0 || node == ^uint32(0) {
 		return nil, ErrInvalidOptions
 	}
@@ -44,7 +61,7 @@ func BindPortal(fd int, node uint32) (release func(), err error) {
 		return nil, errors.New("portal already bound")
 	}
 	syscall.CloseOnExec(fd)
-	r := &remote{fd: fd, node: node}
+	r := &remote{fd: fd, node: node, fill: fill}
 	binding.current = r
 	return func() {
 		binding.Lock()

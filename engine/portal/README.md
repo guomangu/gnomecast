@@ -7,3 +7,5 @@ Le processus de diffusion reçoit un socket UNIX connecté et le numéro du nœu
 Depuis le module préparé, lancer `go test -mod=vendor -race go2tv.app/screencast/capture`. Les tests emploient des sockets anonymes et ne prouvent pas la réception de trames PipeWire.
 
 Le script vérifie aussi le plan d’encodage par empreinte. Si FFmpeg annonce libopenh264 sans libx264, la voie logicielle utilise OpenH264. Les essais matériels restent prioritaires. Le mode `--check` ne modifie rien. `capture.HasMonitor()` indique l’ouverture du flux audio, sans vérifier la présence de son audible.
+
+`BindPortalWithFit(fd, node, true)` active le recadrage central 16/9 avant la limitation à 1080p. Le script vérifie également prepare.go.

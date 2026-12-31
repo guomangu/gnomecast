@@ -85,7 +85,15 @@ def apply(module, check):
         plan = plan.replace(marker, OPENH264 + marker, 1)
     if hashlib.sha256(plan.encode()).hexdigest() != ADAPTED:
         raise SystemExit("Unexpected encoder. Regenerate vendor.")
-    for path, content in ((encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
+    prepare = encoder.with_name("prepare.go")
+    if prepare.resolve() != prepare:
+        raise SystemExit("Refusing symlink in pipeline sources")
+    pipeline = prepare.read_bytes()
+    if hashlib.sha256(pipeline).hexdigest() == "d488907712b4e249b05cf921e4cfe248f9b72c328cc51012c6dd979a9c389fa2":
+        pipeline = pipeline.replace(b"baseVideoFilter(fpsArg)", b"capture.DesktopFilter(baseVideoFilter(fpsArg))")
+    if hashlib.sha256(pipeline).hexdigest() != "7ec098c3a567af843ba066c503a774fdefd76df33a3fbdaa79adc64112b74933":
+        raise SystemExit("Unexpected pipeline. Regenerate vendor.")
+    for path, content in ((prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
         if path.exists() and path.read_bytes() == content:
             continue
         if check:
