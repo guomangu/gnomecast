@@ -33,4 +33,42 @@ NMClient *  nd_wfd_p2p_provider_get_client (NdWFDP2PProvider *provider);
 NMDevice *  nd_wfd_p2p_provider_get_device (NdWFDP2PProvider *provider);
 
 
+typedef enum {
+  ND_FIND_IDLE,
+  ND_FIND_START,
+  ND_FIND_STOP,
+} NdFindAction;
+
+typedef struct {
+  NdFindAction pending;
+  gboolean active;
+} NdFindState;
+
+/* NetworkManager takes over when activation begins. Never stop its Find
+ * or carry ownership of an old scan into the next disconnected period. */
+static inline NdFindAction
+nd_find_update (NdFindState *find, NMDeviceState state, gboolean requested, gboolean renew)
+{
+  if (state != NM_DEVICE_STATE_DISCONNECTED)
+    {
+      find->active = FALSE;
+      return ND_FIND_IDLE;
+    }
+
+  if (find->pending != ND_FIND_IDLE)
+    return ND_FIND_IDLE;
+
+  if (requested && (!find->active || renew))
+    {
+      find->active = TRUE;
+      find->pending = ND_FIND_START;
+    }
+  else if (!requested && find->active)
+    {
+      find->active = FALSE;
+      find->pending = ND_FIND_STOP;
+    }
+  return find->pending;
+}
+
 G_END_DECLS
