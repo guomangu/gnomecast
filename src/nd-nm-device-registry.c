@@ -67,7 +67,7 @@ add_p2p_provider (NdNMDeviceRegistry *registry, NMDevice *device)
            nm_device_get_driver (device),
            nm_device_get_udi (device));
 
-  NdWFDP2PProvider *wfd_p2p_provider = nd_wfd_p2p_provider_new (registry->nm_client, device);
+  g_autoptr(NdWFDP2PProvider) wfd_p2p_provider = nd_wfd_p2p_provider_new (registry->nm_client, device);
 
   g_ptr_array_add (registry->providers, g_object_ref (wfd_p2p_provider));
   nd_meta_provider_add_provider (registry->meta_provider,
@@ -433,37 +433,26 @@ nd_nm_device_registry_set_property (GObject      *object,
 static void
 client_init_async_finished (GObject *source, GAsyncResult *res, gpointer user_data)
 {
-  NdNMDeviceRegistry *registry = NULL;
-
+  GWeakRef *weak = user_data;
+  g_autoptr(NdNMDeviceRegistry) registry = g_weak_ref_get (weak);
   g_autoptr(GError) error = NULL;
+  g_weak_ref_clear (weak);
+  g_free (weak);
 
   if (!g_async_initable_init_finish (G_ASYNC_INITABLE (source), res, &error))
     {
-      /* Operation was aborted */
-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        return;
-
-      registry = ND_NM_DEVICE_REGISTRY (user_data);
-      g_clear_object (&registry->nm_client);
-      g_warning ("NdNMDeviceRegistry: Error initialising NMClient: %s", error->message);
+      if (registry && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+        {
+          g_clear_object (&registry->nm_client);
+          g_warning ("NdNMDeviceRegistry: Error initialising NMClient: %s", error->message);
+        }
+      return;
     }
+  if (!registry)
+    return;
 
-  g_debug ("NdNMDeviceRegistry: Got NMClient");
-
-  registry = ND_NM_DEVICE_REGISTRY (user_data);
-
-  /* Everything good, we already connected and possibly received
-   * the device-added/device-removed signals. */
-}
-
-static void
-nd_nm_device_registry_constructed (GObject *object)
-{
-  NdNMDeviceRegistry *registry = ND_NM_DEVICE_REGISTRY (object);
-
-  registry->cancellable = g_cancellable_new ();
-  registry->nm_client = g_object_new (NM_TYPE_CLIENT, NULL);
-
+  /* Consume the initial snapshot and future notifications on the same
+   * context. Devices already known to NetworkManager need no new signal. */
   g_signal_connect_object (registry->nm_client,
                            "device-added",
                            (GCallback) device_added_cb,
@@ -476,11 +465,25 @@ nd_nm_device_registry_constructed (GObject *object)
                            registry,
                            G_CONNECT_SWAPPED);
 
+  const GPtrArray *devices = nm_client_get_devices (registry->nm_client);
+  for (guint i = 0; devices && i < devices->len; i++)
+    device_added_cb (registry, g_ptr_array_index (devices, i), registry->nm_client);
+}
+
+static void
+nd_nm_device_registry_constructed (GObject *object)
+{
+  NdNMDeviceRegistry *registry = ND_NM_DEVICE_REGISTRY (object);
+  GWeakRef *weak = g_new0 (GWeakRef, 1);
+
+  g_weak_ref_init (weak, registry);
+  registry->cancellable = g_cancellable_new ();
+  registry->nm_client = g_object_new (NM_TYPE_CLIENT, NULL);
   g_async_initable_init_async (G_ASYNC_INITABLE (registry->nm_client),
                                G_PRIORITY_LOW,
                                registry->cancellable,
                                client_init_async_finished,
-                               registry);
+                               weak);
 }
 
 static void
