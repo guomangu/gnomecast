@@ -106,6 +106,48 @@ run (gconstpointer data)
   close (pair[0]);
 }
 
+static void
+cancel_and_retry (void)
+{
+  NdRoute route = { "airplay", "no-get", "test0", "127.0.0.1:7000", "Test", FALSE };
+  g_autoptr(NdFilePlayer) player = nd_file_player_new ();
+  Probe probe = { 0 };
+  int first[2], second[2];
+  g_signal_connect (player, "transport", G_CALLBACK (transport), &probe);
+  g_signal_connect (player, "state", G_CALLBACK (state), &probe);
+  g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, first), ==, 0);
+  g_assert_cmpint (write (first[0], "X", 1), ==, 1);
+  nd_file_player_start_desktop (player, &route, first[1], 42, FALSE, TRUE, FALSE);
+  pump (&probe.playing, 3000);
+  nd_file_player_stop (player);
+  g_assert_true (probe.ended);
+  g_assert_false (nd_file_player_busy (player));
+
+  /* A late close and the old HTTP deadline must not end the new pairing. */
+  probe = (Probe) { 0 };
+  route.device = "success";
+  g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, second), ==, 0);
+  g_assert_cmpint (write (second[0], "X", 1), ==, 1);
+  nd_file_player_start_desktop (player, &route, second[1], 42, FALSE, FALSE, TRUE);
+  pump (&probe.pairing, 3000);
+  pump (NULL, ND_TEST_CONNECT_MS + 250);
+  g_assert_false (probe.failed);
+  g_assert_false (probe.ended);
+  g_assert_true (nd_file_player_busy (player));
+  nd_file_player_pair (player, "1234");
+  nd_file_player_stop (player);
+  nd_file_player_stop (player);
+  nd_file_player_pair (player, "1234");
+  pump (NULL, ND_TEST_CONNECT_MS + 250);
+  g_assert_true (probe.ended);
+  g_assert_false (probe.failed);
+  g_assert_false (probe.playing);
+  g_assert_cmpuint (probe.phases, ==, 1);
+  g_assert_false (nd_file_player_busy (player));
+  close (first[0]);
+  close (second[0]);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -114,5 +156,6 @@ main (int argc, char **argv)
   g_test_add_data_func ("/desktop/pin-resume-timeout", "pin-stall", run);
   g_test_add_data_func ("/desktop/pin-success", "success", run);
   g_test_add_data_func ("/desktop/legacy-auth", "legacy-auth", run);
+  g_test_add_func ("/desktop/cancel-retry", cancel_and_retry);
   return g_test_run ();
 }
