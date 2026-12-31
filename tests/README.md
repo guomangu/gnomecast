@@ -7,3 +7,5 @@ Meson déclare les tests dans src/meson.build et src/wfd/meson.build. Lancer `me
 Avec le [moteur préparé](../scripts/README.md), lancer `python3 tests/test-dlna.py /chemin/gnd-go2tv`. Le lecteur simulé sur boucle locale vérifie les commandes SOAP, HEAD, une plage HTTP, SIGTERM et la fermeture du serveur. Il ne décode pas le média.
 
 Le test DLNA vérifie aussi le corps entier, les plages hors limites (416), les chemins et requêtes non autorisés (404) et le refus de POST (405).
+
+`meson test -C build cast-session --print-errorlogs` utilise un NdSink factice pour distinguer la cible sélectionnée du transport effectif, émettre la première demande de source et contrôler les générations après interruption et relance. La politique X11 est testée avec des erreurs synthétiques. La boîte de dialogue du portail et le routage du son exigent une session graphique distincte.

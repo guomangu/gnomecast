@@ -198,3 +198,10 @@ test('wfd-pattern', executable('test-wfd-pattern',
   dependencies: gnome_nd_common_deps,
   link_with: [wfd_server, cc_cast_channel],
   build_by_default: false))
+
+test('cast-session', executable('test-cast-session',
+  '../tests/test-cast-session.c', 'nd-sink.c', 'nd-source-spec.c',
+  'nd-cast-session.c', enum_sources,
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  build_by_default: false))
