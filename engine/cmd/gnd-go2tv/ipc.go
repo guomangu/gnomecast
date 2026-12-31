@@ -140,7 +140,9 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 					playing = nil
 					state = "stopping"
 				}
-			case r.Op == "discover" || r.Op == "stop_discovery" || r.Op == "pair_reply":
+			case r.Op == "stop_discovery":
+				// Already stopped.
+			case r.Op == "discover" || r.Op == "pair_reply":
 				failure = "UNAVAILABLE"
 			default:
 				failure = "UNKNOWN_OP"
