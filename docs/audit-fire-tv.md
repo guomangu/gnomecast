@@ -97,3 +97,5 @@ Lecture locale des règles, si l’administrateur souhaite confirmer l’échapp
 ```sh
 sudo nft list table inet opensnitch | awk '/p2p-wlo1-/{print $1, index($0,sprintf("%c%c",92,42)) ? "LITTERAL" : (index($0,sprintf("%c",42)) ? "JOKER" : "NOM EXACT")}'
 ```
+
+Le contrôle effectué par l’utilisateur sur la table active le 1er janvier 2027 a renvoyé **iifname JOKER** et **oifname JOKER**. Les deux règles utilisent donc le préfixe attendu. L’antislash de la transcription ne figurait pas dans la sortie brute. Cette preuve écarte le problème d’échappement sur cette table. Elle ne vérifie pas les autres chaînes ni les compteurs sur le réseau réel. Ne pas élargir ces autorisations pour un supplicant-timeout.
