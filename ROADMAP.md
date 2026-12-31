@@ -1,6 +1,6 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T21:47:03+01:00_
+_Dernière mise à jour : 2026-12-31T21:51:46+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
@@ -12,3 +12,5 @@ Cette page contient uniquement les objectifs ouverts. L'historique détaillé se
   - rapport de parité, isolation des sessions, arrêt indépendant, aucun serveur facultatif actif par défaut
 - [ ] **Lot 10 — Paquets, campagnes matérielles, documentation et contrôle des licences** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - installation propre, mise à jour, retour arrière, rapport final et artefacts reproductibles
+- [ ] **Lot 7b — Priorité écran et fenêtre sur Fire TV Stick et Freebox** (`PENDING` — 2026-12-31T21:51:46+01:00)
+  - Corriger le filtrage Wi-Fi Direct, signaler les refus multicast, relancer la découverte, qualifier le RPM et distinguer le test physique.
