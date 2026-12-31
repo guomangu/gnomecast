@@ -4,6 +4,20 @@
 #include <NetworkManager.h>
 #include <gst/rtsp-server/rtsp-server.h>
 #include "nd-firewalld.h"
+#include "nd-p2p-interface.h"
+
+static gboolean group_visible;
+static struct if_nameindex before_group[] = {
+  { 1, "wlo1" }, { 2, "p2p-dev-wlo1" }, { 3, "p2p-wlo1-0" }, { 0, NULL }
+};
+static struct if_nameindex after_group[] = {
+  { 1, "wlo1" }, { 2, "p2p-dev-wlo1" }, { 3, "p2p-wlo1-0" },
+  { 4, "p2p-wlo1-2" }, { 0, NULL }
+};
+#define nm_device_get_iface(dev) "p2p-dev-wlo1"
+#define nm_device_get_ip_iface(dev) (group_visible ? "p2p-wlo1-2" : "p2p-dev-wlo1")
+#define if_nameindex() (group_visible ? after_group : before_group)
+#define if_freenameindex(list) ((void) (list))
 
 static NMDeviceState device_state;
 static NMDeviceStateReason device_reason = NM_DEVICE_STATE_REASON_NONE;
@@ -192,16 +206,23 @@ exercise (void)
 {
   g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
   g_autoptr(GBytes) fire = g_bytes_new_static ("\x00\x11\x1c\x44\x00\x32", 6);
+  group_visible = FALSE;
   requested = attached = removed = 0;
   prepare_peer (sink, fire);
   finish_firewall (sink);
   g_assert_cmpuint (requested, ==, 1);
   g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
+  g_assert_cmpstr (sink->p2p_pattern, ==, "p2p-wlo1-*");
+  g_assert_null (sink->p2p_group);
+  g_assert_nonnull (sink->interfaces_before);
+  g_assert_true (g_hash_table_contains (sink->interfaces_before, "p2p-wlo1-0"));
+  group_visible = TRUE;
   active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
   ac_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATING;
   device_state = NM_DEVICE_STATE_CONFIG;
   activation_changed (sink, NULL, G_OBJECT (active_link));
   g_assert_cmpstr (sink->p2p_phase, ==, "config");
+  g_assert_cmpstr (sink->p2p_group, ==, "p2p-wlo1-2");
   device_state = NM_DEVICE_STATE_IP_CONFIG;
   activation_changed (sink, NULL, G_OBJECT (sink->nm_device));
   g_assert_cmpstr (sink->p2p_phase, ==, "ip-config");
@@ -218,6 +239,8 @@ exercise (void)
   g_assert_cmpuint (removed, ==, 1);
   g_assert_cmpstr (sink->p2p_error, ==, "server");
   g_assert_null (sink->nm_ac);
+  g_assert_cmpuint (sink->group_poll, ==, 0);
+  group_visible = FALSE;
   g_clear_pointer (&mock_addresses, g_ptr_array_unref);
 }
 
@@ -337,6 +360,46 @@ test_deferred_link_loss (void)
     }
 }
 
+static void
+test_group_names (void)
+{
+  const char *device = "p2p-dev-wlo1";
+  const char *invalid[] = {
+    NULL, "", "wlo1", "p2p-dev-", "p2p-dev-12345678", "p2p-dev-*", "p2p-dev-wl?",
+    "p2p-dev-w[0]", "p2p-dev-w l", "p2p-dev-../wl", "p2p-dev-dev", "p2p-dev-dev-x"
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (invalid); i++)
+    g_assert_null (nd_p2p_pattern (invalid[i]));
+  g_autofree char *pattern = nd_p2p_pattern ("p2p-dev-wlp2s01");
+  g_assert_cmpstr (pattern, ==, "p2p-wlp2s01-*");
+
+  g_autoptr(GHashTable) before = g_hash_table_new (g_str_hash, g_str_equal);
+  g_autoptr(GHashTable) now = g_hash_table_new (g_str_hash, g_str_equal);
+  g_hash_table_add (before, "p2p-wlo1-0");
+  g_hash_table_add (now, "p2p-wlo1-0");
+  g_hash_table_add (now, "p2p-dev-wlo1");
+  g_hash_table_add (now, "p2p-wlo11-1");
+  g_hash_table_add (now, "p2p-wlo1-");
+  g_hash_table_add (now, "p2p-wlo1-1a");
+  g_hash_table_add (now, "p2p-wlo1--1");
+  g_hash_table_add (now, "p2p-wlo1-1234567");
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-0", before, now));
+  g_hash_table_add (now, "p2p-wlo1-12");
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-12", NULL, now));
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-12", before, NULL));
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-0", before, now));
+  g_assert_null (nd_p2p_group (device, "p2p-wlo11-1", before, now));
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-3", before, now));
+  g_autofree char *one = nd_p2p_group (device, "p2p-dev-wlo1", before, now);
+  g_assert_cmpstr (one, ==, "p2p-wlo1-12");
+  g_hash_table_add (now, "p2p-wlo1-2");
+  g_assert_null (nd_p2p_group (device, NULL, before, now));
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-0", before, now));
+  g_assert_null (nd_p2p_group (device, "p2p-wlo1-3", before, now));
+  g_autofree char *chosen = nd_p2p_group (device, "p2p-wlo1-2", before, now);
+  g_assert_cmpstr (chosen, ==, "p2p-wlo1-2");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -347,5 +410,6 @@ main (int argc, char **argv)
   g_test_add_func ("/p2p/stale-peer", test_stale_peer);
   g_test_add_func ("/p2p/link-loss", test_link_loss);
   g_test_add_func ("/p2p/deferred-link-loss", test_deferred_link_loss);
+  g_test_add_func ("/p2p/group-names", test_group_names);
   return g_test_run ();
 }
