@@ -81,11 +81,11 @@ xdotool type --delay 50 1234
 capture typed
 click 310 423
 await_command pair_reply 1
-# The GTK probe checks the pending label, refusal, pause, resume and
+# The GTK probe checks the pending label, refusals, pause, seeking, resume and
 # priority stop. The second queue run remains entirely automatic.
 await_command stop 1
 capture stopped
-printf '%s\n' hello discover hello start pair_reply pause pause resume pause stop | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply pause pause seek seek resume seek stop | diff - /out/actions
 click 135 465
 await_command start 3
 capture restarted
@@ -93,7 +93,7 @@ sleep 0.6
 click 130 291
 await_command forget 1
 capture forgotten
-printf '%s\n' hello discover hello start pair_reply pause pause resume pause stop start start forget | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply pause pause seek seek resume seek stop start start forget | diff - /out/actions
 xdotool mousemove --window "$window" 451 26 click 1
 timeout 8 tail --pid="$app" -f /dev/null
 wait "$app"
