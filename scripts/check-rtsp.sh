@@ -16,7 +16,7 @@ if [[ -n ${2:-} ]]; then
   echo "Using supplied binary $app (revision not checked)"
 fi
 podman run --rm -i --network none --security-opt label=disable \
-  "${mounts[@]}" -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src \
+  -e GND_RTSP_RESUME="${GND_RTSP_RESUME:-0}" "${mounts[@]}" -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src \
   "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'INNER'
 set -o pipefail
 if [[ -x /test-app ]]; then
@@ -45,7 +45,7 @@ dbus-run-session -- bash -ec '
     sleep .1
   done
   ss -H -ltn "sport = :7236" | grep -q . || { echo "No RTSP listener" >&2; exit 1; }
-  timeout -k 2 18 python3 tests/rtsp-start.py
+  timeout -k 2 25 python3 tests/rtsp-start.py
   kill -0 "$app"
   sleep 1
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")

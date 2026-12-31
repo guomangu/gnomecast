@@ -87,3 +87,5 @@ Pour qualifier la mire du binaire installé ou extrait du RPM, fournir le chemin
 Le second argument rpm de check-desktop-ui.sh cible le titre et le préfixe du binaire extrait de la préversion. Seule la doublure du moteur est montée dans le conteneur pour ce scénario.
 
 Le contrôle check-rtsp.sh requiert Python GI, un décodeur H.264 et un décodeur AAC dans le conteneur. RTSP_START donne les temps de démarrage locaux en millisecondes et les paquets reçus, perdus ou tardifs.
+
+Définir GND_RTSP_RESUME=1 pour ajouter une pause de 800 ms et cinq secondes de reprise à check-rtsp.sh. Chaque phase doit produire au moins 30 tampons décodés de chaque piste et une image clé.
