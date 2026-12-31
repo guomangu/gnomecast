@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <gst/gst.h>
+#include <net/if.h>
+#include "nd-route.h"
+#include "nd-cc-sink.h"
+#include "nd-meta-sink.h"
+
+#define CAST_ID "0123456789abcdef0123456789abcdef"
+#define FRAME(event, protocol, id, iface, name, audio) \
+  "{\"v\":1,\"event\":\"device_" event "\",\"route\":{\"protocol\":\"" protocol \
+  "\",\"device\":\"" id "\",\"interface\":\"" iface "\",\"name\":\"" name \
+  "\",\"location\":\"127.0.0.1\",\"audio_only\":" audio "}}"
+#define ADD(protocol, id, iface) FRAME ("added", protocol, id, iface, "Salon", "false")
+
+static void
+test_identity (void)
+{
+  g_autoptr(NdRouteStore) store = nd_route_store_new ();
+  const char *first = ADD ("cast", CAST_ID, "lo");
+  const char *changed = FRAME ("changed", "cast", CAST_ID, "lo", "Radio", "true");
+  const char *removed = FRAME ("removed", "cast", CAST_ID, "lo", "Salon", "false");
+
+  g_assert_true (nd_route_store_apply (store, first));
+  g_assert_false (nd_route_store_apply (store, first));
+  g_autoptr(NdRoute) selected = nd_route_copy (g_ptr_array_index (nd_route_store_list (store), 0));
+  g_assert_true (nd_route_store_apply (store, ADD ("cast", "2", "lo")));
+  g_assert_true (nd_route_store_apply (store, ADD ("cast", CAST_ID, "test0")));
+  g_assert_true (nd_route_store_apply (store, ADD ("dlna", CAST_ID, "lo")));
+  g_assert_true (nd_route_store_apply (store, ADD ("airplay", CAST_ID, "lo")));
+  g_assert_cmpuint (nd_route_store_list (store)->len, ==, 5);
+  g_assert_true (nd_route_store_apply (store, changed));
+  g_assert_false (nd_route_store_apply (store, changed));
+  NdRoute *updated = g_ptr_array_index (nd_route_store_list (store), 0);
+  g_assert_cmpstr (updated->name, ==, "Radio");
+  g_assert_true (updated->audio_only);
+  g_assert_true (nd_route_store_apply (store, removed));
+  g_assert_false (nd_route_store_apply (store, removed));
+  g_assert_cmpuint (nd_route_store_list (store)->len, ==, 4);
+  nd_route_store_clear (store);
+  g_assert_cmpuint (nd_route_store_list (store)->len, ==, 0);
+  g_assert_cmpstr (selected->name, ==, "Salon");
+  g_assert_cmpstr (selected->interface, ==, "lo");
+  g_assert_cmpstr (selected->protocol, ==, "cast");
+  g_assert_cmpstr (selected->device, ==, CAST_ID);
+  g_assert_cmpstr (selected->location, ==, "127.0.0.1");
+  g_assert_false (selected->audio_only);
+}
+
+static void
+test_invalid (void)
+{
+  g_autoptr(NdRouteStore) store = nd_route_store_new ();
+  const char *frames[] = {
+    NULL, "{", "[]", "{\"v\":1,\"event\":\"device_added\",\"route\":false}",
+    ADD ("unknown", "id", "lo"), ADD ("cast", "", "lo"), ADD ("cast", "id", ""),
+    ADD ("cast", "id", "1234567890123456"),
+    FRAME ("added", "cast", "id", "lo", "bad\\nname", "true"),
+    FRAME ("added", "cast", "id", "lo", "Name", "1"),
+    FRAME ("other", "cast", "id", "lo", "Name", "false")
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (frames); i++)
+    g_assert_false (nd_route_store_apply (store, frames[i]));
+  g_assert_cmpuint (nd_route_store_list (store)->len, ==, 0);
+}
+
+static void
+test_cast (void)
+{
+  guint index = if_nametoindex ("lo");
+  g_assert_cmpuint (index, >, 0);
+  g_autoptr(GSocketClient) client = g_socket_client_new ();
+  g_autoptr(NdCCSink) cc = nd_cc_sink_new (client, "Salon", "127.0.0.1", "Salon", index);
+  g_autoptr(NdMetaSink) meta = nd_meta_sink_new (ND_SINK (cc));
+  NdRoute route = { "cast", CAST_ID, "lo", "127.0.0.1", "Salon", FALSE };
+  g_autofree gchar *id = nd_cc_normalize_id ("01234567-89AB-CDEF-0123-456789ABCDEF");
+
+  g_assert_cmpstr (id, ==, CAST_ID);
+  g_assert_null (nd_cc_normalize_id ("00000000000000000000000000000000"));
+  g_assert_null (nd_cc_normalize_id ("127.0.0.1"));
+  g_assert_false (nd_route_matches_sink (&route, ND_SINK (meta)));
+  g_object_set_data_full (G_OBJECT (cc), "nd-cast-id", g_strdup (id), g_free);
+  g_assert_true (nd_route_matches_sink (&route, ND_SINK (cc)));
+  g_assert_true (nd_route_matches_sink (&route, ND_SINK (meta)));
+  route.device = "127.0.0.1";
+  g_assert_false (nd_route_matches_sink (&route, ND_SINK (meta)));
+  route.device = CAST_ID;
+  route.interface = "test0";
+  g_assert_false (nd_route_sink_on_interface (ND_SINK (meta), route.interface));
+  g_assert_false (nd_route_matches_sink (&route, ND_SINK (meta)));
+  route.interface = "lo";
+  route.protocol = "dlna";
+  g_assert_false (nd_route_matches_sink (&route, ND_SINK (meta)));
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  gst_init (&argc, &argv);
+  g_test_add_func ("/route/identity", test_identity);
+  g_test_add_func ("/route/invalid", test_invalid);
+  g_test_add_func ("/route/cast", test_cast);
+  return g_test_run ();
+}
