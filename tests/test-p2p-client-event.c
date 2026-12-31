@@ -155,6 +155,34 @@ test_cancel_before_dispatch (void)
   g_assert_null (weak_client);
 }
 
+static void
+test_firewall_generation (void)
+{
+  g_autoptr(NdWFDP2PSink) sink = new_sink ();
+  g_autoptr(NdFirewalld) firewall = nd_firewalld_new ();
+  sink->state = ND_SINK_STATE_ENSURE_FIREWALL;
+  g_autoptr(GTask) late = g_task_new (firewall, NULL, firewall_ready, attempt_new (sink));
+  nd_sink_stop_stream (ND_SINK (sink));
+  sink->state = ND_SINK_STATE_ENSURE_FIREWALL;
+  g_task_return_boolean (late, TRUE);
+  drain ();
+  g_assert_cmpint (sink->state, ==, ND_SINK_STATE_ENSURE_FIREWALL);
+  g_assert_null (sink->missing_firewall_zone);
+
+  const int failures[] = { G_IO_ERROR_TIMED_OUT, G_IO_ERROR_PERMISSION_DENIED, G_IO_ERROR_NOT_FOUND };
+  for (guint i = 0; i < G_N_ELEMENTS (failures); i++)
+    {
+      sink->state = ND_SINK_STATE_ENSURE_FIREWALL;
+      g_autoptr(GTask) current = g_task_new (firewall, NULL, firewall_ready, attempt_new (sink));
+      g_task_return_new_error (current, G_IO_ERROR, failures[i], "simulated");
+      drain ();
+      g_assert_cmpint (sink->state, ==, ND_SINK_STATE_ERROR);
+      g_assert_cmpstr (sink->missing_firewall_zone, ==, failures[i] == G_IO_ERROR_NOT_FOUND ?
+                       ND_WFD_ZONE : "firewalld-check-failed");
+      nd_sink_stop_stream (ND_SINK (sink));
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -163,5 +191,6 @@ main (int argc, char **argv)
   g_test_add_func ("/p2p-client-event/play-close", test_play_and_close);
   g_test_add_func ("/p2p-client-event/replaced-client", test_replaced_client_is_ignored);
   g_test_add_func ("/p2p-client-event/cancel-before-dispatch", test_cancel_before_dispatch);
+  g_test_add_func ("/p2p-client-event/firewall-generation", test_firewall_generation);
   return g_test_run ();
 }
