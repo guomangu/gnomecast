@@ -1,0 +1,106 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Drive the private activation callbacks with real libnm profile objects.
+ * The radio, activation and RTSP attachment never leave the process. */
+#include <NetworkManager.h>
+#include <gst/rtsp-server/rtsp-server.h>
+#include "nd-firewalld.h"
+
+static NMDeviceState device_state;
+static NMActiveConnectionState ac_state;
+static NMActiveConnection *active_link;
+static GPtrArray *addresses;
+static guint attached, removed, requested;
+
+static void
+check_profile (NMConnection *connection, GVariant *options)
+{
+  NMSettingConnection *setting = nm_connection_get_setting_connection (connection);
+  NMSettingIPConfig *ip4 = nm_connection_get_setting_ip4_config (connection);
+  NMSettingIPConfig *ip6 = nm_connection_get_setting_ip6_config (connection);
+  const char *persist, *bind;
+  g_assert_true (g_variant_lookup (options, "persist", "&s", &persist));
+  g_assert_cmpstr (persist, ==, "volatile");
+  g_assert_true (g_variant_lookup (options, "bind-activation", "&s", &bind));
+  g_assert_cmpstr (bind, ==, "dbus-client");
+  g_assert_cmpuint (nm_setting_connection_get_num_permissions (setting), ==, 1);
+  g_assert_true (nm_setting_connection_permissions_user_allowed (setting, g_get_user_name ()));
+  g_assert_false (nm_setting_connection_get_autoconnect (setting));
+  g_assert_cmpstr (nm_setting_connection_get_zone (setting), ==, ND_WFD_ZONE);
+  g_assert_false (nm_setting_ip_config_get_may_fail (ip4));
+  g_assert_true (nm_setting_ip_config_get_never_default (ip4));
+  g_assert_true (nm_setting_ip_config_get_never_default (ip6));
+  requested++;
+}
+
+static guint
+check_attach (GstRTSPServer *server)
+{
+  g_autofree char *address = gst_rtsp_server_get_address (server);
+  g_assert_cmpstr (address, ==, "192.0.2.1");
+  attached++;
+  return 0; /* Simulate a failed bind without opening a socket. */
+}
+
+#define nm_object_get_path(obj) "/synthetic/peer"
+#define nm_client_add_and_activate_connection2(client, profile, dev, path, options, cancel, cb, data) \
+  G_STMT_START { check_profile (profile, options); attempt_free (data); (void) cb; } G_STMT_END
+#define nm_device_get_active_connection(dev) active_link
+#define nm_device_get_state(dev) device_state
+#define nm_active_connection_get_state(ac) ac_state
+#define nm_active_connection_get_ip4_config(ac) ((NMIPConfig *) (ac))
+#define nm_ip_config_get_addresses(config) addresses
+#define nm_client_deactivate_connection_async(client, ac, ...) \
+  G_STMT_START { g_assert_true (active_link == (ac)); removed++; } G_STMT_END
+#define gst_rtsp_server_attach(server, context) check_attach (server)
+#include "../src/nd-wfd-p2p-sink.c"
+
+gchar *nd_uri_helpers_generate_uri (GHashTable *params) { g_assert_not_reached (); }
+GHashTable *nd_uri_helpers_parse_uri (gchar *uri) { g_assert_not_reached (); }
+
+static void
+exercise (void)
+{
+  g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+  g_autoptr(NdFirewalld) firewall = nd_firewalld_new ();
+  sink->nm_client = g_object_new (G_TYPE_OBJECT, NULL);
+  sink->nm_peer = g_object_new (G_TYPE_OBJECT, NULL);
+  sink->nm_device = g_object_new (G_TYPE_OBJECT, NULL);
+  sink->state = ND_SINK_STATE_ENSURE_FIREWALL;
+  g_autoptr(GTask) task = g_task_new (firewall, NULL, firewall_ready, attempt_new (sink));
+  g_task_return_boolean (task, TRUE);
+  while (g_main_context_iteration (NULL, FALSE))
+    ;
+  g_assert_cmpuint (requested, ==, 1);
+  g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
+  active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
+  ac_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATING;
+  device_state = NM_DEVICE_STATE_CONFIG;
+  activation_changed (sink, NULL, G_OBJECT (active_link));
+  g_assert_cmpstr (sink->p2p_phase, ==, "config");
+  device_state = NM_DEVICE_STATE_IP_CONFIG;
+  activation_changed (sink, NULL, G_OBJECT (sink->nm_device));
+  g_assert_cmpstr (sink->p2p_phase, ==, "ip-config");
+  device_state = NM_DEVICE_STATE_ACTIVATED;
+  addresses = g_ptr_array_new_with_free_func ((GDestroyNotify) nm_ip_address_unref);
+  activation_changed (sink, NULL, G_OBJECT (active_link));
+  ac_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
+  activation_changed (sink, NULL, G_OBJECT (active_link));
+  g_assert_cmpuint (attached, ==, 0);
+  g_assert_cmpstr (sink->p2p_phase, ==, "ip-check");
+  g_ptr_array_add (addresses, nm_ip_address_new (AF_INET, "192.0.2.1", 24, NULL));
+  activation_changed (sink, NULL, G_OBJECT (active_link));
+  g_assert_cmpuint (attached, ==, 1);
+  g_assert_cmpuint (removed, ==, 1);
+  g_assert_cmpstr (sink->p2p_error, ==, "server");
+  g_assert_null (sink->nm_ac);
+  g_clear_pointer (&addresses, g_ptr_array_unref);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  gst_init (&argc, &argv);
+  g_test_add_func ("/p2p/profile", exercise);
+  return g_test_run ();
+}

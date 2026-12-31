@@ -101,6 +101,14 @@ p2p_client_event_test = executable('test-p2p-client-event',
 )
 test('p2p-client-event', p2p_client_event_test)
 
+test('p2p-profile', executable('test-p2p-profile',
+  '../tests/test-p2p-profile.c', 'nd-sink.c', 'nd-client-event.c', 'nd-firewalld.c',
+  enum_sources,
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  link_with: wfd_server,
+  build_by_default: false))
+
 test('p2p-discovery', executable('test-p2p-discovery',
   '../tests/test-p2p-discovery.c', enum_sources[1],
   include_directories: include_directories('.'),
