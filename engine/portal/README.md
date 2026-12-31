@@ -1,0 +1,7 @@
+# Capture PipeWire autorisée par GTK
+
+Le script [bind-portal.py](../../scripts/bind-portal.py) s’applique après `go mod vendor` dans la copie de travail jetable de Go2TV. Il vérifie le SHA-256 de capture_linux.go, supprime la demande de portail interne au moteur puis ajoute les fichiers Go de ce dossier. Le cache Go et le dépôt amont ne sont jamais modifiés. Si l’empreinte diffère, réexaminer la révision du module avant de régénérer vendor.
+
+Le processus de diffusion reçoit un socket UNIX connecté et le numéro du nœud autorisé par GTK. En cas de succès de `release, err := capture.BindPortal(fd, node)`, appeler `defer release()`. Un seul appel à capture.Open peut consommer ce socket. Après échec de BindPortal, le descripteur reste à la charge de l’appelant. GTK conserve la session du portail et doit arrêter la diffusion à sa fermeture.
+
+Depuis le module préparé, lancer `go test -mod=vendor -race go2tv.app/screencast/capture`. Les tests emploient des sockets anonymes et ne prouvent pas la réception de trames PipeWire.
