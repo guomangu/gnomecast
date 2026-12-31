@@ -36,7 +36,7 @@ La file accepte 32 annonces et le catalogue 256 routes distinctes. Les TTL sont 
 
 ### Bureau autorisé par GTK
 
-`--ipc-desktop` exige dès le lancement le socket UNIX connecté du portail PipeWire sur le descripteur 3. GTK conserve la session du portail et déclenche l’arrêt à sa fermeture. Après `hello`, ce processus accepte un seul démarrage avec par exemple `"source":{"kind":"desktop","node":42,"audio":true}`. La découverte et la lecture de fichier restent dans les processus `--ipc`. Un nouvel essai exige un nouveau processus et un nouveau descripteur autorisé.
+`--ipc-desktop` exige dès le lancement le socket UNIX connecté du portail PipeWire sur le descripteur 3. GTK conserve la session du portail et déclenche l’arrêt à sa fermeture. Après `hello`, ce processus accepte un seul démarrage avec par exemple `"source":{"kind":"desktop","node":42,"audio":true}`. Le booléen `audio` est réservé au bureau, actif par défaut. Avec `false`, la capture ne crée aucun flux audio PipeWire. Vérifier avec `go test -mod=vendor -run TestDesktopAudioJSONL ./cmd/gnd-go2tv`. La découverte et la lecture de fichier restent dans les processus `--ipc`. Un nouvel essai exige un nouveau processus et un nouveau descripteur autorisé.
 
 `desktop.go` utilise MPEG-TS en direct pour DLNA et HLS pour les récepteurs vidéo Cast et AirPlay. La vidéo seule est indiquée par `detail=video_only` sur l’état `playing` si le moniteur PipeWire est absent ou si `audio=false`. La valeur `live` indique l’ouverture du moniteur. Mesurer séparément le son et le retard sur le récepteur. Le moteur ne tente aucune entrée microphone.
 
