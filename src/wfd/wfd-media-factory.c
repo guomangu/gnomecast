@@ -934,8 +934,14 @@ wfd_gst_element_present (WfdGstElement element)
   return encoder_factory != NULL;
 }
 
+static gboolean
+is_va (WfdGstElement encoder)
+{
+  return encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264;
+}
+
 static gint
-wfd_gst_media_profile_present (WfdMediaProfile media_profile)
+wfd_gst_media_profile_present (WfdMediaProfile media_profile, gboolean software)
 {
   gint factory_profile;
 
@@ -947,6 +953,7 @@ wfd_gst_media_profile_present (WfdMediaProfile media_profile)
   for (factory_profile = 0; factory_profile < (sizeof (wfd_media_factory_profiles) / sizeof (wfd_media_factory_profiles[0])); ++factory_profile)
     {
       if (wfd_media_factory_profiles[factory_profile].media_profile == media_profile &&
+          !(software && is_va (wfd_media_factory_profiles[factory_profile].video_encoder)) &&
           wfd_gst_element_present (wfd_media_factory_profiles[factory_profile].video_encoder) &&
           wfd_gst_element_present (wfd_media_factory_profiles[factory_profile].audio_encoder) &&
           wfd_gst_element_present (wfd_media_factory_profiles[factory_profile].muxer))
@@ -967,13 +974,14 @@ wfd_media_factory_lookup_encoders (WfdMediaFactory *self,
 {
   gint factory_profile;
 
+  gboolean software = g_object_get_data (G_OBJECT (self), "nd-software") != NULL;
   *missing_video = NULL;
   *missing_audio = NULL;
 
   /* check for particular profile */
   if (media_profile != PROFILE_LAST)
     {
-      factory_profile = wfd_gst_media_profile_present (media_profile);
+      factory_profile = wfd_gst_media_profile_present (media_profile, software);
       if (factory_profile == -1)
         goto missing_elements;
 
@@ -982,14 +990,14 @@ wfd_media_factory_lookup_encoders (WfdMediaFactory *self,
     }
 
   /* PROFILE_HIGH_H264 */
-  if ((factory_profile = wfd_gst_media_profile_present (PROFILE_HIGH_H264)) != -1)
+  if ((factory_profile = wfd_gst_media_profile_present (PROFILE_HIGH_H264, software)) != -1)
     {
       g_atomic_int_set (&self->factory_profile, factory_profile);
       return TRUE;
     }
 
   /* PROFILE_BASE_H264 */
-  if ((factory_profile = wfd_gst_media_profile_present (PROFILE_BASE_H264)) != -1)
+  if ((factory_profile = wfd_gst_media_profile_present (PROFILE_BASE_H264, software)) != -1)
     {
       g_atomic_int_set (&self->factory_profile, factory_profile);
       return TRUE;
@@ -1002,12 +1010,12 @@ missing_elements:
     case PROFILE_BASE_H264:
       if  (!wfd_gst_element_present (ELEMENT_OPENH264) &&
            !wfd_gst_element_present (ELEMENT_X264) &&
-           !wfd_gst_element_present (ELEMENT_VAH264) &&
-           !wfd_gst_element_present (ELEMENT_VAAPIH264))
+           (software || (!wfd_gst_element_present (ELEMENT_VAH264) &&
+                         !wfd_gst_element_present (ELEMENT_VAAPIH264))))
         {
           gchar *missing[5] = { (gchar *) wfd_gst_elements[ELEMENT_OPENH264],
                                 (gchar *) wfd_gst_elements[ELEMENT_X264],
-                                (gchar *) wfd_gst_elements[ELEMENT_VAH264],
+                                software ? NULL : (gchar *) wfd_gst_elements[ELEMENT_VAH264],
                                 (gchar *) wfd_gst_elements[ELEMENT_VAAPIH264],
                                 NULL };
           *missing_video = (GStrv) g_strdupv (missing);
@@ -1023,11 +1031,11 @@ missing_elements:
 
     case PROFILE_HIGH_H264:
       if (!wfd_gst_element_present (ELEMENT_X264) &&
-          !wfd_gst_element_present (ELEMENT_VAH264) &&
-          !wfd_gst_element_present (ELEMENT_VAAPIH264))
+          (software || (!wfd_gst_element_present (ELEMENT_VAH264) &&
+                        !wfd_gst_element_present (ELEMENT_VAAPIH264))))
         {
           gchar *missing[4] = { (gchar *) wfd_gst_elements[ELEMENT_X264],
-                                (gchar *) wfd_gst_elements[ELEMENT_VAH264],
+                                software ? NULL : (gchar *) wfd_gst_elements[ELEMENT_VAH264],
                                 (gchar *) wfd_gst_elements[ELEMENT_VAAPIH264],
                                 NULL };
           *missing_video = (GStrv) g_strdupv (missing);
@@ -1151,8 +1159,30 @@ probe_encoder (WfdGstElement encoder, WfdH264ProfileFlags profile, const WfdReso
   return sample && probe_sample (sample, profile, mode);
 }
 
+const gchar *
+wfd_media_factory_encoder_name (gint index)
+{
+  if (index < 0 || index >= (gint) G_N_ELEMENTS (wfd_media_factory_profiles))
+    return NULL;
+  return wfd_gst_elements[wfd_media_factory_profiles[index].video_encoder];
+}
+
 gint
 wfd_media_factory_probe_profile (WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  return wfd_media_factory_choose_encoder (profile, mode, FALSE, wfd_gst_element_present, probe_encoder);
+}
+
+gint
+wfd_media_factory_probe_software (WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  return wfd_media_factory_choose_encoder (profile, mode, TRUE, wfd_gst_element_present, probe_encoder);
+}
+
+gint
+wfd_media_factory_choose_encoder (WfdH264ProfileFlags profile, const WfdResolution *mode,
+                                  gboolean software, gboolean (*present) (WfdGstElement),
+                                  WfdTryEncoder probe)
 {
   if (!mode || mode->interlaced || mode->width < 2 || mode->height < 2 ||
       mode->width > 4096 || mode->height > 2160 || mode->width % 2 || mode->height % 2 ||
@@ -1162,18 +1192,18 @@ wfd_media_factory_probe_profile (WfdH264ProfileFlags profile, const WfdResolutio
 
   /* Profiles are ordered VA, legacy VA, x264, OpenH264. Keep the best
    * installed AAC option without re-probing video for each audio codec. */
-  gboolean tried_va = FALSE;
+  gboolean tried_va = software;
   for (guint i = 0; i < G_N_ELEMENTS (wfd_media_factory_profiles); i++)
     {
       const WfdMediaFactoryProfile *candidate = &wfd_media_factory_profiles[i];
       WfdGstElement encoder = candidate->video_encoder;
-      gboolean va = encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264;
+      gboolean va = is_va (encoder);
       if ((va && tried_va) ||
-          !wfd_gst_element_present (candidate->muxer) ||
-          !wfd_gst_element_present (candidate->audio_encoder) ||
-          !wfd_gst_element_present (encoder))
+          !present (candidate->muxer) ||
+          !present (candidate->audio_encoder) ||
+          !present (encoder))
         continue;
-      if (probe_encoder (encoder, profile, mode))
+      if (probe (encoder, profile, mode))
         return i;
       if (!va)
         break;

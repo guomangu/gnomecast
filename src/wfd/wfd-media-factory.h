@@ -83,6 +83,14 @@ typedef enum {
 gint wfd_media_factory_probe_profile (WfdH264ProfileFlags profile,
                                       const WfdResolution *mode);
 
+gint wfd_media_factory_probe_software (WfdH264ProfileFlags profile, const WfdResolution *mode);
+const gchar *wfd_media_factory_encoder_name (gint index);
+typedef gboolean (*WfdTryEncoder) (WfdGstElement encoder, WfdH264ProfileFlags profile,
+                                   const WfdResolution *mode);
+gint wfd_media_factory_choose_encoder (WfdH264ProfileFlags profile, const WfdResolution *mode,
+                                       gboolean software, gboolean (*present) (WfdGstElement),
+                                       WfdTryEncoder probe);
+
 WfdMediaFactory * wfd_media_factory_new (void);
 
 gboolean wfd_media_factory_lookup_encoders (WfdMediaFactory *self,
