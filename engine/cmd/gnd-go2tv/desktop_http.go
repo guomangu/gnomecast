@@ -29,6 +29,18 @@ func liveHandler(prefix, peer string, stream io.Reader, dir string, report func(
 }
 
 func tracedLiveHandler(prefix, peer string, stream io.Reader, dir string, report func(error), trace *transportTrace) http.HandlerFunc {
+	return gatedLiveHandler(prefix, peer, stream, dir, report, trace, nil)
+}
+
+// Before /play succeeds, a receiver may probe the playlist. Expose no
+// media at that point. Once accepted, wait for the encoder's real playlist.
+type legacyGate struct {
+	accepted atomic.Bool
+	ready    chan struct{}
+	dir      string
+}
+
+func gatedLiveHandler(prefix, peer string, stream io.Reader, dir string, report func(error), trace *transportTrace, gate *legacyGate) http.HandlerFunc {
 	var claimed atomic.Bool
 	return func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -85,7 +97,28 @@ func tracedLiveHandler(prefix, peer string, stream io.Reader, dir string, report
 			http.NotFound(w, r)
 			return
 		}
-		path := filepath.Join(dir, name)
+		directory := dir
+		if gate != nil {
+			if !gate.accepted.Load() {
+				if name != "playlist.m3u8" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+				w.WriteHeader(http.StatusOK)
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n")
+				}
+				return
+			}
+			select {
+			case <-gate.ready:
+				directory = gate.dir
+			case <-r.Context().Done():
+				return
+			}
+		}
+		path := filepath.Join(directory, name)
 		st, err := os.Lstat(path)
 		if err != nil || !st.Mode().IsRegular() {
 			http.NotFound(w, r)
@@ -123,7 +156,11 @@ func serveLive(ctx context.Context, local, peer string, stream io.ReadCloser, di
 }
 
 func serveTracedLive(ctx context.Context, local, peer string, stream io.ReadCloser, dir string, trace *transportTrace) (string, func(), <-chan error, error) {
-	if !liveAddress(local) || !liveAddress(peer) || (local == "127.0.0.1") != (peer == "127.0.0.1") || (stream == nil) == (dir == "") {
+	return serveGatedLive(ctx, local, peer, stream, dir, trace, nil)
+}
+
+func serveGatedLive(ctx context.Context, local, peer string, stream io.ReadCloser, dir string, trace *transportTrace, gate *legacyGate) (string, func(), <-chan error, error) {
+	if !liveAddress(local) || !liveAddress(peer) || (local == "127.0.0.1") != (peer == "127.0.0.1") || (stream == nil) == (dir == "" && gate == nil) {
 		return "", nil, nil, errRoute
 	}
 	if err := ctx.Err(); err != nil {
@@ -148,7 +185,7 @@ func serveTracedLive(ctx context.Context, local, peer string, stream io.ReadClos
 		default:
 		}
 	}
-	server := &http.Server{Handler: tracedLiveHandler(prefix, peer, stream, dir, report, trace), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Handler: gatedLiveHandler(prefix, peer, stream, dir, report, trace, gate), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
 	var once sync.Once
 	closeServer := func() { once.Do(func() { trace.stop(); _ = server.Close(); _ = ln.Close() }) }
 	unregister := context.AfterFunc(ctx, closeServer)

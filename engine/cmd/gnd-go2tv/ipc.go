@@ -211,6 +211,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					failureCode = "TRANSCODER_FAILED"
 				case errors.Is(err, errRoute):
 					failureCode = "UNSUPPORTED_ROUTE"
+				case active.Route.AirPlay1 && errors.Is(err, errPair):
+					failureCode = "AIRPLAY_AUTH_REQUIRED"
 				case errors.Is(err, errPair):
 					failureCode = "PAIRING_REJECTED"
 				default:

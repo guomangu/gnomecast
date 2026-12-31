@@ -13,6 +13,9 @@ import (
 var errRoute = errors.New("unsupported receiver route")
 
 func destination(r route) (netip.AddrPort, error) {
+	if (r.AirPlay1 && (r.Protocol != "airplay" || r.AudioOnly)) || (r.AirPlay1HLS && !r.AirPlay1) {
+		return netip.AddrPort{}, errRoute
+	}
 	host := r.Location
 	switch r.Protocol {
 	case "dlna":

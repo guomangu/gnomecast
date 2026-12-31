@@ -19,7 +19,7 @@ import (
 
 func validDesktop(r request) bool {
 	_, err := destination(r.Route)
-	return err == nil && !r.Route.AudioOnly && r.Session != "" && r.Generation > 0 &&
+	return err == nil && (!r.Route.AirPlay1 || r.Route.AirPlay1HLS) && !r.Route.AudioOnly && r.Session != "" && r.Generation > 0 &&
 		r.Source.Kind == "desktop" && r.Source.Path == "" && r.Source.Node > 0 && r.Source.Node != ^uint32(0)
 }
 
@@ -82,6 +82,57 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 	}()
 
 	audio := r.Source.Audio == nil || *r.Source.Audio
+	if r.Route.AirPlay1 {
+		if !r.Route.AirPlay1HLS {
+			return errRoute
+		}
+		gate := &legacyGate{ready: make(chan struct{})}
+		mediaURL, stop, failed, err := serveGatedLive(ctx, local, dst.Addr().String(), nil, "", trace, gate)
+		if err != nil {
+			return err
+		}
+		finished := make(chan error, 1)
+		var session *hls.Session
+		defer func() {
+			stop()
+			if session != nil {
+				session.Close()
+			}
+		}()
+		return superviseLive(ctx, 15*time.Second, playing, trace.firstMedia, failed, finished, func() { stop(); cancel() }, nil,
+			func(play context.Context, ready chan<- struct{}, _ pinPrompt) error {
+				return playAirPlay1Accepted(play, r, mediaURL, ready, time.Second, func() error {
+					gate.accepted.Store(true)
+					if current, e := sourceAddress(r.Route, dst); e != nil || current != local || play.Err() != nil {
+						return errRoute
+					}
+					session, err = startHLS(ffmpeg, audio)
+					if err != nil {
+						return errCapture
+					}
+					if play.Err() != nil {
+						return play.Err()
+					}
+					if current, e := sourceAddress(r.Route, dst); e != nil || current != local {
+						return errRoute
+					}
+					*detail = "video_only"
+					if audio && capture.HasMonitor() {
+						*detail = "live"
+					}
+					gate.dir = session.Dir()
+					close(gate.ready)
+					go func() {
+						select {
+						case e := <-session.Done():
+							finished <- e
+						case <-play.Done():
+						}
+					}()
+					return nil
+				})
+			})
+	}
 	var stream io.ReadCloser
 	var dir string
 	var finished <-chan error
@@ -94,9 +145,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 		stream = session.Stream()
 		finished = session.Done()
 	} else {
-		var nonce [16]byte
-		rand.Read(nonce[:])
-		session, e := hls.Start(&hls.Options{FFmpegPath: ffmpeg, IncludeAudio: audio, StartupTimeout: 12 * time.Second, TempDirPrefix: "gnomecast-" + hex.EncodeToString(nonce[:]) + "-", LogOutput: io.Discard})
+		session, e := startHLS(ffmpeg, audio)
 		if e != nil {
 			return errCapture
 		}
@@ -128,4 +177,10 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 			}
 			return playRemote(ctx, r, mediaURL, "application/vnd.apple.mpegurl", ready, pin, keys)
 		})
+}
+
+func startHLS(ffmpeg string, audio bool) (*hls.Session, error) {
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	return hls.Start(&hls.Options{FFmpegPath: ffmpeg, IncludeAudio: audio, StartupTimeout: 12 * time.Second, TempDirPrefix: "gnomecast-" + hex.EncodeToString(nonce[:]) + "-", LogOutput: io.Discard})
 }
