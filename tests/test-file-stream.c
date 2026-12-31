@@ -5,6 +5,8 @@
 typedef struct
 {
   gint count;
+  gint silent_bytes;
+  gboolean check_silence;
   GstClockTime first, last;
 } Track;
 
@@ -19,6 +21,17 @@ handoff (GstElement *sink G_GNUC_UNUSED, GstBuffer *buffer,
     track->first = pts;
   else
     g_assert_cmpuint (pts, >=, track->last);
+  if (track->check_silence)
+    {
+      GstMapInfo map;
+      g_assert_true (gst_buffer_map (buffer, &map, GST_MAP_READ));
+      gsize i = 0;
+      while (i < map.size && map.data[i] == 0)
+        i++;
+      if (i == map.size)
+        g_atomic_int_add (&track->silent_bytes, (gint) map.size);
+      gst_buffer_unmap (buffer, &map);
+    }
   track->last = pts;
   g_atomic_int_inc (&track->count);
 }
@@ -66,9 +79,20 @@ assert_close (GstClockTime a, GstClockTime b)
   g_assert_cmpuint (MAX (a, b) - MIN (a, b), <, 250 * GST_MSECOND);
 }
 
-static void
-exercise (const gchar *path, gboolean audio, gboolean pause, gboolean stop)
+typedef enum
 {
+  NORMAL,
+  PAUSE,
+  STOP,
+  CANCEL_START,
+  INACTIVE_AUDIO
+} Mode;
+
+static void
+exercise (const gchar *path, gboolean audio, Mode mode)
+{
+  gboolean pause = mode == PAUSE;
+  gboolean stop = mode == STOP;
   g_autoptr (GFile) file = g_file_new_for_path (path);
   g_autoptr (NdFileInfo) info = NULL;
   g_autoptr (NdFileStream) stream = NULL;
@@ -88,11 +112,27 @@ exercise (const gchar *path, gboolean audio, gboolean pause, gboolean stop)
   g_signal_connect (stream, "error", G_CALLBACK (on_error), NULL);
   g_signal_connect (stream, "eos", G_CALLBACK (on_eos), &eos);
   attach_track (pipeline, nd_file_stream_create_video (stream), &v);
-  if (audio)
+  a.check_silence = pause;
+  if (mode == INACTIVE_AUDIO)
+    {
+      /* WFD negotiated video, but never asked for audio data. */
+      g_autoptr (GstElement) unused = nd_file_stream_create_audio (stream);
+      g_assert_nonnull (unused);
+      audio = FALSE;
+    }
+  else if (audio)
     attach_track (pipeline, nd_file_stream_create_audio (stream), &a);
   else
     g_assert_null (nd_file_stream_create_audio (stream));
   g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  if (mode == CANCEL_START)
+    {
+      nd_file_stream_stop (stream);
+      gst_element_set_state (pipeline, GST_STATE_NULL);
+      g_assert_null (nd_file_stream_create_video (stream));
+      g_assert_cmpuint (eos, ==, 0);
+      return;
+    }
   gint64 deadline = g_get_monotonic_time () + 20 * G_TIME_SPAN_SECOND;
   while (!drained || !eos)
     {
@@ -117,12 +157,16 @@ exercise (const gchar *path, gboolean audio, gboolean pause, gboolean stop)
           video_before = g_atomic_int_get (&v.count);
           audio_before = g_atomic_int_get (&a.count);
           nd_file_stream_set_paused (stream, TRUE);
-          resume_at = g_get_monotonic_time () + 350 * G_TIME_SPAN_MILLISECOND;
+          resume_at = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
         }
       else if (pause && g_get_monotonic_time () >= resume_at)
         {
           g_assert_cmpint (g_atomic_int_get (&v.count), >, video_before);
           g_assert_cmpint (g_atomic_int_get (&a.count), >, audio_before);
+          /* S16LE stereo at 48 kHz, tolerate 150 ms scheduling jitter. */
+          gint silence = g_atomic_int_get (&a.silent_bytes);
+          g_assert_cmpint (silence, >=, 1850 * 192);
+          g_assert_cmpint (silence, <=, 2150 * 192);
           nd_file_stream_set_paused (stream, FALSE);
           pause = FALSE;
         }
@@ -142,13 +186,13 @@ exercise (const gchar *path, gboolean audio, gboolean pause, gboolean stop)
   if (nd_file_info_is_image (info))
     assert_close (v.last - v.first, GST_SECOND);
   if (resume_at)
-    g_assert_cmpuint (v.last - v.first, >, 1600 * GST_MSECOND);
+    g_assert_cmpuint (v.last - v.first, >, 3200 * GST_MSECOND);
 }
 
 static void
 synthetic (gconstpointer data)
 {
-  gboolean stop = GPOINTER_TO_INT (data);
+  Mode mode = GPOINTER_TO_INT (data);
   g_autoptr (GError) error = NULL;
   g_autofree gchar *dir = g_dir_make_tmp ("gnd-wave-XXXXXX", &error);
   g_assert_no_error (error);
@@ -164,7 +208,7 @@ synthetic (gconstpointer data)
   g_assert_nonnull (msg);
   g_assert_cmpint (GST_MESSAGE_TYPE (msg), ==, GST_MESSAGE_EOS);
   gst_element_set_state (writer, GST_STATE_NULL);
-  exercise (path, TRUE, !stop, stop);
+  exercise (path, TRUE, mode);
   g_unlink (path);
   g_rmdir (dir);
 }
@@ -180,7 +224,7 @@ fixture (gconstpointer data)
       return;
     }
   g_autofree gchar *path = g_build_filename (dir, name, NULL);
-  exercise (path, !g_str_equal (name, "muet.mp4") && !g_str_equal (name, "mire.jpg"), FALSE, FALSE);
+  exercise (path, !g_str_equal (name, "muet.mp4") && !g_str_equal (name, "mire.jpg"), NORMAL);
 }
 
 int
@@ -188,8 +232,10 @@ main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   g_test_init (&argc, &argv, NULL);
-  g_test_add_data_func ("/stream/pause", NULL, synthetic);
-  g_test_add_data_func ("/stream/stop", GINT_TO_POINTER (1), synthetic);
+  g_test_add_data_func ("/stream/pause", GINT_TO_POINTER (PAUSE), synthetic);
+  g_test_add_data_func ("/stream/stop", GINT_TO_POINTER (STOP), synthetic);
+  g_test_add_data_func ("/stream/cancel-start", GINT_TO_POINTER (CANCEL_START), synthetic);
+  g_test_add_data_func ("/stream/inactive-audio", GINT_TO_POINTER (INACTIVE_AUDIO), synthetic);
   g_test_add_data_func ("/stream/flac", "test.flac", fixture);
   g_test_add_data_func ("/stream/photo", "mire.jpg", fixture);
   g_test_add_data_func ("/stream/silent", "muet.mp4", fixture);
