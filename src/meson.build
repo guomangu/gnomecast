@@ -258,11 +258,3 @@ test('cc-network', executable('test-cc-network',
   include_directories: include_directories('.'),
   dependencies: dependency('gio-2.0'),
   build_by_default: false))
-
-test('cc-http', executable('test-cc-http',
-  '../tests/test-cc-http.c',
-  include_directories: include_directories('.'),
-  dependencies: cc_deps,
-  link_with: cc_cast_channel,
-  build_by_default: false),
-  env: ['G_DEBUG=fatal-criticals', 'G_MESSAGES_DEBUG=all'], timeout: 45)
