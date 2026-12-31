@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"go2tv.app/go2tv/v3/soapcalls"
 )
 
 type dlnaSeekTransport interface {
