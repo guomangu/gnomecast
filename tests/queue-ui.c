@@ -1,0 +1,111 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <adwaita.h>
+#include "app/nd-queue-dialog.h"
+
+static GtkWidget *
+find (GtkWidget *root, const gchar *icon)
+{
+  if (icon ? GTK_IS_BUTTON (root) &&
+      !g_strcmp0 (gtk_button_get_icon_name (GTK_BUTTON (root)), icon) : GTK_IS_LIST_BOX (root))
+    return root;
+  for (GtkWidget *child = gtk_widget_get_first_child (root); child;
+       child = gtk_widget_get_next_sibling (child))
+    {
+      GtkWidget *match = find (child, icon);
+      if (match)
+        return match;
+    }
+  return NULL;
+}
+
+static void
+loaded (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  nd_media_queue_add_finish (ND_MEDIA_QUEUE (source), result, &error);
+  g_assert_no_error (error);
+  g_main_loop_quit (data);
+}
+
+static void
+check (NdMediaQueue *queue, guint index, const gchar *expected)
+{
+  g_autofree gchar *name = g_file_get_basename (nd_media_queue_get (queue, index));
+  g_assert_cmpstr (name, ==, expected);
+}
+
+static void
+exercise (NdMediaQueue *queue, gboolean playing)
+{
+  GtkWindow *window = GTK_WINDOW (adw_window_new ());
+  gtk_window_set_default_size (window, 360, 480);
+  gtk_window_present (window);
+  nd_queue_dialog_show (window, queue, playing);
+  while (g_main_context_iteration (NULL, FALSE));
+  GtkWidget *dialog = GTK_WIDGET (adw_window_get_visible_dialog (ADW_WINDOW (window)));
+  g_assert_nonnull (dialog);
+  GtkListBox *list = GTK_LIST_BOX (find (dialog, NULL));
+  GtkWidget *up = find (dialog, "go-up-symbolic");
+  GtkWidget *down = find (dialog, "go-down-symbolic");
+  GtkWidget *remove = find (dialog, "list-remove-symbolic");
+  g_assert_nonnull (list);
+  g_assert_nonnull (up);
+  g_assert_nonnull (down);
+  g_assert_nonnull (remove);
+  g_assert_false (gtk_widget_is_sensitive (remove));
+  gtk_list_box_select_row (list, gtk_list_box_get_row_at_index (list, 0));
+  g_assert_false (gtk_widget_is_sensitive (up));
+  g_assert_cmpint (gtk_widget_is_sensitive (down), ==, !playing);
+  g_assert_cmpint (gtk_widget_is_sensitive (remove), ==, !playing);
+  if (playing)
+    {
+      /* Emitting clicked also exercises the guard behind disabled controls. */
+      g_signal_emit_by_name (remove, "clicked");
+      g_signal_emit_by_name (down, "clicked");
+      gtk_list_box_select_row (list, gtk_list_box_get_row_at_index (list, 1));
+      g_assert_false (gtk_widget_is_sensitive (up));
+      g_signal_emit_by_name (up, "clicked");
+      check (queue, 0, "a.mp4");
+      g_assert_cmpuint (nd_media_queue_length (queue), ==, 3);
+      g_assert_true (gtk_widget_is_sensitive (down));
+      g_signal_emit_by_name (down, "clicked");
+      check (queue, 1, "c.mp4");
+      g_assert_false (gtk_widget_is_sensitive (down));
+      g_assert_true (gtk_widget_is_sensitive (up));
+      g_signal_emit_by_name (up, "clicked");
+      check (queue, 1, "b.mp4");
+      g_assert_true (gtk_widget_is_sensitive (remove));
+      g_signal_emit_by_name (remove, "clicked");
+      check (queue, 0, "a.mp4");
+      check (queue, 1, "c.mp4");
+      g_assert_cmpuint (nd_media_queue_length (queue), ==, 2);
+    }
+  else
+    {
+      g_signal_emit_by_name (remove, "clicked");
+      check (queue, 0, "c.mp4");
+      g_assert_cmpuint (nd_media_queue_length (queue), ==, 1);
+    }
+  adw_dialog_force_close (ADW_DIALOG (dialog));
+  gtk_window_destroy (window);
+  while (g_main_context_iteration (NULL, FALSE));
+}
+
+int
+main (void)
+{
+  adw_init ();
+  g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
+  g_autoptr(NdMediaQueue) queue = nd_media_queue_new ();
+  g_autoptr(GListStore) files = g_list_store_new (G_TYPE_FILE);
+  g_autoptr(GMainLoop) loop = g_main_loop_new (NULL, FALSE);
+  g_autoptr(GFile) folder = g_file_new_for_path ("/tmp/media");
+  g_list_store_append (files, folder);
+  nd_media_queue_add_async (queue, G_LIST_MODEL (files), TRUE, NULL, loaded, loop);
+  g_main_loop_run (loop);
+  g_assert_cmpuint (nd_media_queue_length (queue), ==, 3);
+  exercise (queue, TRUE);
+  exercise (queue, FALSE);
+  g_print ("Queue editor checks passed.\n");
+  return 0;
+}
