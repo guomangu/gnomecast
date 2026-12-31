@@ -114,7 +114,7 @@ def flashes():
     pipeline = Gst.parse_launch(
         "videotestsrc name=ball is-live=true pattern=ball background-color=0xff306080 ! "
         "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1 ! "
-        "pipewiresink mode=provide stream-properties=props,node.name=GnomecastTest,"
+        "identity drop-allocation=true ! pipewiresink mode=provide stream-properties=props,node.name=GnomecastTest,"
         "node.always-process=true,media.class=Video/Source")
     ball = pipeline.get_by_name("ball")
     def inject(pad, info):
@@ -131,8 +131,21 @@ def flashes():
         return Gst.PadProbeReturn.OK
     ball.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, inject)
     pipeline.set_state(Gst.State.PLAYING)
-    pipeline.get_bus().timed_pop_filtered(Gst.CLOCK_TIME_NONE, Gst.MessageType.ERROR)
-    raise RuntimeError("test pattern failed")
+    try:
+        while not pipeline.get_bus().timed_pop_filtered(100 * Gst.MSECOND, Gst.MessageType.ERROR):
+            pass
+        raise RuntimeError("test pattern failed")
+    except KeyboardInterrupt:
+        return
+    finally:
+        pipeline.set_state(Gst.State.NULL)
+
+
+def stop_generator(proc):
+    assert proc.poll() is None, f"generator exited prematurely: {proc.returncode}"
+    proc.send_signal(signal.SIGINT)
+    result = proc.wait(timeout=5)
+    assert result == 0, f"generator failed: {result}"
 
 
 def run():
@@ -176,9 +189,11 @@ def run():
     if hd:
         width, height = 1920, 1080
         size_px = (1280, 720) if eco else (width, height)
-    command = ["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
+    command = ["gst-launch-1.0", "--no-fault", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               f"video/x-raw,format=BGRA,width={width},height={height},framerate=30/1", "!", *padding,
-              "pipewiresink", "mode=provide",
+              # Keep generator allocations independent of the consumer's pool
+              # when the PipeWire connection is torn down.
+              "identity", "drop-allocation=true", "!", "pipewiresink", "mode=provide",
               "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"]
     flash = mode.startswith("flash") or mode.endswith("-flash")
     generator = sp.Popen(["python3", "/test.py", "flashes"] if flash else command)
@@ -260,6 +275,7 @@ def run():
             probe.settimeout(1)
             assert probe.connect_ex(("127.0.0.1", source.port)) != 0
         case.doCleanups()
+        stop_generator(generator)
         print(f"PASS PipeWire → DLNA: {mode}, encoder exit and port closure")
         return
     if hls:
@@ -384,6 +400,7 @@ def run():
             spots = [max(range(size), key=frame.__getitem__) for frame in images]
             assert len(spots) > 180 and len(set(spots[-30:])) > 5, "motion did not resume"
             assert any(len(set(spots[i:i+40])) <= 4 for i in range(len(spots)-40)), "no hold"
+    stop_generator(generator)
     sound = "AAC 440 Hz" if audio else "no audio track"
     print(f"PASS PipeWire → {mode}: moving {size_px[0]}x{size_px[1]} H.264, {sound}, stop and port closure")
 
