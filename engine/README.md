@@ -1,0 +1,3 @@
+# Moteur privé
+
+[cmd](cmd/) contient les commandes ajoutées au module Go2TV de la révision inscrite dans [upstream.lock](../upstream.lock). Copier cet arbre dans une extraction de travail du module. Garder les dépendances générées et les exécutables hors du dépôt.
