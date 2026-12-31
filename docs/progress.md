@@ -149,3 +149,9 @@ Révision f1006da avant la file de médias. Images de construction avec dbus-dae
 ## Pistes de la file locale
 
 File locale et enchaînement sur fin confirmée à 50e9c13, conservation sur arrêt ou fin distante ambiguë. Choix audio par élément, tests Fedora 45 avec et sans moteur (20 et 19), 20 tests natifs Fedora 44 à 4e05884. Le test check-audio-selection.py décode les réponses HTTP de DLNA et AirPlay 1 sur la boucle locale. Les 12 cas couvrent MKV et MP4, 440 et 660 Hz et refus de la piste 3 absente. Les essais automatisés du sélecteur GTK ont révélé des délais intermittents sous Xvfb. Aucune preuve de lecture sur récepteur physique.
+
+## Sous-titres et priorité B1–B4
+
+8148a89, Fedora 44 et 45, Meson 21/21 sur chaque cible après correction des décalages intégrés +500, −900 et −2100 ms. Contrôle GTK sous Xvfb. Check-audio-selection avec et sans --subtitles, 17 cas réussis sur boucle locale avec le moteur de dd30082 et FFmpeg Fedora 44 OpenH264. Revue visuelle séparée français et arabe sur hôte. Les styles SSA/ASS peuvent être simplifiés en Miracast. Les sous-titres bitmap restent hors du lecteur texte.
+
+La demande en cours donne priorité aux fenêtres et bureaux sur les quatre protocoles et au RPM Fedora 44 de test au terme de cette session. La préversion 9 reste interne.
