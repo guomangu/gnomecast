@@ -148,6 +148,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	defer keys.clear()
 	challenges := make(chan challenge)
 	var pending *challenge
+	var controls chan fileCommand
+	var control pendingControl
 	var active request
 	var seq uint64
 	var trace *transportTrace
@@ -212,6 +214,9 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 		if kind == "ended" {
 			m["completed"] = completed
 		}
+		if kind == "control_failed" {
+			m["code"] = "CONTROL_FAILED"
+		}
 		if kind == "error" {
 			m["code"] = failureCode
 		}
@@ -258,6 +263,28 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			if err := emitTransport(p); err != nil {
 				return err
 			}
+		case control.dispatch <- control.command:
+			control.dispatch = nil
+			control.expiry = nil
+		case <-control.expiry:
+			// A monitor busy polling its receiver cannot pick up a stale command later.
+			control = pendingControl{}
+			if err := event("control_failed"); err != nil {
+				return err
+			}
+		case confirmed := <-control.command.result:
+			kind := "control_failed"
+			if confirmed {
+				kind = "state"
+				state = "playing"
+				if control.command.Pause {
+					state = "paused"
+				}
+			}
+			control = pendingControl{}
+			if err := event(kind); err != nil {
+				return err
+			}
 		case <-playing:
 			if err := drainTransport(); err != nil {
 				return err
@@ -268,6 +295,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				return err
 			}
 		case err := <-done:
+			control = pendingControl{}
+			controls = nil
 			preparing = nil
 			pending = nil
 			stop()
@@ -351,12 +380,16 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					start = true
 					reply["session"] = r.Session
 				}
+			case r.Op == "pause" || r.Op == "resume":
+				failure = control.begin(r, active, state, desktop, controls)
 			case r.Op == "stop" || r.Op == "cancel" || r.Op == "status":
 				if done != nil && (r.Session != active.Session || r.Generation != active.Generation) {
 					failure = "STALE_SESSION"
 				} else if r.Op == "status" {
 					reply["state"] = state
 				} else if done != nil {
+					control = pendingControl{}
+					controls = nil
 					trace.stop()
 					stop()
 					if err := drainTransport(); err != nil {
@@ -425,6 +458,9 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				}
 				var session context.Context
 				session, stop = context.WithCancel(ctx)
+				if !desktop {
+					session, controls = withFileControls(session)
+				}
 				done = make(chan error, 1)
 				playing = make(chan struct{})
 				if !desktop && (r.Source.Subtitle != nil || r.Source.AudioTrack > 0 || (r.Route.Protocol != "dlna" && !r.Route.AudioOnly)) {
