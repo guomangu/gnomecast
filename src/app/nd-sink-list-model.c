@@ -55,7 +55,8 @@ nd_sink_list_model_get_item (GListModel *list,
 {
   NdSinkListModel *self = ND_SINK_LIST_MODEL (list);
 
-  return g_list_nth_data (self->list, position);
+  NdSink *sink = g_list_nth_data (self->list, position);
+  return sink ? g_object_ref (sink) : NULL;
 }
 
 static void
@@ -78,7 +79,10 @@ sink_added_cb (NdSinkListModel *sink_list_model,
 
   if (!sink)
     {
-      g_debug ("NdSinkList: No sink to add");
+      /* A NULL notification indicates a change inside a meta sink. */
+      guint count = g_list_length (sink_list_model->list);
+      if (count)
+        g_list_model_items_changed (G_LIST_MODEL (sink_list_model), 0, count, count);
       return;
     }
 
@@ -99,7 +103,10 @@ sink_removed_cb (NdSinkListModel *sink_list_model,
 
   if (!sink)
     {
-      g_debug ("NdSinkList: No sink to remove");
+      /* A NULL notification indicates a change inside a meta sink. */
+      guint count = g_list_length (sink_list_model->list);
+      if (count)
+        g_list_model_items_changed (G_LIST_MODEL (sink_list_model), 0, count, count);
       return;
     }
 
@@ -212,6 +219,7 @@ nd_sink_list_model_set_provider (NdSinkListModel *sink_list,
   if (sink_list->provider)
     {
       g_signal_handlers_disconnect_by_data (sink_list->provider, sink_list);
+      g_clear_pointer (&sink_list->list, g_list_free);
       g_clear_object (&sink_list->provider);
     }
 

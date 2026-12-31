@@ -78,11 +78,6 @@ nd_sink_row_set_property (GObject      *object,
 
       g_assert (sink_row->sink != NULL);
 
-      g_signal_connect_object (sink_row->sink,
-                               "notify",
-                               (GCallback) nd_sink_row_sync,
-                               object,
-                               G_CONNECT_SWAPPED);
       nd_sink_row_sync (sink_row);
 
       break;

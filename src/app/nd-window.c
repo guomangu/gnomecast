@@ -32,6 +32,11 @@
 #include "nd-sink-list-model.h"
 #include "nd-sink-row.h"
 #include "nd-window.h"
+#include "nd-route.h"
+#include "nd-meta-sink.h"
+#include "nd-go-client.h"
+#include <json-glib/json-glib.h>
+#include <net/if.h>
 
 #ifdef HAVE_AVAHI
 #include <avahi-gobject/ga-client.h>
@@ -68,6 +73,14 @@ struct _NdWindow
   GtkStack        *has_providers_stack;
   GtkStack        *step_stack;
 
+  GtkWidget       *route_controls;
+  GtkDropDown     *network_choice;
+  GtkButton       *refresh_routes;
+  GtkSearchEntry  *device_search;
+  GtkLabel        *discovery_status;
+  NdGoClient      *discovery;
+  NdRouteStore    *routes;
+  guint            update_routes;
   GtkListBox      *find_sink_list;
   NdSinkListModel *find_sink_list_model;
 
@@ -535,15 +548,259 @@ portal_created (GObject *object, GAsyncResult *result, gpointer data)
   xdp_parent_free (parent);
 }
 
-static void
-find_sink_list_row_activated_cb (NdWindow *self, NdSinkRow *row, GtkListBox *sink_list)
+static const gchar *
+selected_network (NdWindow *self)
 {
+  GtkStringObject *item = gtk_drop_down_get_selected_item (self->network_choice);
+  return item && gtk_drop_down_get_selected (self->network_choice) > 0 ?
+         gtk_string_object_get_string (item) : "";
+}
+
+static void
+show_go_route (NdWindow *self, NdRoute *route)
+{
+  const gchar *reason = route->audio_only ?
+    _("This receiver only supports audio.") :
+    _("Desktop sharing is not available through this Go2TV route.");
+  g_autofree gchar *detail = g_strdup_printf ("%s · %s · Go2TV\n%s", route->protocol,
+                                             route->interface, reason);
+  AdwDialog *dialog = adw_alert_dialog_new (route->name, detail);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static void
+go_route_clicked (GtkButton *button, NdWindow *self)
+{
+  show_go_route (self, g_object_get_data (G_OBJECT (button), "go-route"));
+}
+
+static gboolean
+matches_search (GtkListBoxRow *row, gpointer data)
+{
+  NdWindow *self = data;
+  const gchar *query = gtk_editable_get_text (GTK_EDITABLE (self->device_search));
+  const gchar *title = adw_preferences_row_get_title (ADW_PREFERENCES_ROW (row));
+  return !*query || (title && g_str_match_string (query, title, TRUE));
+}
+
+static void
+filter_devices (NdWindow *self)
+{
+  gtk_list_box_invalidate_filter (self->find_sink_list);
+}
+
+static const gchar *
+native_protocol (NdSink *sink)
+{
+  NdSinkProtocol protocol;
+  if (ND_IS_META_SINK (sink))
+    sink = nd_meta_sink_get_sink (ND_META_SINK (sink));
+  if (!sink)
+    return _("Unavailable");
+  g_object_get (sink, "protocol", &protocol, NULL);
+  switch (protocol)
+    {
+    case ND_SINK_PROTOCOL_CC:
+    case ND_SINK_PROTOCOL_DUMMY_CC:
+      return "Google Cast";
+    case ND_SINK_PROTOCOL_WFD_MICE:
+      return "Miracast · MICE";
+    default:
+      return "Miracast · P2P";
+    }
+}
+
+static gboolean
+render_routes (gpointer data)
+{
+  NdWindow *self = data;
+  GListModel *model = G_LIST_MODEL (self->find_sink_list_model);
+  GPtrArray *routes = nd_route_store_list (self->routes);
+  g_autoptr(GHashTable) matched = g_hash_table_new (NULL, NULL);
+  const gchar *network = selected_network (self);
+  GtkListBoxRow *old;
+  self->update_routes = 0;
+  while ((old = gtk_list_box_get_row_at_index (self->find_sink_list, 0)))
+    gtk_list_box_remove (self->find_sink_list, GTK_WIDGET (old));
+
+  for (guint i = 0; i < g_list_model_get_n_items (model); i++)
+    {
+      g_autoptr(NdSink) sink = g_list_model_get_item (model, i);
+      if (*network && !nd_route_sink_on_interface (sink, network))
+        continue;
+      GtkWidget *row = nd_sink_row_new (sink);
+      const gchar *iface = network;
+      for (guint j = 0; j < routes->len; j++)
+        {
+          NdRoute *route = g_ptr_array_index (routes, j);
+          if ((*network && g_strcmp0 (network, route->interface)) ||
+              g_hash_table_contains (matched, route) || !nd_route_matches_sink (route, sink))
+            continue;
+          g_hash_table_add (matched, route);
+          iface = route->interface;
+          GtkWidget *button = gtk_button_new_with_label ("Go2TV");
+          gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+          gtk_widget_set_tooltip_text (button, _("Show Go2TV compatibility"));
+          g_object_set_data_full (G_OBJECT (button), "go-route", nd_route_copy (route),
+                                  (GDestroyNotify) nd_route_free);
+          g_signal_connect_object (button, "clicked", G_CALLBACK (go_route_clicked), self, 0);
+          adw_action_row_add_suffix (ADW_ACTION_ROW (row), button);
+        }
+      g_autofree gchar *subtitle = g_strdup_printf ("%s · GND · %s%s%s",
+        native_protocol (sink), self->test_pattern ? _("Test pattern") : _("Desktop"),
+        *iface ? " · " : "", iface);
+      adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+      gtk_list_box_append (self->find_sink_list, row);
+    }
+  for (guint i = 0; i < routes->len; i++)
+    {
+      NdRoute *route = g_ptr_array_index (routes, i);
+      if (g_hash_table_contains (matched, route) ||
+          (*network && g_strcmp0 (network, route->interface)))
+        continue;
+      GtkWidget *row = adw_action_row_new ();
+      adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), route->name);
+      g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV · %s",
+        route->protocol, route->interface,
+        route->audio_only ? _("Audio only") : _("Desktop unavailable"));
+      adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+      gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
+      g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
+                              (GDestroyNotify) nd_route_free);
+      gtk_list_box_append (self->find_sink_list, row);
+    }
+  return G_SOURCE_REMOVE;
+}
+
+static void
+queue_routes (NdWindow *self)
+{
+  if (!self->update_routes && self->routes)
+    self->update_routes = g_idle_add (render_routes, self);
+}
+
+static void
+discovery_message (NdGoClient *client, const gchar *json, NdWindow *self)
+{
+  if (nd_route_store_apply (self->routes, json))
+    {
+      queue_routes (self);
+      return;
+    }
+  g_autoptr(JsonParser) parser = json_parser_new ();
+  if (!json_parser_load_from_data (parser, json, -1, NULL))
+    return;
+  JsonObject *obj = json_node_get_object (json_parser_get_root (parser));
+  JsonNode *reply = json_object_get_member (obj, "reply");
+  if (reply && json_node_get_value_type (reply) == G_TYPE_STRING &&
+      g_strcmp0 (json_node_get_string (reply), "2") == 0)
+    gtk_label_set_text (self->discovery_status, json_object_get_boolean_member (obj, "ok") ?
+                        _("Select a native device to share your desktop.") :
+                        _("Go2TV discovery unavailable on this interface."));
+}
+
+static void
+discovery_closed (NdGoClient *client, const gchar *reason, NdWindow *self)
+{
+  nd_route_store_clear (self->routes);
+  queue_routes (self);
+  gtk_label_set_text (self->discovery_status, _("Go2TV unavailable. Showing native devices only."));
+}
+
+static void
+discovery_ready (NdGoClient *client, NdWindow *self)
+{
+  g_autoptr(JsonObject) request = json_object_new ();
+  g_autoptr(JsonNode) root = json_node_new (JSON_NODE_OBJECT);
+  json_object_set_int_member (request, "v", 1);
+  json_object_set_string_member (request, "id", "2");
+  json_object_set_string_member (request, "op", "discover");
+  json_object_set_string_member (request, "interface", selected_network (self));
+  json_node_set_object (root, request);
+  g_autofree gchar *frame = json_to_string (root, FALSE);
+  if (!nd_go_client_send (client, frame, NULL))
+    nd_go_client_stop (client);
+}
+
+static void
+disconnect_discovery (NdWindow *self)
+{
+  if (self->discovery)
+    {
+      g_signal_handlers_disconnect_by_data (self->discovery, self);
+      nd_go_client_stop (self->discovery);
+      g_clear_object (&self->discovery);
+    }
+}
+
+static void
+restart_discovery (NdWindow *self)
+{
+  disconnect_discovery (self);
+  nd_route_store_clear (self->routes);
+  queue_routes (self);
+  gtk_label_set_text (self->discovery_status, _("Looking for devices…"));
+  self->discovery = nd_go_client_new (NULL);
+  g_signal_connect_object (self->discovery, "ready", G_CALLBACK (discovery_ready), self, 0);
+  g_signal_connect_object (self->discovery, "message", G_CALLBACK (discovery_message), self, 0);
+  g_signal_connect_object (self->discovery, "closed", G_CALLBACK (discovery_closed), self, 0);
+  nd_go_client_start (self->discovery, NULL);
+}
+
+static void
+refresh_networks (NdWindow *self)
+{
+  g_autofree gchar *previous = g_strdup (selected_network (self));
+  g_autoptr(GtkStringList) networks = gtk_string_list_new (NULL);
+  struct if_nameindex *interfaces = if_nameindex ();
+  guint selected = 0;
+  gtk_string_list_append (networks, _("All interfaces"));
+  for (struct if_nameindex *it = interfaces; it && it->if_index; it++)
+    {
+      if (!g_utf8_validate (it->if_name, -1, NULL) || g_str_equal (it->if_name, "lo"))
+        continue;
+      if (g_str_equal (it->if_name, previous))
+        selected = g_list_model_get_n_items (G_LIST_MODEL (networks));
+      gtk_string_list_append (networks, it->if_name);
+    }
+  if (interfaces)
+    if_freenameindex (interfaces);
+  /* Never silently broaden a pinned search when an adapter disappears. */
+  if (*previous && !selected)
+    {
+      selected = g_list_model_get_n_items (G_LIST_MODEL (networks));
+      gtk_string_list_append (networks, previous);
+    }
+  g_signal_handlers_block_by_func (self->network_choice, restart_discovery, self);
+  gtk_drop_down_set_model (self->network_choice, G_LIST_MODEL (networks));
+  gtk_drop_down_set_selected (self->network_choice, selected);
+  g_signal_handlers_unblock_by_func (self->network_choice, restart_discovery, self);
+  restart_discovery (self);
+}
+
+static void
+find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox *sink_list)
+{
+  if (self->update_routes)
+    return;
+  NdRoute *route = g_object_get_data (G_OBJECT (row), "go-route");
+  if (route)
+    {
+      show_go_route (self, route);
+      return;
+    }
+  NdSink *target = nd_sink_row_get_sink (ND_SINK_ROW (row));
+  const gchar *network = selected_network (self);
+  if (*network && !nd_route_sink_on_interface (target, network))
+    return;
   g_autoptr(GError) error = NULL;
   g_autoptr(NdSourceSpec) source = self->test_pattern ? nd_source_spec_new_pattern () :
                                                        nd_source_spec_new_desktop ();
   if (nd_cast_session_get_source (self->cast))
     return;
-  guint64 generation = nd_cast_session_begin (self->cast, nd_sink_row_get_sink (row), source);
+  guint64 generation = nd_cast_session_begin (self->cast, target, source);
   if (!generation)
     return;
   if (self->test_pattern)
@@ -651,6 +908,10 @@ gnome_nd_window_dispose (GObject *obj)
 {
   NdWindow *self = ND_WINDOW (obj);
 
+  disconnect_discovery (self);
+  g_clear_handle_id (&self->update_routes, g_source_remove);
+  g_clear_object (&self->routes);
+  g_clear_object (&self->find_sink_list_model);
   if (self->cast)
     {
       stop_cast (self);
@@ -679,7 +940,13 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/NetworkDisplays/nd-window.ui");
   gtk_widget_class_bind_template_child (widget_class, NdWindow, has_providers_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, route_controls);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, device_search);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, network_choice);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, refresh_routes);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, discovery_status);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, find_sink_list);
+
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_cancel);
@@ -700,18 +967,6 @@ stream_stop_clicked_cb (NdWindow *self)
 }
 
 static void
-on_meta_provider_has_provider_changed_cb (NdWindow *self, GParamSpec *pspec, NdMetaProvider *provider)
-{
-  gboolean has_providers;
-
-  g_object_get (self->meta_provider,
-                "has-providers", &has_providers,
-                NULL);
-  gtk_stack_set_visible_child_name (self->has_providers_stack,
-                                    has_providers ? "has-providers" : "no-providers");
-}
-
-static void
 gnome_nd_window_init (NdWindow *self)
 {
 
@@ -720,12 +975,8 @@ gnome_nd_window_init (NdWindow *self)
   gtk_widget_init_template (GTK_WIDGET (self));
 
   self->meta_provider = nd_meta_provider_new ();
-  g_signal_connect_object (self->meta_provider,
-                           "notify::has-providers",
-                           (GCallback) on_meta_provider_has_provider_changed_cb,
-                           self,
-                           G_CONNECT_SWAPPED);
-
+  gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
+  self->routes = nd_route_store_new ();
   self->test_pattern = g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0;
   if (!self->test_pattern)
     self->nm_device_registry = nd_nm_device_registry_new (self->meta_provider);
@@ -750,11 +1001,20 @@ gnome_nd_window_init (NdWindow *self)
                            (GtkListBoxCreateWidgetFunc) nd_sink_row_new,
                            NULL,
                            NULL);
-  gtk_list_box_bind_model (self->find_sink_list,
-                           G_LIST_MODEL (self->find_sink_list_model),
-                           (GtkListBoxCreateWidgetFunc) nd_sink_row_new,
-                           NULL,
-                           NULL);
+  gtk_list_box_set_filter_func (self->find_sink_list, matches_search, self, NULL);
+  g_signal_connect_object (self->find_sink_list_model, "items-changed",
+                           G_CALLBACK (queue_routes), self, G_CONNECT_SWAPPED);
+  gtk_widget_set_visible (self->route_controls, !self->test_pattern);
+  if (!self->test_pattern)
+    {
+      g_signal_connect_object (self->device_search, "search-changed",
+                               G_CALLBACK (filter_devices), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->network_choice, "notify::selected",
+                               G_CALLBACK (restart_discovery), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->refresh_routes, "clicked",
+                               G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
+      refresh_networks (self);
+    }
 
   g_signal_connect_object (self->find_sink_list,
                            "row-activated",
