@@ -595,3 +595,37 @@ msgstr "Ajout impossible. Choisissez des fichiers locaux ou un dossier accessibl
 
 msgid "The queue can hold up to 1,000 items."
 msgstr "La file peut contenir jusqu’à 1 000 éléments."
+
+msgid "The selected audio track is unavailable. Choose another track or Automatic."
+msgstr "La piste audio choisie est indisponible. Sélectionnez une autre piste ou le mode automatique."
+
+msgid "No audio tracks"
+msgstr "Aucune piste audio"
+
+msgid "Audio tracks unavailable"
+msgstr "Pistes audio indisponibles"
+
+msgid "Audio · Automatic"
+msgstr "Audio · Automatique"
+
+#, c-format
+msgid "Audio %u · %s"
+msgstr "Audio %u · %s"
+
+msgid "Unknown language"
+msgstr "Langue inconnue"
+
+msgid "Selected track unavailable"
+msgstr "Piste choisie indisponible"
+
+msgid "Select a file for audio options"
+msgstr "Choisissez un fichier"
+
+msgid "Audio locked during playback"
+msgstr "Audio verrouillé en lecture"
+
+msgid "Checking audio tracks…"
+msgstr "Analyse des pistes audio…"
+
+msgid "Audio track"
+msgstr "Piste audio"
