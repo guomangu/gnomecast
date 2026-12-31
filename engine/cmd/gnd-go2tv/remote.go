@@ -96,11 +96,12 @@ func confirmRemote(ctx context.Context, pause bool, status remoteStatus, control
 }
 
 func monitorRemoteControlled(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration, control remoteControl) error {
-	return monitorWithProgress(ctx, playing, status, interval, control, nil)
+	return monitorWithProgress(ctx, playing, status, interval, control, nil, nil)
 }
 
-func monitorWithProgress(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration, control remoteControl, progress *remoteProgress) error {
+func monitorWithProgress(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration, control remoteControl, progress *remoteProgress, mixer *remoteMixer) error {
 	commands := fileControls(ctx)
+	unavailable := wantsMixer(ctx) && mixer == nil && commands != nil && control != nil
 	if control == nil {
 		commands = nil
 	}
@@ -136,6 +137,14 @@ func monitorWithProgress(ctx context.Context, playing chan<- struct{}, status re
 				return errors.New("receiver stopped unexpectedly")
 			}
 		}
+		if playing == nil && wantsMixer(ctx) {
+			if mixer != nil {
+				reportMixer(ctx, mixer.state)
+			} else if unavailable {
+				reportMixer(ctx, mixerState{Volume: -1})
+				unavailable = false
+			}
+		}
 		var timeout <-chan struct{}
 		if playing != nil {
 			timeout = start.Done()
@@ -155,7 +164,15 @@ func monitorWithProgress(ctx context.Context, playing chan<- struct{}, status re
 				continue
 			}
 			var terminal error
-			if cmd.Seek {
+			if cmd.Mixer != "" {
+				var ok bool
+				ok, terminal = mixer.confirm(ctx, status, cmd)
+				if ok && ctx.Err() == nil {
+					cmd.FinishMixer(mixer.state)
+				} else {
+					cmd.Finish(false)
+				}
+			} else if cmd.Seek {
 				var ok bool
 				ok, terminal = progress.confirm(ctx, status, cmd.PositionMS, cmd.Pause)
 				if ok && ctx.Err() == nil {
@@ -242,6 +259,11 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{SubtitleURL: r.SubtitleURL, MediaURL: mediaURL, ContentType: mime, Live: r.Source.Kind == "desktop"}); err != nil {
 			return err
 		}
+		var mixer *remoteMixer
+		if r.Source.Kind == "file" && wantsMixer(ctx) {
+			client, _ := c.(castMixer)
+			mixer = &remoteMixer{client: client, state: mixerState{Volume: -1}}
+		}
 		var session int
 		var replaced atomic.Bool
 		shutdown := sync.OnceFunc(func() {
@@ -321,6 +343,9 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 				return "", "", errReplaced
 			}
 			if r.Source.Kind == "file" && s.PlayerState != "IDLE" {
+				if mixer != nil && (s.PlayerState == "PLAYING" || s.PlayerState == "PAUSED") {
+					mixer.read(p, session)
+				}
 				progress.update(p, float64(s.CurrentTime), float64(s.Duration), float64(s.Duration), session > 0 && s.StreamType == "BUFFERED")
 			}
 			return s.PlayerState, s.IdleReason, nil
@@ -351,7 +376,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			case <-p.Done():
 				return p.Err()
 			}
-		}, &progress)
+		}, &progress, mixer)
 		if err != nil {
 			if r.Source.Kind == "file" {
 				if session == 0 || replaced.Load() {
@@ -440,7 +465,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 				return actions.Pause(p)
 			}
 			return actions.Play(p)
-		}, &progress)
+		}, &progress, nil)
 		if replaced {
 			return errReplaced
 		}

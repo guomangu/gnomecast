@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package application
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+
+	"go2tv.app/go2tv/v3/castprotocol/v2/cast"
+)
+
+// Pointers distinguish missing fields from valid zero and false, both when
+// reading and when writing. A level change never carries a mute command.
+type mixerValues struct {
+	Level       *float64 `json:"level,omitempty"`
+	Muted       *bool    `json:"muted,omitempty"`
+	ControlType string   `json:"controlType,omitempty"`
+}
+
+func (a *Application) ReadMixer(ctx context.Context, id int) (*float64, *bool, error) {
+	if ctx.Err() != nil || id <= 0 || a.media == nil || a.media.MediaSessionId != id || a.application == nil {
+		return nil, nil, ErrMediaNotYetInitialised
+	}
+	msg, err := a.sendAndWaitDefaultRecvContext(ctx, &cast.PayloadHeader{Type: "GET_STATUS"})
+	if err != nil {
+		return nil, nil, err
+	}
+	var response struct {
+		Type   string `json:"type"`
+		Status struct {
+			Applications []cast.Application `json:"applications"`
+			Volume       mixerValues        `json:"volume"`
+		} `json:"status"`
+	}
+	if msg == nil || msg.PayloadUtf8 == nil || json.Unmarshal([]byte(*msg.PayloadUtf8), &response) != nil || response.Type != "RECEIVER_STATUS" || len(response.Status.Applications) != 1 {
+		return nil, nil, ErrApplicationNotSet
+	}
+	app := response.Status.Applications[0]
+	if app.TransportId == "" || app.TransportId != a.application.TransportId || app.SessionId != a.application.SessionId {
+		return nil, nil, ErrApplicationNotSet
+	}
+	v := response.Status.Volume
+	if v.ControlType == "fixed" {
+		return nil, nil, nil
+	}
+	return v.Level, v.Muted, nil
+}
+
+func (a *Application) WriteMixer(ctx context.Context, id int, level *float64, mute *bool) error {
+	if (level == nil) == (mute == nil) || level != nil && (math.IsNaN(*level) || *level < 0 || *level > 1) {
+		return ErrVolumeOutOfRange
+	}
+	if ctx.Err() != nil || id <= 0 || a.media == nil || a.media.MediaSessionId != id {
+		return ErrMediaNotYetInitialised
+	}
+	// Receiver volume is global. Re-read the media immediately before sending.
+	media, err := a.getMediaStatusContext(ctx)
+	if err != nil {
+		return err
+	}
+	if ctx.Err() != nil || len(media.Status) != 1 || media.Status[0].MediaSessionId != id || media.Status[0].PlayerState == "IDLE" {
+		return ErrMediaNotYetInitialised
+	}
+	request := struct {
+		cast.PayloadHeader
+		Volume mixerValues `json:"volume"`
+	}{cast.PayloadHeader{Type: "SET_VOLUME"}, mixerValues{Level: level, Muted: mute}}
+	return a.sendDefaultRecv(&request)
+}
