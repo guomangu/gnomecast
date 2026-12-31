@@ -113,6 +113,31 @@
                                                   </object>
                                                 </child>
                                                 <child>
+                                                  <object class="GtkBox" id="photo_options">
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkLabel">
+                                                        <property name="label" translatable="yes">Miracast photo duration (s)</property>
+                                                        <property name="wrap">True</property>
+                                                        <property name="mnemonic-widget">photo_seconds</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkSpinButton" id="photo_seconds">
+                                                        <property name="numeric">True</property>
+                                                        <property name="adjustment">
+                                                          <object class="GtkAdjustment">
+                                                            <property name="lower">1</property>
+                                                            <property name="upper">3600</property>
+                                                            <property name="value">10</property>
+                                                            <property name="step-increment">1</property>
+                                                          </object>
+                                                        </property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                                <child>
                                                   <object class="GtkButton" id="forget_pairing">
                                                     <property name="label" translatable="yes">Forget AirPlay Pairings</property>
                                                     <property name="halign">start</property>
@@ -300,7 +325,11 @@
                                 <child>
                                   <object class="GtkBox">
                                     <child>
-                                      <placeholder/>
+                                      <object class="GtkButton" id="file_pause">
+                                        <property name="visible">False</property>
+                                        <property name="label" translatable="yes">Pause</property>
+                                        <property name="margin-end">8</property>
+                                      </object>
                                     </child>
                                     <child>
                                       <object class="GtkButton" id="stream_cancel">

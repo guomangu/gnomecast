@@ -65,6 +65,11 @@ main (int   argc,
   app = adw_application_new (ND_APPLICATION_ID, G_APPLICATION_FLAGS_NONE);
 #endif
 
+  /* A loopback test must never activate an existing desktop instance. */
+  if (g_getenv ("NETWORK_DISPLAYS_WFD_FILE") ||
+      g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0)
+    g_application_set_flags (G_APPLICATION (app), G_APPLICATION_NON_UNIQUE);
+
 #ifdef ND_GNOMECAST_PREVIEW
   g_set_application_name (ND_APPLICATION_NAME);
   gtk_window_set_default_icon_name (ND_APPLICATION_ID);
