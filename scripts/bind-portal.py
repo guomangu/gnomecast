@@ -93,7 +93,29 @@ def apply(module, check):
         pipeline = pipeline.replace(b"baseVideoFilter(fpsArg)", b"capture.DesktopFilter(baseVideoFilter(fpsArg))")
     if hashlib.sha256(pipeline).hexdigest() != "7ec098c3a567af843ba066c503a774fdefd76df33a3fbdaa79adc64112b74933":
         raise SystemExit("Unexpected pipeline. Regenerate vendor.")
-    for path, content in ((prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
+    wire = directory.parent / "internal/pipewire/pipewire.go"
+    window = wire.with_name("gnomecast_window_linux.go")
+    if wire.resolve() != wire or window.resolve() != window:
+        raise SystemExit("Unexpected PipeWire paths")
+    pw = wire.read_text()
+    if hashlib.sha256(pw.encode()).hexdigest() == "eacab355c842196ff1aebadd414192455cebc8e0c79345ad98207264a57ec24f":
+        pw = pw.replace('#include <spa/buffer/meta.h>', '#include <spa/buffer/meta.h>\n#include <spa/param/buffers.h>', 1)
+        pw = pw.replace('int32_t stride);', 'int32_t stride, struct spa_meta_region *crop);', 1)
+        pw = pw.replace('SPA_CHUNK_FLAG_CORRUPTED) > 0', '(SPA_CHUNK_FLAG_CORRUPTED | (data->is_audio ? 0 : SPA_CHUNK_FLAG_EMPTY))) > 0', 1)
+        pw = pw.replace('on_frame_go(data->id, frame, size, d0->chunk->stride);', 'struct spa_meta_region *crop = spa_buffer_find_meta_data(buf, SPA_META_VideoCrop, sizeof(*crop));\n    on_frame_go(data->id, frame, size, d0->chunk->stride, crop);', 1)
+        pw = pw.replace('const struct spa_pod *params[1];', 'const struct spa_pod *params[2];\n    params[1] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,\n        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop),\n        SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_region)));', 1)
+        pw = pw.replace('params, 1);', 'params, 2);', 1)
+        pw = pw.replace('stride C.int32_t) {', 'stride C.int32_t, crop *C.struct_spa_meta_region) {', 1)
+        pw = pw.replace('// The first usable frame', 'x,y,cw,ch := 0,0,0,0\n\t\tif crop != nil {\n\t\t\tx,y = int(crop.region.position.x),int(crop.region.position.y)\n\t\t\tcw,ch = int(crop.region.size.width),int(crop.region.size.height)\n\t\t}\n\t\tsrc, w, h, pitch := WindowRegion(src,int(in.width),int(in.height),int(stride),x,y,cw,ch)\n\t\tif src == nil { s.framesBad.Add(1); return }\n\t\tregion := *in\n\t\tregion.width,region.height = uint32(w),uint32(h)\n\t\tin = &region\n\t\tstride = C.int32_t(pitch)\n\t\t// The first usable frame', 1)
+        pw = pw.replace('case packedRows &&', 'case outW != w || outH != h:\n\t\t\tbuf = make([]byte,n)\n\t\t\tResizeWindow(buf,outW,outH,src,w,h,pitch,in.swapRB,FillWindow.Load())\n\t\tcase packedRows &&', 1)
+        pw = pw.replace('stride C.int32_t) {', 'stride C.int32_t, crop *C.struct_spa_meta_region) {', 1)
+        pw = pw.replace('s.enqueueFrame(data, size, stride)', 's.enqueueFrame(data, size, stride, crop)')
+    if hashlib.sha256(pw.encode()).hexdigest() != "29055afabe1dae9f946fb25ba46bfc640a01564594452a7bc8c1cc0adf015e53":
+        raise SystemExit("Unknown PipeWire input. Regenerate vendor.")
+    region = (files / "window.go.in").read_bytes()
+    if window.exists() and window.read_bytes() != region:
+        raise SystemExit("Unexpected window adapter. Regenerate vendor.")
+    for path, content in ((wire, pw.encode()), (window, region), (prepare, pipeline), (encoder, plan.encode()), (adapter, code), (test, test_code), (source, modified)):
         if path.exists() and path.read_bytes() == content:
             continue
         if check:

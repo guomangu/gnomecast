@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+package pipewire
+
+import "sync/atomic"
+
+// The private engine has a single live portal grant per process.
+var FillWindow atomic.Bool
+
+// WindowRegion bounds the view to the compositor's rectangle, retaining pitch.
+func WindowRegion(src []byte, w, h, pitch, x, y, cw, ch int) ([]byte, int, int, int) {
+	if pitch == 0 {
+		pitch = w * 4
+	}
+	if cw == 0 && ch == 0 {
+		cw, ch = w, h
+	}
+	if w < 1 || h < 1 || w > 8192 || h > 8192 || pitch < w*4 || x < 0 || y < 0 || cw < 1 || ch < 1 || cw > w-x || ch > h-y || (y+ch-1)*pitch+(x+cw)*4 > len(src) {
+		return nil, 0, 0, 0
+	}
+	return src[y*pitch+x*4:], cw, ch, pitch
+}
+
+// ResizeWindow re-fits a resized window into the fixed encoder canvas.
+// Fill the central 16:9 area used by FFmpeg, or contain the complete window.
+func ResizeWindow(dst []byte, dw, dh int, src []byte, w, h, pitch int, swap, fill bool) {
+	tw, th := dw, dh
+	x, y := 0, 0
+	if unit := min(dw/32, dh/18); fill && unit > 0 {
+		tw, th = unit*32, unit*18
+		x, y = (dw-tw)/2, (dh-th)/2
+		if w*th > h*tw {
+			cw := max(1, h*tw/th)
+			src = src[(w-cw)/2*4:]
+			w = cw
+		} else {
+			ch := max(1, w*th/tw)
+			src = src[(h-ch)/2*pitch:]
+			h = ch
+		}
+	} else if w*th > h*tw {
+		th = max(1, h*tw/w)
+		y = (dh - th) / 2
+	} else {
+		tw = max(1, w*th/h)
+		x = (dw - tw) / 2
+	}
+	for j := 0; j < th; j++ {
+		row := src[(j*h/th)*pitch:]
+		out := dst[((y+j)*dw+x)*4:]
+		for i := 0; i < tw; i++ {
+			k := i * w / tw * 4
+			copy(out[i*4:i*4+4], row[k:k+4])
+			if swap {
+				out[i*4], out[i*4+2] = out[i*4+2], out[i*4]
+			}
+		}
+	}
+}

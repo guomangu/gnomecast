@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"syscall"
+	"go2tv.app/screencast/internal/pipewire"
 )
 
 type remote struct {
@@ -63,11 +64,13 @@ func BindPortalWithFit(fd int, node uint32, fill bool) (release func(), err erro
 	syscall.CloseOnExec(fd)
 	r := &remote{fd: fd, node: node, fill: fill}
 	binding.current = r
+	pipewire.FillWindow.Store(fill)
 	return func() {
 		binding.Lock()
 		defer binding.Unlock()
 		if binding.current == r {
 			binding.current = nil
+			pipewire.FillWindow.Store(false)
 			if !r.consumed {
 				syscall.Close(fd)
 			}
