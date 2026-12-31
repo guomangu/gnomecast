@@ -125,6 +125,28 @@ test_queue (void)
   g_assert_cmpuint (nd_media_queue_get_audio (queue, 0), ==, 1);
   g_assert_cmpuint (nd_media_queue_length (queue), ==, 1);
 
+  g_autoptr(GFile) external = g_file_get_child (folder, "été.srt");
+  g_list_store_append (files, items->pdata[0]);
+  add (queue, files, FALSE, NULL, -1);
+  g_assert_true (nd_media_queue_set_subtitle (queue, 0, 1, NULL, -250));
+  g_assert_true (nd_media_queue_set_subtitle (queue, 1, 0, external, 500));
+  g_assert_false (nd_media_queue_set_subtitle (queue, 1, 1, external, 0));
+  g_assert_false (nd_media_queue_set_subtitle (queue, 1, 65, NULL, 0));
+  g_assert_false (nd_media_queue_set_subtitle (queue, 1, 0, external, -600001));
+  g_assert_false (nd_media_queue_set_subtitle (queue, 1, 0, items->pdata[0], 0));
+  g_assert_true (nd_media_queue_move (queue, 1, 0));
+  g_assert_cmpuint (nd_media_queue_get_subtitle (queue, 1), ==, 1);
+  g_assert_cmpint (nd_media_queue_get_subtitle_offset (queue, 1), ==, -250);
+  g_assert_true (g_file_equal (nd_media_queue_get_subtitle_file (queue, 0), external));
+  g_assert_cmpint (nd_media_queue_get_subtitle_offset (queue, 0), ==, 500);
+  g_assert_true (nd_media_queue_set_subtitle (queue, 0, 0, NULL, 0));
+  g_assert_null (nd_media_queue_get_subtitle_file (queue, 0));
+  g_assert_cmpint (nd_media_queue_get_subtitle_offset (queue, 0), ==, 0);
+  g_assert_true (nd_media_queue_advance (queue));
+  g_assert_cmpuint (nd_media_queue_get_subtitle (queue, 0), ==, 1);
+  g_assert_true (nd_media_queue_set_subtitle (queue, 0, 0, NULL, 0));
+  g_assert_cmpuint (nd_media_queue_get_subtitle (queue, 0), ==, 0);
+
   g_assert_cmpint (g_unlink (link), ==, 0);
   g_assert_cmpint (g_rmdir (sub), ==, 0);
   for (guint i = 0; i < items->len; i++)
