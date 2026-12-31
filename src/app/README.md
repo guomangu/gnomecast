@@ -41,3 +41,5 @@ Le type de flux sélectionné dans le portail détermine le filtrage des flashes
 La case Économie est visible avant le partage du bureau. Elle est décochée par défaut. Le diagnostic indique le profil demandé pour la session, sans attribuer une résolution mesurée au récepteur. Miracast peut choisir un autre mode annoncé. Le réglage est indépendant du son et du cadrage. Vérifier les parcours écran, fenêtre et écran virtuel avec `scripts/check-desktop-ui.sh`.
 
 Le diagnostic Miracast distingue le refus de la négociation H.264 du délai de connexion Wi-Fi Direct. Une fermeture RTSP tardive ne doit pas modifier le diagnostic d’une nouvelle session.
+
+Avant le portail, GTK fixe le récepteur Wi-Fi Direct choisi. Au premier échec ou à l’annulation, la page de recherche garde un texte sélectionnable jusqu’au prochain essai. Le texte indique la durée depuis le début du transport, la dernière phase et un motif localisé. Il ne contient ni nom de pair, ni adresse, ni message brut. Une expiration pendant l’appairage indique l’étape atteinte et ne permet pas de conclure à un refus du téléviseur.

@@ -50,3 +50,5 @@ Le filtre de fenêtre dans nd-capture-source traite uniquement le rectangle auto
 En mode Bureau, NdCastSession transmet le profil Économie pendant le démarrage synchrone du récepteur, y compris derrière NdMetaSink. La tentative Wi-Fi Direct mémorise le choix avant toute opération asynchrone. NdCaptureSource marque le flux autorisé pour Cast. Un nouveau démarrage repart en automatique et aucune option vidéo du bureau ne suit un fichier.
 
 Les transports Miracast transmettent à GTK l’échec de sélection de l’encodeur du client RTSP actif. La [fabrique WFD](wfd/README.md) vérifie le flux synthétique avant de demander la source.
+
+La découverte et l’activation Wi-Fi Direct passent exclusivement par NetworkManager, sans outil complémentaire ni élévation de privilèges. Pendant la suspension de la découverte, la liste publiée reste stable. La reprise compare les pairs présents aux objets NetworkManager d’origine. Avant activation, le transport vérifie le périphérique, le pair, leurs chemins, l’adresse et le rôle WFD. Le format Fire TV de six octets et les sous-éléments WFD sont acceptés. Une disparition ou un remplacement nécessite une nouvelle sélection.

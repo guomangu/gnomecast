@@ -81,3 +81,5 @@ La mire du test de clignotement injecte deux images noires consécutives par sec
 Les scénarios de profils HD et économie de pipewire-live.py vérifient la définition H.264 décodée, le mouvement et la tonalité de 440 Hz. Ils simulent un écran DLNA, une fenêtre entière AirPlay 1 et une fenêtre recadrée Google Cast. Les mesures CPU et mémoire utilisent le système de fichiers /proc privé du test.
 
 Le récepteur synthétique wfd-receiver.py échange les messages M1 à M5 avec la mire puis reçoit le MPEG-TS sur la boucle locale du conteneur. Les tests wfd-pattern injectent des échecs de sonde et vérifient les limites des tentatives, les doublons et les annonces High seules.
+
+Les doublures de p2p-profile simulent aussi le retrait ou le remplacement d’un pair avant l’activation, la perte du lien et les réponses tardives. Le test p2p-client-event vérifie la conservation de la phase pendant l’erreur. Le pilote GTK fake-p2p-ui.c est chargé uniquement dans le conteneur de check-p2p-ui.sh.
