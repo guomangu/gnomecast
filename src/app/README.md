@@ -39,3 +39,5 @@ Pour Wi-Fi Direct, nd-window suspend la découverte avant activation et la réta
 Le type de flux sélectionné dans le portail détermine le filtrage des flashes. GTK transmet `source.window=true` au lecteur Go uniquement pour une fenêtre (type 2), indépendamment du choix de recadrage. Le moteur natif reçoit le même type. Les écrans, moniteurs virtuels et fichiers restent inchangés. Un bref passage intentionnel au noir uniforme peut lui aussi disparaître.
 
 La case Économie est visible avant le partage du bureau. Elle est décochée par défaut. Le diagnostic indique le profil demandé pour la session, sans attribuer une résolution mesurée au récepteur. Miracast peut choisir un autre mode annoncé. Le réglage est indépendant du son et du cadrage. Vérifier les parcours écran, fenêtre et écran virtuel avec `scripts/check-desktop-ui.sh`.
+
+Le diagnostic Miracast distingue le refus de la négociation H.264 du délai de connexion Wi-Fi Direct. Une fermeture RTSP tardive ne doit pas modifier le diagnostic d’une nouvelle session.

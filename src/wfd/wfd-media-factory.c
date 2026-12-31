@@ -726,12 +726,10 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
   switch (encoder_impl)
     {
     case ELEMENT_OPENH264:
-      if (codec->profile == WFD_H264_PROFILE_HIGH)
-        return WFD_MEDIA_CONFIG_FAILED;
       /* We could set multi-thread/num-slices to codec->max_slice_num; but not sure
        * if that works realiably, and simply using one slice is on the safe side
        */
-      profile = WFD_H264_PROFILE_BASE;
+      profile = codec->profile;
       g_object_set (encoder,
                     "max-bitrate", (guint) bitrate_kbit * 1024,
                     "bitrate", (guint) bitrate_kbit * 1024,
@@ -1113,8 +1111,6 @@ probe_encoder (WfdGstElement encoder, WfdH264ProfileFlags profile, const WfdReso
                        "threads=1 tune=zerolatency speed-preset=ultrafast cabac=false dct8x8=false";
       break;
     case ELEMENT_OPENH264:
-      if (high)
-        return FALSE;
       options = "enable-frame-skip=false";
       break;
     default:
@@ -1165,7 +1161,6 @@ wfd_media_factory_probe_profile (WfdH264ProfileFlags profile, const WfdResolutio
       WfdGstElement encoder = candidate->video_encoder;
       gboolean va = encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264;
       if ((va && tried_va) ||
-          (encoder == ELEMENT_OPENH264 && profile == WFD_H264_PROFILE_HIGH) ||
           !wfd_gst_element_present (candidate->muxer) ||
           !wfd_gst_element_present (candidate->audio_encoder) ||
           !wfd_gst_element_present (encoder))

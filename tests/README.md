@@ -79,3 +79,5 @@ Pour les fenêtres en 641×1139 et 1281×361, le test PipeWire attend respective
 La mire du test de clignotement injecte deux images noires consécutives par seconde à 30 images/s. Le témoin écran doit les restituer, la fenêtre doit les absorber et le noir prolongé doit rester visible. Le test observe les images décodées, sans piloter les espaces de travail.
 
 Les scénarios de profils HD et économie de pipewire-live.py vérifient la définition H.264 décodée, le mouvement et la tonalité de 440 Hz. Ils simulent un écran DLNA, une fenêtre entière AirPlay 1 et une fenêtre recadrée Google Cast. Les mesures CPU et mémoire utilisent le système de fichiers /proc privé du test.
+
+Le récepteur synthétique wfd-receiver.py échange les messages M1 à M5 avec la mire puis reçoit le MPEG-TS sur la boucle locale du conteneur. Les tests wfd-pattern injectent des échecs de sonde et vérifient les limites des tentatives, les doublons et les annonces High seules.
