@@ -68,6 +68,19 @@ check_sample (gconstpointer data)
   g_assert_cmpint (!!nd_file_info_get_audio_id (info), ==, sample->audio);
   g_assert_cmpint (!!nd_file_info_get_video_id (info), ==, sample->video);
   g_assert_cmpint (nd_file_info_is_image (info), ==, sample->image);
+  if (sample->image)
+    {
+      g_assert_cmpint (nd_file_info_get_duration_ms (info), ==, -1);
+      g_assert_false (nd_file_info_is_seekable (info));
+    }
+  else
+    {
+      /* Four seconds with container-dependent audio padding. */
+      g_assert_cmpint (nd_file_info_get_duration_ms (info), >=, 3900);
+      g_assert_cmpint (nd_file_info_get_duration_ms (info), <=, 4100);
+      if (g_str_has_suffix (sample->name, ".mp4"))
+        g_assert_true (nd_file_info_is_seekable (info));
+    }
   guint count = g_str_equal (sample->name, "deux pistes.mkv") ? 2 : sample->audio;
   g_assert_cmpuint (nd_file_info_audio_count (info), ==, count);
   g_assert_null (nd_file_info_audio_language (info, 0));
@@ -106,11 +119,20 @@ reject_nonlocal (gconstpointer uri)
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
 }
 
+static void
+check_unknown_duration (void)
+{
+  g_autoptr(NdFileInfo) info = g_object_new (ND_TYPE_FILE_INFO, NULL);
+  g_assert_cmpint (nd_file_info_get_duration_ms (info), ==, -1);
+  g_assert_false (nd_file_info_is_seekable (info));
+}
+
 int
 main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   g_test_init (&argc, &argv, NULL);
+  g_test_add_func ("/file-info/unknown-duration", check_unknown_duration);
   g_test_add_data_func ("/file-info/cancel", NULL, check_sample);
   g_test_add_data_func ("/file-info/remote", "https://invalid.invalid/a", reject_nonlocal);
   g_test_add_data_func ("/file-info/device", "file:///dev/null", reject_nonlocal);
