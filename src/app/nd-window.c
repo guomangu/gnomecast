@@ -94,6 +94,8 @@ struct _NdWindow
   NdSink                *stream_sink;
   gulong                 state_handler;
   gulong                 phase_handler;
+  gulong                 group_handler;
+  gulong                 pattern_handler;
 
   GPtrArray             *sink_property_bindings;
 
@@ -148,6 +150,8 @@ struct _NdWindow
   guint            transport_timeout;
   P2pStage         p2p_stage;
   GtkLabel        *p2p_report;
+  GtkLabel        *connect_p2p_group;
+  GtkLabel        *stream_p2p_group;
   gint64           p2p_started;
   gint64           p2p_expires;
   const gchar     *p2p_step;
@@ -219,7 +223,8 @@ update_diagnostics (gpointer data)
       g_object_get (self->stream_sink, "state", &state, NULL);
       protocol = native_protocol (self->stream_sink);
       port = nd_route_sink_listening_port (self->stream_sink);
-      current_interface = nd_route_sink_interface_name (self->stream_sink);
+      if (!self->ipv4_target)
+        current_interface = nd_route_sink_interface_name (self->stream_sink);
       iface = self->test_pattern ? "lo" : current_interface;
       phase = state == ND_SINK_STATE_STREAMING ? _("Stream requested") :
               port ? _("Listening for the receiver") : _("Connecting to receiver");
@@ -230,7 +235,9 @@ update_diagnostics (gpointer data)
 
   gint64 elapsed = (g_get_monotonic_time () - self->diagnostic_started) / G_USEC_PER_SEC;
   g_autoptr(GString) text = g_string_new (NULL);
-  g_string_append_printf (text, "%s · %s · %s", self->desktop_route ? "Go2TV" : "GND", protocol, iface);
+  g_string_append_printf (text, "%s · %s", self->desktop_route ? "Go2TV" : "GND", protocol);
+  if (!self->ipv4_target)
+    g_string_append_printf (text, " · %s", iface);
   if (port && port <= 65535)
     g_string_append_printf (text, " · %s %u", _("Local port"), port);
   g_string_append_printf (text, "\n%02" G_GINT64_FORMAT ":%02" G_GINT64_FORMAT " · %s",
@@ -282,7 +289,8 @@ begin_diagnostics (NdWindow *self, NdSink *sink)
   else
     {
       self->diagnostic_protocol = native_protocol (sink);
-      self->diagnostic_interface = nd_route_sink_interface_name (sink);
+      if (!self->ipv4_target)
+        self->diagnostic_interface = nd_route_sink_interface_name (sink);
     }
   self->diagnostic_phase = _("Waiting for screen selection");
   self->diagnostic_started = g_get_monotonic_time ();
@@ -356,6 +364,35 @@ set_peer_ipv4 (NdSink *target, const gchar *cidr)
          nd_wfd_p2p_sink_set_ipv4 (ND_WFD_P2P_SINK (target), cidr);
 }
 
+/* The sink validates the radio and resolves ambiguity. Never substitute
+ * the management device, the IP interface or a previous session's group. */
+static void
+update_group_labels (NdWindow *self)
+{
+  g_autofree gchar *pattern = NULL;
+  g_autofree gchar *group = NULL;
+  g_autofree gchar *text = NULL;
+  NdSink *target = self->ipv4_target;
+  if (target && g_object_class_find_property (G_OBJECT_GET_CLASS (target), "p2p-pattern"))
+    {
+      g_object_get (target, "p2p-pattern", &pattern, NULL);
+      if (target == self->stream_sink &&
+          g_object_class_find_property (G_OBJECT_GET_CLASS (target), "p2p-group"))
+        g_object_get (target, "p2p-group", &group, NULL);
+      text = g_strdup_printf ("%s · %s\n%s · %s",
+                              _("Wi-Fi Direct group"), group && *group ? group : _("Unknown or ambiguous"),
+                              _("nftables pattern"), pattern && *pattern ? pattern : _("Unavailable"));
+    }
+  GtkLabel *labels[] = { self->connect_p2p_group, self->stream_p2p_group };
+  for (guint i = 0; i < G_N_ELEMENTS (labels); i++)
+    {
+      const gchar *value = text ? text : "";
+      if (!g_str_equal (gtk_label_get_text (labels[i]), value))
+        gtk_label_set_text (labels[i], value);
+      gtk_widget_set_visible (GTK_WIDGET (labels[i]), text != NULL);
+    }
+}
+
 static void
 stop_cast (NdWindow *self)
 {
@@ -385,6 +422,11 @@ stop_cast (NdWindow *self)
   gtk_widget_set_visible (GTK_WIDGET (self->file_pause), FALSE);
   gtk_label_set_text (self->stream_state_label, "");
   g_ptr_array_set_size (self->sink_property_bindings, 0);
+  if (self->ipv4_target)
+    {
+      g_clear_signal_handler (&self->group_handler, self->ipv4_target);
+      g_clear_signal_handler (&self->pattern_handler, self->ipv4_target);
+    }
   nd_cast_session_stop (self->cast);
   if (self->ipv4_dialog)
     adw_dialog_force_close (g_steal_pointer (&self->ipv4_dialog));
@@ -392,6 +434,7 @@ stop_cast (NdWindow *self)
     {
       set_peer_ipv4 (self->ipv4_target, NULL);
       g_clear_object (&self->ipv4_target);
+      update_group_labels (self);
     }
   g_clear_object (&self->file_stream);
   g_clear_object (&self->stream_sink);
@@ -469,7 +512,7 @@ p2p_timeout_reason (NdWindow *self)
   return _("Wi-Fi Direct connection timed out. Local pairing deadline reached. On Fire TV, keep display mirroring open and refresh the list.");
 }
 
-/* Only local, translated messages and elapsed time. No device names,
+/* Local messages, elapsed time and validated group details. No device names,
  * network addresses, remote error strings or portal identifiers. */
 static void
 record_p2p_result (NdWindow *self, const gchar *reason)
@@ -481,13 +524,17 @@ record_p2p_result (NdWindow *self, const gchar *reason)
                                                seconds / 60, seconds % 60,
                                                self->p2p_step ? self->p2p_step : _("Making P2P connection"),
                                                reason);
-  gtk_label_set_text (self->p2p_report, report);
+  update_group_labels (self);
+  const gchar *names = gtk_label_get_text (self->connect_p2p_group);
+  g_autofree gchar *full = *names ? g_strconcat (report, "\n", names, NULL) : NULL;
+  gtk_label_set_text (self->p2p_report, full ? full : report);
   gtk_widget_set_visible (GTK_WIDGET (self->p2p_report), TRUE);
 }
 
 static void
 clear_p2p_result (NdWindow *self)
 {
+  gtk_label_set_text (self->error_diagnostics, "");
   gtk_label_set_text (self->p2p_report, "");
   gtk_widget_set_visible (GTK_WIDGET (self->p2p_report), FALSE);
 }
@@ -660,6 +707,25 @@ static void
 release_state_request (gpointer data, GClosure *closure)
 {
   cast_request_free (data);
+}
+
+static gboolean
+dispatch_group_change (gpointer data)
+{
+  g_autoptr(NdWindow) self = cast_request_window (data);
+  if (self && self->ipv4_target)
+    update_group_labels (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+group_changed (NdSink *sink, GParamSpec *pspec, CastRequest *request)
+{
+  if (g_main_context_is_owner (g_main_context_default ()))
+    dispatch_group_change (request);
+  else
+    g_idle_add_full (G_PRIORITY_DEFAULT, dispatch_group_change,
+                     g_atomic_rc_box_acquire (request), (GDestroyNotify) cast_request_free);
 }
 
 static gboolean
@@ -921,6 +987,8 @@ start_transport (NdWindow *self, guint64 generation)
       return;
     }
   self->stream_sink = g_object_ref (sink);
+  if (self->ipv4_target)
+    update_group_labels (self);
 
   /* The portal decision and audio preparation have already completed. */
 #ifdef ND_TEST_CONNECT_MS
@@ -1994,6 +2062,13 @@ begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar 
     }
 
   self->ipv4_target = g_object_ref (target);
+  self->group_handler =
+    g_signal_connect_data (target, "notify::p2p-group", G_CALLBACK (group_changed),
+                           cast_request_new (self, generation), release_state_request, 0);
+  self->pattern_handler =
+    g_signal_connect_data (target, "notify::p2p-pattern", G_CALLBACK (group_changed),
+                           cast_request_new (self, generation), release_state_request, 0);
+  update_group_labels (self);
   if (cidr || !gtk_check_button_get_active (self->ipv4_advanced))
     {
       apply_ipv4 (self, generation, cidr);
@@ -2009,6 +2084,11 @@ begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar 
   GtkWidget *receiver = gtk_label_new (name);
   gtk_label_set_ellipsize (GTK_LABEL (receiver), PANGO_ELLIPSIZE_END);
   gtk_box_append (GTK_BOX (box), receiver);
+  GtkWidget *group_info = gtk_label_new (NULL);
+  gtk_label_set_selectable (GTK_LABEL (group_info), TRUE);
+  gtk_label_set_wrap (GTK_LABEL (group_info), TRUE);
+  g_object_bind_property (self->connect_p2p_group, "label", group_info, "label", G_BINDING_SYNC_CREATE);
+  gtk_box_append (GTK_BOX (box), group_info);
   GtkWidget *entry = gtk_entry_new ();
   gtk_entry_set_max_length (GTK_ENTRY (entry), 128);
   gtk_entry_set_placeholder_text (GTK_ENTRY (entry), _("Private IPv4 address/prefix"));
@@ -2228,6 +2308,8 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, p2p_help);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, p2p_report);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_p2p_group);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_p2p_group);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_cancel);

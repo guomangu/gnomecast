@@ -792,3 +792,12 @@ msgstr "Utiliser l’adresse fixe"
 
 msgid "Could not apply the address. Select the receiver again or use Automatic."
 msgstr "Impossible d’appliquer l’adresse. Sélectionnez à nouveau le récepteur ou choisissez le mode automatique."
+
+msgid "Wi-Fi Direct group"
+msgstr "Groupe Wi-Fi Direct"
+
+msgid "Unknown or ambiguous"
+msgstr "Indéterminé ou ambigu"
+
+msgid "nftables pattern"
+msgstr "Motif nftables"
