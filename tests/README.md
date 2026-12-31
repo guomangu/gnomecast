@@ -19,3 +19,5 @@ Lorsque go2tv_module est renseigné, go-client-real relie le client GLib au bina
 `meson test -C build route --print-errorlogs` couvre les homonymes, retraits, annonces invalides et le rapprochement de Cast à travers un NdMetaSink. Les trames mDNS et SSDP, leurs durées de vie et les fragments contradictoires sont testés par `go test -mod=vendor -race ./cmd/gnd-go2tv` dans le module préparé.
 
 Pour la recette GTK, dans le conteneur UI Fedora avec `--network none`, monter tests/fake-discovery.py en lecture seule à la place de /usr/local/libexec/gnd-go2tv. Lancer la fenêtre sans variable de mire sous Xvfb avec D-Bus privé. À 360 × 480, vérifier deux lignes Salon (DLNA, AirPlay audio seul) et une ligne Bureau (Cast). Cliquer sur Salon doit expliquer l’indisponibilité de la capture et ne pas demander le portail. Ne jamais installer cette fixture sur le poste.
+
+`python3 tests/test-large-media.py /chemin/gnd-go2tv` exécute 30 processus successifs contre le lecteur local. Chacun lit neuf octets au-delà de 4 Gio sur un fichier creux, puis contrôle Stop, la sortie du processus et la fermeture du port. Ce test ne mesure pas les ressources d’une session graphique.
