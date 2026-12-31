@@ -40,7 +40,7 @@ check_report (GtkLabel *label, const char *mode)
   const char *reason = g_str_equal (mode, "timeout") ? "Wi-Fi Direct connection timed out. Local pairing deadline reached." :
                        g_str_equal (mode, "ip") ? "Local IP configuration deadline reached." :
                        g_str_equal (mode, "rtsp") ? "Local RTSP deadline reached." :
-                       g_str_equal (mode, "supplicant-timeout") ? "NetworkManager reported a Wi-Fi Direct supplicant timeout." :
+                       g_str_equal (mode, "supplicant-timeout") ? "Wi-Fi Direct pairing timed out before an IP address was assigned." :
                        g_str_equal (mode, "disconnect") ? "Miracast disconnected before playback started." :
                        g_str_equal (mode, "error") ? "Wi-Fi Direct setup stopped before IP configuration." :
                        "Connection cancelled.";

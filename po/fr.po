@@ -760,8 +760,8 @@ msgstr "En attente du récepteur…"
 msgid "The receiver did not confirm the playback command. Try again."
 msgstr "Le récepteur n’a pas confirmé la commande de lecture. Réessayez."
 
-msgid "NetworkManager reported a Wi-Fi Direct supplicant timeout. Reopen display mirroring and refresh the receiver list."
-msgstr "NetworkManager signale que le délai du service d’authentification Wi-Fi Direct a expiré. Rouvrez la duplication d’affichage et actualisez la liste des récepteurs."
+msgid "Wi-Fi Direct pairing timed out before an IP address was assigned. Check the receiver’s screen mirroring mode."
+msgstr "Appairage Wi-Fi Direct expiré avant l’attribution d’une adresse IP. Vérifiez le mode duplication du récepteur."
 
 msgid "Local RTSP deadline reached. Reopen display mirroring on the receiver and try again."
 msgstr "Le délai local de démarrage RTSP a expiré. Rouvrez la duplication d’affichage sur le récepteur et réessayez."
