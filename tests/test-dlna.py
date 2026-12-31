@@ -1,5 +1,7 @@
 """Exercise the DLNA helper against a loopback-only MediaRenderer."""
 import argparse
+import json
+import select
 import http.client
 import http.server
 from pathlib import Path
@@ -36,24 +38,70 @@ class Renderer(http.server.BaseHTTPRequestHandler):
         uri = root.findtext(".//{*}CurrentURI")
         self.send_response(200)
         self.end_headers()
-        self.server.actions.put((method, uri))
+        if method == "GetTransportInfo":
+            self.wfile.write(b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+            <s:Body><u:GetTransportInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+            <CurrentTransportState>PLAYING</CurrentTransportState>
+            <CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>
+            </u:GetTransportInfoResponse></s:Body></s:Envelope>""")
+            self.server.probed.set()
+        else:
+            self.server.actions.put((method, uri))
 
 
 class DLNA(unittest.TestCase):
     def test_play(self):
+        self.play(False)
+
+    def test_ipc_eof(self):
+        self.play(True)
+
+    def play(self, ipc):
         device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Renderer)
         device.actions = queue.Queue()
+        device.probed = threading.Event()
         self.addCleanup(device.server_close)
         threading.Thread(target=device.serve_forever, daemon=True).start()
         self.addCleanup(device.shutdown)
-        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         media = Path(tmp.name) / "vidéo test.mp4"
         data = b"\x00\x00\x00\x18ftypisom" + bytes(range(256)) * 32
         media.write_bytes(data)
         device_url = f"http://127.0.0.1:{device.server_port}/description.xml"
-        proc = subprocess.Popen([binary, "--device", device_url, "--file", media])
+        if ipc:
+            proc = subprocess.Popen([binary, "--ipc"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, bufsize=0)
+            self.addCleanup(proc.stdin.close)
+            self.addCleanup(proc.stdout.close)
+        else:
+            proc = subprocess.Popen([binary, "--device", device_url, "--file", media])
+
+        def receive():
+            self.assertTrue(select.select([proc.stdout], [], [], 8)[0], "IPC timeout")
+            message = json.loads(proc.stdout.readline(262145))
+            self.assertEqual(message["v"], 1)
+            return message
+
+        def send(request):
+            proc.stdin.write(json.dumps(request).encode() + b"\n")
+            response = receive()
+            self.assertEqual(response["reply"], request["id"])
+            self.assertTrue(response["ok"], response)
+            return response
+
         try:
+            if ipc:
+                examples = Path(__file__).resolve().parents[1] / "protocol/v1"
+                for line in (examples / "requests.jsonl").read_text().splitlines():
+                    request = json.loads(line)
+                    response = send(request)
+                    if request["op"] == "hello":
+                        self.assertIn("files", response["features"])
+                start = json.loads((examples / "start.jsonl").read_text())
+                start["route"]["location"] = device_url
+                start["source"]["path"] = str(media)
+                send(start)
             method, uri = device.actions.get(timeout=10)
             self.assertEqual(method, "SetAVTransportURI")
             self.assertEqual(device.actions.get(timeout=5)[0], "Play")
@@ -92,7 +140,18 @@ class DLNA(unittest.TestCase):
                     else:
                         self.assertNotIn(data, body)
             conn.close()
-            proc.terminate()
+            if ipc:
+                previous = 0
+                for expected in ("connecting", "playing"):
+                    event = receive()
+                    self.assertEqual((event["event"], event["state"]), ("state", expected))
+                    self.assertEqual((event["session"], event["generation"]), ("s1", 1))
+                    self.assertGreater(event["seq"], previous)
+                    previous = event["seq"]
+                self.assertTrue(device.probed.wait(1))
+                proc.stdin.close()
+            else:
+                proc.terminate()
             self.assertEqual(device.actions.get(timeout=5)[0], "Stop")
             self.assertEqual(proc.wait(timeout=5), 0)
             with self.assertRaises(ConnectionRefusedError):
