@@ -17,37 +17,11 @@
  */
 
 #include "cc-comm.h"
+#include "cc-network.h"
 
 /* function decl */
 static void cc_comm_close_connection (CcComm *comm,
                                       GError *error);
-
-/* DEBUG HEX DUMP */
-
-static void
-cc_comm_dump_message (gchar *msg_head, GByteArray *arr)
-{
-#if 0
-  g_autoptr(GString) line = NULL;
-
-  g_debug ("CcComm: %s", msg_head);
-
-  line = g_string_new ("");
-  /* Dump the buffer. */
-  for (gint i = 0; i < arr->len; i++)
-    {
-      g_string_append_printf (line, "%02x ", arr->data[i]);
-      if ((i + 1) % 16 == 0)
-        {
-          g_debug ("%s", line->str);
-          g_string_set_size (line, 0);
-        }
-    }
-
-  if (line->len)
-    g_debug ("%s", line->str);
-#endif
-}
 
 static void
 cc_comm_parse_received_data (CcComm *comm, GByteArray *arr)
@@ -97,71 +71,42 @@ cc_comm_accept_certificate (GTlsClientConnection *conn,
 static gboolean
 on_read_bytes (GPollableInputStream *istream, CcComm *comm)
 {
-  guint io_bytes;
-  guint8 tmp_buffer[4096]; /* 4 KiB at a time */
-  guint32 header_buffer;
-
-  g_autoptr(GByteArray) data = NULL;
-  g_autoptr(GError) err = NULL;
-
-  data = g_byte_array_new ();
-
-  io_bytes = g_pollable_input_stream_read_nonblocking (istream, &header_buffer, 4, comm->cancellable, &err);
-
+  guint8 buffer[4096];
+  g_autoptr (GError) err = NULL;
+  guint needed = (comm->expected ? comm->expected : 4) - comm->incoming->len;
+  gssize n = g_pollable_input_stream_read_nonblocking (istream, buffer, MIN (needed, sizeof buffer),
+                                                       comm->cancellable, &err);
+  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK))
+    return G_SOURCE_CONTINUE;
   if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-    return FALSE;
-  else if (io_bytes == 4)
+    return G_SOURCE_REMOVE;
+  if (n <= 0)
+    goto failed;
+  g_byte_array_append (comm->incoming, buffer, n);
+  if (n < needed)
+    return G_SOURCE_CONTINUE;
+  if (!comm->expected)
     {
-      guint32 message_size = GINT_FROM_BE (header_buffer);
-      g_debug ("CcComm: Received message size: %d", message_size);
-      do
-        {
-          io_bytes = g_pollable_input_stream_read_nonblocking (istream, tmp_buffer, sizeof (tmp_buffer), comm->cancellable, &err);
-          if (io_bytes > 0)
-            g_byte_array_append (data, tmp_buffer, io_bytes);
-        }
-      while (io_bytes > 0 && (message_size -= io_bytes) > 0);
-    }
-  else
-    return FALSE;
-
-  if (data->len == 0 || g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-    return FALSE;
-  else if (data->len > 0 || g_error_matches (err, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK))
-    {
-      /* no more data to read */
-      cc_comm_dump_message ("Received message bytes:", data);
-      cc_comm_parse_received_data (comm, data);
-      return TRUE;
+      guint32 size;
+      memcpy (&size, comm->incoming->data, sizeof size);
+      comm->expected = GUINT32_FROM_BE (size);
+      if (!comm->expected || comm->expected > 1024 * 1024)
+        goto failed;
+      g_byte_array_set_size (comm->incoming, 0);
     }
   else
     {
-      GError *error_ = g_error_new (CC_ERROR,
-                                    CC_ERROR_TLS_READ_FAILED,
-                                    "TLS read error: %s",
-                                    err ? err->message : "none");
-      g_warning ("CcComm: %s", error_->message);
-      cc_comm_close_connection (comm, error_);
-      return FALSE;
+      g_autoptr (GByteArray) frame = comm->incoming;
+      comm->incoming = g_byte_array_new ();
+      comm->expected = 0;
+      cc_comm_parse_received_data (comm, frame);
     }
+  return G_SOURCE_CONTINUE;
 
-  return FALSE;
-}
-
-static gchar *
-get_local_address_from_connection (GSocket *socket, GError **error)
-{
-  GInetSocketAddress *inet_sock_addr = NULL;
-
-  g_autoptr(GInetAddress) inet_addr = NULL;
-
-  inet_sock_addr = G_INET_SOCKET_ADDRESS (g_socket_get_local_address (socket, error));
-  if (!inet_sock_addr)
-    return NULL;
-
-  inet_addr = g_inet_socket_address_get_address (inet_sock_addr);
-
-  return g_inet_address_to_string (inet_addr);
+failed:
+  cc_comm_close_connection (comm, g_error_new_literal (CC_ERROR, CC_ERROR_TLS_READ_FAILED,
+                                                       "Could not read Cast frame"));
+  return G_SOURCE_REMOVE;
 }
 
 static void
@@ -181,14 +126,16 @@ tls_handshake_cb (GObject      *source_object,
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     return;
 
-  comm = (CcComm *) user_data;
+  /* finish() detaches the non-owning pointer even when completion is queued. */
+  comm = g_object_get_data (source_object, "nd-comm");
+  if (!comm)
+    return;
 
   if (!success)
     {
       GError *error_ = g_error_new (CC_ERROR,
                                     CC_ERROR_HANDSHAKE_FAILED,
-                                    "Failed to perform TLS handshake: %s",
-                                    error ? error->message : "none");
+                                    "Failed to perform TLS handshake");
       g_warning ("CcComm: %s", error_->message);
       cc_comm_close_connection (comm, error_);
       return;
@@ -206,77 +153,65 @@ tls_handshake_cb (GObject      *source_object,
 gboolean
 cc_comm_make_connection (CcComm *comm, gchar *remote_address, GError **error)
 {
-  g_autoptr(GSocket) socket = NULL;
-  GSocketType socket_type;
-  GSocketFamily socket_family;
-  GSocketConnectable * connectable;
-  GIOStream *tls_conn;
+  g_autoptr (GInetAddress) peer = cc_network_parse (remote_address);
+  g_autoptr (GSocketAddress) target = NULL;
+  g_autoptr (GSocketAddress) local = NULL;
+  g_autoptr (GSocketAddress) actual = NULL;
+  g_autoptr (GSocketAddress) bind_address = NULL;
+  g_autoptr (GSocket) route = NULL;
+  g_autoptr (GSocket) socket = NULL;
+  g_autoptr (GSocketConnection) transport = NULL;
+  g_autofree gchar *source = NULL;
 
-  g_autoptr(GSocketAddressEnumerator) enumerator = NULL;
-
-  /* we must be disconnected */
-  g_assert (comm->con == NULL);
-
-  socket_type = G_SOCKET_TYPE_STREAM;
-  socket_family = G_SOCKET_FAMILY_IPV4;
-  socket = g_socket_new (socket_family, socket_type, G_SOCKET_PROTOCOL_DEFAULT, error);
-  if (socket == NULL)
+  g_return_val_if_fail (comm->con == NULL, FALSE);
+  if (!peer || !comm->interface_index)
     {
-      g_warning ("CcComm: Failed to create socket");
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Cast route");
       return FALSE;
     }
 
-  connectable = g_network_address_parse (remote_address, 8009, error);
-  if (connectable == NULL)
+  /* Query routing without sending a datagram, before opening any TCP connection. */
+  target = g_inet_socket_address_new (peer, 8009);
+  route = g_socket_new (G_SOCKET_FAMILY_IPV4, G_SOCKET_TYPE_DATAGRAM, G_SOCKET_PROTOCOL_UDP, error);
+  if (!route || !g_socket_connect (route, target, comm->cancellable, error))
+    return FALSE;
+  local = g_socket_get_local_address (route, error);
+  if (!local)
+    return FALSE;
+  GInetAddress *ip = g_inet_socket_address_get_address (G_INET_SOCKET_ADDRESS (local));
+  source = g_inet_address_to_string (ip);
+  if (!cc_network_validate (source, remote_address, comm->interface_index, error))
+    return FALSE;
+
+  socket = g_socket_new (G_SOCKET_FAMILY_IPV4, G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_TCP, error);
+  if (!socket)
+    return FALSE;
+  g_socket_set_timeout (socket, 5);
+  bind_address = g_inet_socket_address_new (ip, 0);
+  if (!g_socket_bind (socket, bind_address, FALSE, error) ||
+      !g_socket_connect (socket, target, comm->cancellable, error))
+    return FALSE;
+  actual = g_socket_get_remote_address (socket, error);
+  if (!actual)
+    return FALSE;
+  if (!cc_network_matches (g_inet_socket_address_get_address (G_INET_SOCKET_ADDRESS (actual)), remote_address) ||
+      g_inet_socket_address_get_port (G_INET_SOCKET_ADDRESS (actual)) != 8009)
     {
-      g_warning ("CcComm: Failed to create connectable");
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Unexpected Cast peer");
       return FALSE;
     }
 
-  enumerator = g_socket_connectable_enumerate (connectable);
-  while (TRUE)
-    {
-      g_autoptr(GSocketAddress) address = g_socket_address_enumerator_next (enumerator, comm->cancellable, error);
-      if (address == NULL)
-        {
-          g_warning ("CcComm: Failed to create address");
-          return FALSE;
-        }
-
-      if (g_socket_connect (socket, address, comm->cancellable, error))
-        break;
-    }
-
-  comm->con = G_IO_STREAM (g_socket_connection_factory_create_connection (socket));
-
-  tls_conn = g_tls_client_connection_new (comm->con, connectable, error);
-  if (tls_conn == NULL)
-    {
-      g_warning ("CcComm: Failed to create TLS connection:");
-      return FALSE;
-    }
-
-  g_signal_connect (tls_conn, "accept-certificate", G_CALLBACK (cc_comm_accept_certificate), NULL);
-  g_object_unref (comm->con);
-
-  comm->con = G_IO_STREAM (tls_conn);
-
-  g_debug ("CcComm: Connecting to: %s", remote_address);
-
-  g_tls_connection_handshake_async (G_TLS_CONNECTION (tls_conn),
-                                    G_PRIORITY_DEFAULT,
-                                    comm->cancellable,
-                                    tls_handshake_cb,
-                                    comm);
-
-  /* Local address should be available regardless of the handshake */
-  comm->local_address = get_local_address_from_connection (socket, error);
-  if (!comm->local_address)
-    {
-      g_warning ("CcComm: Some error occurred trying to fetch the local address");
-      return FALSE;
-    }
-  g_debug ("CcComm: Local address: %s", comm->local_address);
+  transport = g_socket_connection_factory_create_connection (socket);
+  comm->con = g_tls_client_connection_new (G_IO_STREAM (transport), G_SOCKET_CONNECTABLE (target), error);
+  if (!comm->con)
+    return FALSE;
+  comm->local_address = g_steal_pointer (&source);
+  comm->incoming = g_byte_array_new ();
+  comm->expected = 0;
+  g_signal_connect (comm->con, "accept-certificate", G_CALLBACK (cc_comm_accept_certificate), NULL);
+  g_object_set_data (G_OBJECT (comm->con), "nd-comm", comm);
+  g_tls_connection_handshake_async (G_TLS_CONNECTION (comm->con), G_PRIORITY_DEFAULT,
+                                    comm->cancellable, tls_handshake_cb, NULL);
 
   /* generate a unique sender id */
   comm->sender_id = g_strdup_printf ("%s%d", CC_DEFAULT_SENDER_ID, g_random_int_range (100, 1000));
@@ -290,7 +225,6 @@ cc_comm_tls_send (CcComm  * comm,
                   gssize    size)
 {
   GOutputStream *ostream;
-  gssize io_bytes;
 
   g_autoptr(GError) err = NULL;
 
@@ -307,29 +241,8 @@ cc_comm_tls_send (CcComm  * comm,
       return FALSE;
     }
 
-  cc_comm_dump_message ("Sending message bytes:", g_byte_array_new_take (message, size));
-
-  ostream = g_io_stream_get_output_stream (G_IO_STREAM (comm->con));
-
-  /* start sending data synchronously */
-  while (size > 0)
-    {
-      io_bytes = g_output_stream_write (ostream, message, size, comm->cancellable, &err);
-
-      if (io_bytes <= 0)
-        {
-          GError *error_ = g_error_new (CC_ERROR,
-                                        CC_ERROR_TLS_WRITE_FAILED,
-                                        "Failed to write bytes in the stream: %s",
-                                        err ? err->message : "none");
-          g_warning ("CcComm: %s", error_->message);
-          return FALSE;
-        }
-
-      size -= io_bytes;
-    }
-
-  return TRUE;
+  ostream = g_io_stream_get_output_stream (comm->con);
+  return g_output_stream_write_all (ostream, message, size, NULL, comm->cancellable, &err);
 }
 
 static void
@@ -441,14 +354,6 @@ cc_comm_send_request (CcComm       *comm,
   memcpy (sock_buffer, &packed_size_be, 4);
   cast__channel__cast_message__pack (&message, 4 + sock_buffer);
 
-  if (message_type != CC_MESSAGE_TYPE_PING &&
-      message_type != CC_MESSAGE_TYPE_PONG &&
-      message_type != CC_MESSAGE_TYPE_AUTH)
-    {
-      g_debug ("CcComm: Sending message:");
-      cc_json_helper_dump_message (&message, FALSE);
-    }
-
   return cc_comm_tls_send (comm,
                            sock_buffer,
                            packed_size + 4);
@@ -459,6 +364,8 @@ cc_comm_close_connection (CcComm *comm, GError *error)
 {
   if (comm->closure)
     comm->closure->error_close_connection_cb (comm->closure->userdata, error);
+  else
+    g_error_free (error);
 }
 
 void
@@ -469,14 +376,19 @@ cc_comm_finish (CcComm *comm)
 
   g_clear_pointer (&comm->sender_id, g_free);
   g_clear_pointer (&comm->local_address, g_free);
-  g_source_destroy (comm->input_source);
+  if (comm->input_source)
+    {
+      g_source_destroy (comm->input_source);
+      g_clear_pointer (&comm->input_source, g_source_unref);
+    }
+  g_clear_pointer (&comm->incoming, g_byte_array_unref);
 
   /* close the socket connection */
   if (comm->con != NULL)
     {
+      g_object_set_data (G_OBJECT (comm->con), "nd-comm", NULL);
       if (!g_io_stream_close (G_IO_STREAM (comm->con), NULL, &error))
-        g_warning ("CcComm: Error closing communication client connection: %s",
-                   error ? error->message : "none");
+        g_warning ("CcComm: Error closing communication client connection");
 
       g_clear_object (&comm->con);
     }
