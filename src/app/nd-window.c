@@ -35,6 +35,8 @@
 #include "nd-window.h"
 #include "nd-route.h"
 #include "nd-file-player.h"
+#include "nd-media-queue.h"
+#include "nd-queue-dialog.h"
 #include "nd-file-info.h"
 #include "nd-file-stream.h"
 #include "nd-meta-sink.h"
@@ -97,7 +99,9 @@ struct _NdWindow
   AdwDialog       *pair_dialog;
   AdwDialog       *framing_dialog;
   gboolean         fill_window;
-  GCancellable    *chooser;
+  NdMediaQueue    *queue;
+  GtkButton       *queue_edit;
+  NdRoute         *file_route;
   GtkWidget       *route_controls;
   GtkDropDown     *network_choice;
   GtkButton       *refresh_routes;
@@ -292,6 +296,7 @@ stop_cast (NdWindow *self)
   clear_diagnostics_timer (self);
   g_clear_pointer (&self->desktop_route, nd_route_free);
   g_clear_handle_id (&self->file_drain, g_source_remove);
+  gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), FALSE);
   if (self->stream_sink)
     g_clear_signal_handler (&self->state_handler, self->stream_sink);
   if (self->file_stream)
@@ -362,6 +367,7 @@ sync_sink_state (NdWindow *self, NdSink *sink)
         gtk_label_set_text (self->stream_state_label, _("Live · No system audio"));
       if (self->file_stream)
         {
+          gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), !self->test_file);
           gtk_widget_set_visible (GTK_WIDGET (self->file_pause), TRUE);
           gtk_label_set_text (self->stream_state_label, _("Miracast · File"));
         }
@@ -375,6 +381,9 @@ sync_sink_state (NdWindow *self, NdSink *sink)
       break;
 
     case ND_SINK_STATE_ERROR:
+      g_clear_handle_id (&self->file_drain, g_source_remove);
+      if (self->file_stream)
+        g_signal_handlers_disconnect_by_data (self->file_stream, self);
       clear_diagnostics_timer (self);
       release_capture (self);
       {
@@ -492,12 +501,17 @@ file_failure (NdWindow *self, const gchar *message)
   adw_dialog_present (dialog, GTK_WIDGET (self));
 }
 
+static void start_native_file (NdWindow *self, NdSink *target);
+
 static gboolean
 finish_drain (gpointer data)
 {
   NdWindow *self = data;
   self->file_drain = 0;
+  g_autoptr(GObject) target = self->stream_sink ? g_object_ref (G_OBJECT (self->stream_sink)) : NULL;
   stop_cast (self);
+  if (target && !self->test_file && nd_media_queue_advance (self->queue))
+    start_native_file (self, ND_SINK (target));
   return G_SOURCE_REMOVE;
 }
 
@@ -978,8 +992,6 @@ static void
 source_changed (NdWindow *self)
 {
   gboolean file = file_mode (self);
-  if (!file && self->chooser)
-    g_cancellable_cancel (self->chooser);
   g_autofree gchar *basename = file && self->media ?
     g_file_get_basename (nd_source_spec_get_file (self->media)) : NULL;
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
@@ -993,43 +1005,31 @@ source_changed (NdWindow *self)
 }
 
 static void
-file_chosen (GObject *object, GAsyncResult *result, gpointer data)
+queue_changed (NdWindow *self)
 {
-  GWeakRef *weak = data;
-  g_autoptr(NdWindow) self = g_weak_ref_get (weak);
-  g_weak_ref_clear (weak);
-  g_free (weak);
-  g_autoptr(GError) error = NULL;
-  g_autoptr(GFile) file = gtk_file_dialog_open_finish (GTK_FILE_DIALOG (object), result, &error);
-  if (!self || !self->chooser)
+  GFile *head = nd_media_queue_length (self->queue) ? nd_media_queue_get (self->queue, 0) : NULL;
+  if (self->media && nd_source_spec_get_file (self->media) == head)
     return;
-  gboolean cancelled = g_cancellable_is_cancelled (self->chooser);
-  g_clear_object (&self->chooser);
-  gtk_widget_set_sensitive (GTK_WIDGET (self->choose_file), TRUE);
-  if (cancelled || !file_mode (self))
-    return;
-  g_autofree gchar *path = file ? g_file_get_path (file) : NULL;
-  if (path && g_path_is_absolute (path) && g_utf8_validate (path, -1, NULL))
-    self->media = nd_source_spec_new_file (file);
+  g_clear_object (&self->media);
+  if (head)
+    self->media = nd_source_spec_new_file (head);
   source_changed (self);
-  if (file && !self->media)
-    gtk_label_set_text (self->media_name, _("This file has no accessible local UTF-8 path."));
 }
 
 static void
 choose_media (NdWindow *self)
 {
-  if (self->chooser || nd_file_player_busy (self->player))
+  if (nd_file_player_busy (self->player) || nd_cast_session_get_source (self->cast))
     return;
-  g_clear_object (&self->media);
   gtk_toggle_button_set_active (self->desktop_source, FALSE);
-  source_changed (self);
-  gtk_widget_set_sensitive (GTK_WIDGET (self->choose_file), FALSE);
-  self->chooser = g_cancellable_new ();
-  g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new ();
-  GWeakRef *weak = g_new0 (GWeakRef, 1);
-  g_weak_ref_init (weak, self);
-  gtk_file_dialog_open (dialog, GTK_WINDOW (self), self->chooser, file_chosen, weak);
+  nd_queue_dialog_show (GTK_WINDOW (self), self->queue, FALSE);
+}
+
+static void
+edit_queue (NdWindow *self)
+{
+  if (self->file_stream || self->file_route)
+    nd_queue_dialog_show (GTK_WINDOW (self), self->queue, TRUE);
 }
 
 static void
@@ -1097,6 +1097,7 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
   if (g_str_equal (state, "connecting") || g_str_equal (state, "playing"))
     {
       gboolean playing = g_str_equal (state, "playing");
+      gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), playing && self->file_route);
       const gchar *source = gtk_label_get_text (self->media_name);
       const gchar *target = detail;
       if (self->desktop_route)
@@ -1115,6 +1116,14 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       gtk_stack_set_visible_child_name (self->step_stack, playing ? "stream" : "connect");
       return;
     }
+  gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), FALSE);
+  if (self->file_route && g_str_equal (state, "ended") &&
+      nd_file_player_completed (player) && nd_media_queue_advance (self->queue))
+    {
+      nd_file_player_start (player, self->media, self->file_route);
+      return;
+    }
+  g_clear_pointer (&self->file_route, nd_route_free);
   g_autofree gchar *failure = NULL;
   if (self->desktop_route)
     {
@@ -1152,7 +1161,10 @@ show_go_route (NdWindow *self, NdRoute *route)
   if (file_mode (self))
     {
       if (self->media)
-        nd_file_player_start (self->player, self->media, route);
+        {
+          self->file_route = nd_route_copy (route);
+          nd_file_player_start (self->player, self->media, self->file_route);
+        }
       else
         choose_media (self);
       return;
@@ -1561,6 +1573,19 @@ refresh_networks (NdWindow *self)
 }
 
 static void
+start_native_file (NdWindow *self, NdSink *target)
+{
+  guint64 generation = nd_cast_session_begin (self->cast, target, self->media);
+  if (!generation)
+    return;
+  gtk_label_set_text (self->connect_state_label, _("Checking media…"));
+  gtk_stack_set_visible_child_name (self->step_stack, "connect");
+  nd_file_info_discover_async (nd_source_spec_get_file (self->media),
+                               nd_cast_session_get_cancellable (self->cast),
+                               media_discovered, cast_request_new (self, generation));
+}
+
+static void
 find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox *sink_list)
 {
   if (self->update_routes || nd_file_player_busy (self->player))
@@ -1590,14 +1615,7 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
             file_failure (self, _("The test requires an absolute file path."));
           return;
         }
-      guint64 generation = nd_cast_session_begin (self->cast, target, self->media);
-      if (!generation)
-        return;
-      gtk_label_set_text (self->connect_state_label, _("Checking media…"));
-      gtk_stack_set_visible_child_name (self->step_stack, "connect");
-      nd_file_info_discover_async (nd_source_spec_get_file (self->media),
-                                   nd_cast_session_get_cancellable (self->cast),
-                                   media_discovered, cast_request_new (self, generation));
+      start_native_file (self, target);
       return;
     }
   g_autoptr(NdSourceSpec) source = self->test_pattern ? nd_source_spec_new_pattern () :
@@ -1701,9 +1719,8 @@ gnome_nd_window_dispose (GObject *obj)
   NdWindow *self = ND_WINDOW (obj);
 
   close_pair_dialog (self);
-  if (self->chooser)
-    g_cancellable_cancel (self->chooser);
-  g_clear_object (&self->chooser);
+  g_clear_pointer (&self->file_route, nd_route_free);
+  g_clear_object (&self->queue);
   g_clear_object (&self->media);
   if (self->desktop_route && self->cast)
     stop_cast (self);
@@ -1743,6 +1760,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, choose_file);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, queue_edit);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, media_name);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, conversion_note);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, forget_pairing);
@@ -1801,6 +1819,9 @@ gnome_nd_window_init (NdWindow *self)
   g_signal_connect_object (self->network_diagnostics, "clicked",
                            G_CALLBACK (show_network_diagnostics), self, G_CONNECT_SWAPPED);
   self->player = nd_file_player_new ();
+  self->queue = nd_media_queue_new ();
+  g_signal_connect_object (self->queue, "changed", G_CALLBACK (queue_changed), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->queue_edit, "clicked", G_CALLBACK (edit_queue), self, G_CONNECT_SWAPPED);
   const gchar *test_path = g_getenv ("NETWORK_DISPLAYS_WFD_FILE");
   self->test_file = test_path != NULL;
   self->test_pattern = !self->test_file && g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0;

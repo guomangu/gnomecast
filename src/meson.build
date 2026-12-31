@@ -141,6 +141,8 @@ gnome_nd_stream_deps += gnome_nd_common_deps
 # App sources and dependencies
 gnome_nd_app_sources = [
   'app/nd-file-player.c',
+  'app/nd-queue-dialog.c',
+  'nd-media-queue.c',
   'nd-file-info.c',
   'nd-file-stream.c',
   'nd-route.c',
