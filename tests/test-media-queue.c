@@ -84,13 +84,23 @@ test_queue (void)
   add (queue, files, FALSE, NULL, -1);
   g_assert_cmpuint (nd_media_queue_length (queue), ==, 5);
   g_assert_true (g_file_equal (nd_media_queue_get (queue, 3), items->pdata[1]));
+  /* Two occurrences of z.mp4 keep independent track choices. */
+  g_assert_cmpuint (nd_media_queue_get_audio (queue, 2), ==, 0);
+  g_assert_true (nd_media_queue_set_audio (queue, 2, 2));
+  g_assert_true (nd_media_queue_set_audio (queue, 2, 2));
+  g_assert_true (nd_media_queue_set_audio (queue, 4, 1));
+  g_assert_false (nd_media_queue_set_audio (queue, 2, 65));
+  g_assert_false (nd_media_queue_set_audio (queue, 5, 1));
+  g_assert_cmpuint (changes, ==, 4);
   g_assert_false (nd_media_queue_move (queue, 1, 1));
   g_assert_false (nd_media_queue_move (queue, 1, 5));
   g_assert_false (nd_media_queue_remove (queue, 5));
   g_assert_true (nd_media_queue_move (queue, 2, 1));
   g_assert_true (nd_media_queue_remove (queue, 2));
   g_assert_true (current == nd_media_queue_get (queue, 0));
-  g_assert_cmpuint (changes, ==, 4);
+  g_assert_cmpuint (changes, ==, 6);
+  g_assert_cmpuint (nd_media_queue_get_audio (queue, 1), ==, 2);
+  g_assert_cmpuint (nd_media_queue_get_audio (queue, 3), ==, 1);
 
   g_autoptr(GCancellable) cancel = g_cancellable_new ();
   g_cancellable_cancel (cancel);
@@ -102,13 +112,17 @@ test_queue (void)
   g_autoptr(GFile) missing = g_file_get_child (folder, "missing.mp4");
   g_list_store_append (files, missing);
   add (queue, files, FALSE, NULL, G_IO_ERROR_NOT_FOUND);
-  g_assert_cmpuint (changes, ==, 4);
+  g_assert_cmpuint (changes, ==, 6);
   g_assert_true (nd_media_queue_advance (queue));
   g_assert_true (g_file_equal (nd_media_queue_get (queue, 0), items->pdata[0]));
+  g_assert_cmpuint (nd_media_queue_get_audio (queue, 0), ==, 2);
+  g_assert_true (nd_media_queue_set_audio (queue, 0, 0));
+  g_assert_cmpuint (nd_media_queue_get_audio (queue, 0), ==, 0);
   g_assert_true (nd_media_queue_advance (queue));
   g_assert_true (nd_media_queue_advance (queue));
   g_assert_false (nd_media_queue_advance (queue));
-  g_assert_cmpuint (changes, ==, 7);
+  g_assert_cmpuint (changes, ==, 10);
+  g_assert_cmpuint (nd_media_queue_get_audio (queue, 0), ==, 1);
   g_assert_cmpuint (nd_media_queue_length (queue), ==, 1);
 
   g_assert_cmpint (g_unlink (link), ==, 0);
