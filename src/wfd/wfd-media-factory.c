@@ -535,6 +535,8 @@ wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl
   if (!mpegmux)
     return NULL;
   g_object_set (mpegmux,
+                /* Allow both encoders to announce their PIDs before the initial PMT. */
+                "latency", (guint64) (150 * GST_MSECOND),
                 "alignment", (gint) 7, /* Force the correct alignment for UDP */
                 NULL);
 
