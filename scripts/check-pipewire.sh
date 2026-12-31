@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# No host runtime directory, capture devices, system bus, network or home.
+set -euo pipefail
+root=$(realpath "$(dirname "$0")/..")
+helper=$(realpath "${1:?path to the private helper}")
+test -x "$helper"
+exec timeout -k 3 80 bwrap --die-with-parent --unshare-all --clearenv \
+  --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
+  --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/passwd /etc/passwd \
+  --ro-bind /etc/group /etc/group --ro-bind /etc/dbus-1 /etc/dbus-1 --ro-bind /etc/machine-id /etc/machine-id \
+  --dev /dev --proc /proc --tmpfs /tmp --dir /run --dir /tmp/home --dir /tmp/runtime \
+  --setenv PATH /usr/bin --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/runtime \
+  --setenv PIPEWIRE_RUNTIME_DIR /tmp/runtime --ro-bind "$helper" /helper \
+  --ro-bind "$root/tests/test-dlna.py" /renderer.py \
+  --ro-bind "$root/tests/pipewire-live.py" /test.py --chdir /tmp \
+  /usr/bin/bash -ec 'chmod 700 /tmp/runtime; exec dbus-run-session -- python3 /test.py'

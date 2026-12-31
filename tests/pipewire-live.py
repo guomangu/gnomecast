@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run only in the disposable environment created by check-pipewire.sh."""
+from array import array
+import http.client
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import socket
+import subprocess as sp
+import time
+from urllib.parse import urlsplit
+
+FF = ["ffmpeg", "-nostdin", "-v", "error"]
+
+
+def wait_until(check):
+    deadline = time.monotonic() + 14
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(.15)
+    raise RuntimeError("private PipeWire graph did not become ready")
+
+
+def node(name):
+    items = json.loads(sp.check_output(["pw-dump"], timeout=5))
+    return next((x["id"] for x in items if x["type"] == "PipeWire:Interface:Node"
+                 and x["info"]["props"].get("node.name") == name), None)
+
+
+def verify(data):
+    streams = json.loads(sp.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
+        "-of", "json", "pipe:0"], input=data, timeout=10))["streams"]
+    assert {"codec_name": "h264", "width": 640, "height": 360} in streams
+    assert {"codec_name": "aac"} in streams
+    frames = sp.check_output(FF + ["-i", "pipe:0", "-an", "-frames:v", "20",
+        "-vf", "scale=64:36", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+        input=data, timeout=10)
+    size = 64 * 36
+    assert len(frames) == 20 * size
+    assert len({frames[i:i+size] for i in range(0, len(frames), size)}) > 5
+    samples = array("h", sp.check_output(FF + ["-i", "pipe:0", "-vn", "-ar", "48000",
+        "-ac", "1", "-f", "s16le", "-"], input=data, timeout=10))
+    # Test a contiguous half-second of the generated tone, allowing AAC startup.
+    for start in range(0, len(samples) - 23999, 2400):
+        window = samples[start:start+24000]
+        crossings = sum(a < 0 <= b for a, b in zip(window, window[1:]))
+        if max(window) > 500 and abs(crossings - 220) <= 4:
+            return
+    raise AssertionError("440 Hz system output not recovered")
+
+
+def run():
+    if (os.getenv("PIPEWIRE_RUNTIME_DIR") != "/tmp/runtime" or
+            Path("/tmp/runtime/pipewire-0").exists() or not Path("/renderer.py").is_file()):
+        raise SystemExit("use scripts/check-pipewire.sh")
+    # All subprocesses are confined to the test PID namespace, including on failure.
+    sp.Popen(["pipewire"])
+    wait_until(Path("/tmp/runtime/pipewire-0").exists)
+    sp.Popen(["wireplumber", "-p", "policy"])
+    wait_until(lambda: any(item["type"] == "PipeWire:Interface:Client" and
+        item["info"]["props"].get("application.process.binary") == "wireplumber"
+        for item in json.loads(sp.check_output(["pw-dump"], timeout=5))))
+    sp.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink "
+        "node.name=SimOutput node.always-process=true media.class=Audio/Sink "
+        "object.linger=true audio.position=[ FL FR ] }"], check=True)
+    sp.run(FF + ["-f", "lavfi", "-i", "sine=frequency=440:duration=55:sample_rate=48000",
+                "-ac", "2", "test.wav"], check=True)
+    sp.Popen(["pw-play", "--target", "SimOutput", "test.wav"])
+    sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "!",
+              "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!",
+              "pipewiresink", "mode=provide",
+              "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"])
+    video = wait_until(lambda: node("GnomecastTest"))
+    with socket.socket(socket.AF_UNIX) as grant:
+        grant.connect("/tmp/runtime/pipewire-0")
+        assert grant.fileno() == 3
+        proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
+                        stdout=sp.PIPE, bufsize=0)
+    case = runpy.run_path("/renderer.py")["DLNA"]()
+    device = case.renderer()
+
+    def send(**fields):
+        proc.stdin.write(json.dumps({"v": 1, **fields}).encode() + b"\n")
+
+    def receive():
+        assert select.select([proc.stdout], [], [], 20)[0], "IPC timeout"
+        msg = json.loads(proc.stdout.readline(262145))
+        assert msg.get("event") != "error", msg.get("code")
+        return msg
+
+    send(op="hello", id="1", features=["desktop"])
+    assert receive()["ok"]
+    session = dict(session="sim", generation=1)
+    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True),
+         route=dict(protocol="dlna", device="uuid:test", interface="lo",
+                    location=f"http://127.0.0.1:{device.server_port}/description.xml"))
+    assert receive()["ok"]
+    for _ in range(6):
+        msg = receive()
+        if msg.get("phase") == "listening":
+            break
+    else:
+        raise AssertionError("no live listener")
+    method, url = device.actions.get(timeout=8)
+    assert method == "SetAVTransportURI"
+    assert device.actions.get(timeout=8)[0] == "Play"
+    source = urlsplit(url)
+    assert source.hostname == "127.0.0.1" and source.port == msg["port"]
+    reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
+    reader.request("GET", source.path)
+    reply = reader.getresponse()
+    assert reply.status == 200
+    data = reply.read(188 * 600)
+    send(op="stop", id="3", **session)
+    events = []
+    for _ in range(12):
+        event = receive()
+        events.append(event)
+        if event.get("event") == "ended":
+            break
+    assert events[-1].get("event") == "ended"
+    assert any(e.get("detail") == "live" for e in events)
+    assert {"requested", "sending"} <= {e.get("phase") for e in events}
+    assert device.actions.get(timeout=6)[0] == "Stop"
+    proc.stdin.close()
+    assert proc.wait(timeout=6) == 0
+    reader.close()
+    case.doCleanups()
+    with socket.socket() as probe:
+        probe.settimeout(2)
+        assert probe.connect_ex(("127.0.0.1", source.port)) != 0
+    verify(data)
+    print("PASS PipeWire → DLNA: moving 640x360 H.264, AAC 440 Hz, stop and port closure")
+
+
+if __name__ == "__main__":
+    run()
