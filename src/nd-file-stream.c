@@ -18,6 +18,7 @@ typedef struct {
 struct _NdFileStream {
   GObject parent;
   NdFileInfo *info;
+  gchar *audio_id;
   GMainContext *context;
   Track tracks[N_TRACKS];
   gint started, stopped, paused, photo_seconds;
@@ -30,7 +31,7 @@ static const char *
 track_id (NdFileStream *self, guint index)
 {
   return index == VIDEO ? nd_file_info_get_video_id (self->info)
-                        : nd_file_info_get_audio_id (self->info);
+                        : self->audio_id;
 }
 
 static gint
@@ -308,6 +309,7 @@ nd_file_stream_finalize (GObject *object)
   for (guint i = 0; i < N_TRACKS; i++)
     gst_clear_object (&self->tracks[i].src);
   g_clear_object (&self->info);
+  g_free (self->audio_id);
   g_main_context_unref (self->context);
   G_OBJECT_CLASS (nd_file_stream_parent_class)->finalize (object);
 }
@@ -336,5 +338,6 @@ nd_file_stream_new (NdFileInfo *info)
     return NULL;
   NdFileStream *self = g_object_new (ND_TYPE_FILE_STREAM, NULL);
   self->info = g_object_ref (info);
+  self->audio_id = g_strdup (nd_file_info_get_audio_id (info));
   return self;
 }

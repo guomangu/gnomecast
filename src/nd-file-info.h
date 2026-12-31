@@ -18,6 +18,11 @@ NdFileInfo *nd_file_info_discover_finish (GAsyncResult *result, GError **error);
 const char *nd_file_info_get_uri (NdFileInfo *self);
 const char *nd_file_info_get_audio_id (NdFileInfo *self);
 const char *nd_file_info_get_video_id (NdFileInfo *self);
+/* One-based track numbers, 0 selects automatic audio. Language is borrowed
+ * or NULL if unlabelled. Select before constructing the playback stream. */
+guint nd_file_info_audio_count (NdFileInfo *self);
+const gchar *nd_file_info_audio_language (NdFileInfo *self, guint track);
+gboolean nd_file_info_select_audio (NdFileInfo *self, guint track);
 gboolean nd_file_info_is_image (NdFileInfo *self);
 
 G_END_DECLS

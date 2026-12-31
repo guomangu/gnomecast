@@ -4,6 +4,20 @@
 
 #define MAX_ITEMS 1000
 
+typedef struct
+{
+  GFile *file;
+  guint audio;
+} QueueItem;
+
+static void
+queue_item_free (gpointer data)
+{
+  QueueItem *item = data;
+  g_object_unref (item->file);
+  g_free (item);
+}
+
 struct _NdMediaQueue
 {
   GObject parent_instance;
@@ -33,7 +47,7 @@ nd_media_queue_class_init (NdMediaQueueClass *klass)
 static void
 nd_media_queue_init (NdMediaQueue *self)
 {
-  self->items = g_ptr_array_new_with_free_func (g_object_unref);
+  self->items = g_ptr_array_new_with_free_func (queue_item_free);
 }
 
 NdMediaQueue *
@@ -51,7 +65,29 @@ nd_media_queue_length (NdMediaQueue *self)
 GFile *
 nd_media_queue_get (NdMediaQueue *self, guint index)
 {
-  return index < self->items->len ? g_ptr_array_index (self->items, index) : NULL;
+  QueueItem *item = index < self->items->len ? g_ptr_array_index (self->items, index) : NULL;
+  return item ? item->file : NULL;
+}
+
+guint
+nd_media_queue_get_audio (NdMediaQueue *self, guint index)
+{
+  QueueItem *item = index < self->items->len ? g_ptr_array_index (self->items, index) : NULL;
+  return item ? item->audio : 0;
+}
+
+gboolean
+nd_media_queue_set_audio (NdMediaQueue *self, guint index, guint track)
+{
+  if (index >= self->items->len || track > 64)
+    return FALSE;
+  QueueItem *item = g_ptr_array_index (self->items, index);
+  if (item->audio != track)
+    {
+      item->audio = track;
+      g_signal_emit (self, changed, 0);
+    }
+  return TRUE;
 }
 
 gboolean
@@ -69,8 +105,8 @@ nd_media_queue_move (NdMediaQueue *self, guint from, guint to)
 {
   if (from >= self->items->len || to >= self->items->len || from == to)
     return FALSE;
-  gpointer file = g_ptr_array_steal_index (self->items, from);
-  g_ptr_array_insert (self->items, to, file);
+  QueueItem *item = g_ptr_array_steal_index (self->items, from);
+  g_ptr_array_insert (self->items, to, item);
   g_signal_emit (self, changed, 0);
   return TRUE;
 }
@@ -238,7 +274,12 @@ nd_media_queue_add_finish (NdMediaQueue *self, GAsyncResult *result, GError **er
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Queue limit reached");
       return FALSE;
     }
-  g_ptr_array_extend_and_steal (self->items, g_steal_pointer (&batch));
+  for (guint i = 0; i < batch->len; i++)
+    {
+      QueueItem *item = g_new0 (QueueItem, 1);
+      item->file = g_object_ref (g_ptr_array_index (batch, i));
+      g_ptr_array_add (self->items, item);
+    }
   g_signal_emit (self, changed, 0);
   return TRUE;
 }
