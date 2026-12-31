@@ -59,4 +59,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC (WfdVideoCodec, wfd_video_codec_unref)
 
 WfdResolution *wfd_video_codec_select_resolution (WfdVideoCodec *codec, gboolean economy);
 
+/* Both the returned mode and selected codec are owned by the caller. */
+WfdResolution *
+wfd_video_codec_select_mode (GPtrArray *codecs, WfdH264ProfileFlags profile,
+                             gboolean economy, WfdVideoCodec **selected);
+
 G_END_DECLS

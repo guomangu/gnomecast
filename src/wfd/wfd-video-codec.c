@@ -538,3 +538,37 @@ wfd_video_codec_select_resolution (WfdVideoCodec *codec, gboolean economy)
   WfdResolution *best = small ? small : automatic;
   return best ? wfd_resolution_copy (best) : NULL;
 }
+
+WfdResolution *
+wfd_video_codec_select_mode (GPtrArray *codecs, WfdH264ProfileFlags profile,
+                             gboolean economy, WfdVideoCodec **selected)
+{
+  g_autoptr(WfdResolution) best = NULL;
+  WfdVideoCodec *codec = NULL;
+  gint priority = -1;
+
+  for (guint i = 0; i < codecs->len; i++)
+    {
+      WfdVideoCodec *candidate = g_ptr_array_index (codecs, i);
+      g_autoptr(WfdResolution) mode = wfd_video_codec_select_resolution (candidate, economy);
+      if (!mode)
+        continue;
+
+      /* Prefer a real economy mode over any automatic fallback. Within
+       * each group retain the requested profile, then the highest level. */
+      gint rank = candidate->profile == profile;
+      if (economy && mode->width <= 1280 && mode->height <= 720)
+        rank += 2;
+      if (!codec || rank > priority ||
+          (rank == priority && candidate->profile == codec->profile && candidate->level > codec->level))
+        {
+          priority = rank;
+          codec = candidate;
+          g_clear_pointer (&best, wfd_resolution_free);
+          best = g_steal_pointer (&mode);
+        }
+    }
+
+  *selected = codec ? wfd_video_codec_ref (codec) : NULL;
+  return g_steal_pointer (&best);
+}
