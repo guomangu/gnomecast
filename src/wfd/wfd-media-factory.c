@@ -117,6 +117,32 @@ free_qos_data (QOSData *qos_data)
   g_free (qos_data);
 }
 
+/* Transfer floating elements to the bin immediately so that a later
+ * missing plugin or failed link cannot leak a partially built branch. */
+static GstElement *
+make_in_bin (GstBin *bin, const gchar *plugin, const gchar *name)
+{
+  GstElement *element = gst_element_factory_make (plugin, name);
+  if (element && !gst_bin_add (bin, element))
+    gst_clear_object (&element);
+  return element;
+}
+
+static gboolean
+add_ghost_pad (GstElement *bin, GstElement *element, const gchar *name)
+{
+  g_autoptr(GstPad) target = gst_element_get_static_pad (element, name);
+  if (!target)
+    return FALSE;
+  GstPad *ghost = gst_ghost_pad_new (name, target);
+  if (!ghost)
+    return FALSE;
+  if (gst_element_add_pad (bin, ghost))
+    return TRUE;
+  gst_object_unref (ghost);
+  return FALSE;
+}
+
 GstElement *
 wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
 {
@@ -141,8 +167,12 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
 
   /* Each sink supplies a separate source with a static src pad. */
   g_signal_emit (self, signals[SIGNAL_CREATE_SOURCE], 0, &source);
-  g_assert (source);
-  success &= gst_bin_add (bin, source);
+  if (!source)
+    return NULL;
+  if (g_object_is_floating (source))
+    gst_object_ref_sink (source);
+  if (!gst_bin_add (bin, source))
+    return NULL;
 
   /* The file bridge has a fixed cadence. The receiver chooses the final
    * refresh rate, which can differ from the initial RTSP profile. */
@@ -150,24 +180,27 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
   GstElementFactory *factory = gst_element_get_factory (source);
   if (factory && g_str_equal (GST_OBJECT_NAME (factory), "appsrc"))
     {
-      input = gst_element_factory_make ("videorate", "wfd-file-rate");
-      success &= gst_bin_add (bin, input);
+      input = make_in_bin (bin, "videorate", "wfd-file-rate");
+      if (!input)
+        return NULL;
       success &= gst_element_link (source, input);
     }
 
-  scale = gst_element_factory_make ("videoscale", "wfd-scale");
+  scale = make_in_bin (bin, "videoscale", "wfd-scale");
+  if (!scale)
+    return NULL;
   g_object_set (scale,
                 "qos", TRUE,
                 NULL);
-  success &= gst_bin_add (bin, scale);
 
   caps = gst_caps_new_simple ("video/x-raw",
                               "framerate", GST_TYPE_FRACTION, 30, 1,
                               "width", G_TYPE_INT, 1920,
                               "height", G_TYPE_INT, 1080,
                               NULL);
-  sinkfilter = gst_element_factory_make ("capsfilter", "wfd-sinkfilter");
-  success &= gst_bin_add (bin, sinkfilter);
+  sinkfilter = make_in_bin (bin, "capsfilter", "wfd-sinkfilter");
+  if (!sinkfilter)
+    return NULL;
   g_object_set (sinkfilter,
                 "caps", caps,
                 NULL);
@@ -177,27 +210,30 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
    * vapostproc is absent if the driver has no VideoProc entrypoint. */
   convert = NULL;
   if (wfd_media_factory_profiles[self->factory_profile].video_encoder == ELEMENT_VAH264)
-    convert = gst_element_factory_make ("vapostproc", "wfd-videoconvert");
+    convert = make_in_bin (bin, "vapostproc", "wfd-videoconvert");
   if (!convert)
-    convert = gst_element_factory_make ("videoconvert", "wfd-videoconvert");
+    convert = make_in_bin (bin, "videoconvert", "wfd-videoconvert");
+  if (!convert)
+    return NULL;
   g_object_set (convert,
                 "qos", TRUE,
                 NULL);
-  success &= gst_bin_add (bin, convert);
 
-  queue_pre_encoder = gst_element_factory_make ("queue", "wfd-pre-encoder-queue");
+  queue_pre_encoder = make_in_bin (bin, "queue", "wfd-pre-encoder-queue");
+  if (!queue_pre_encoder)
+    return NULL;
   g_object_set (queue_pre_encoder,
                 "max-size-buffers", (guint) 1,
                 "leaky", 0,
                 NULL);
-  success &= gst_bin_add (bin, queue_pre_encoder);
 
   switch (wfd_media_factory_profiles[self->factory_profile].video_encoder)
     {
     case ELEMENT_OPENH264:
-      encoder = gst_element_factory_make ("openh264enc", "wfd-encoder");
+      encoder = make_in_bin (bin, "openh264enc", "wfd-encoder");
+      if (!encoder)
+        return NULL;
       encoder_elem = encoder;
-      success &= gst_bin_add (bin, encoder);
       g_object_set (encoder,
                     "qos", TRUE,
                     "multi-thread", 1,
@@ -222,17 +258,19 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
       break;
 
     case ELEMENT_X264:
-      encoder = gst_element_factory_make ("x264enc", "wfd-encoder");
+      encoder = make_in_bin (bin, "x264enc", "wfd-encoder");
+      if (!encoder)
+        return NULL;
       encoder_elem = encoder;
-      success &= gst_bin_add (bin, encoder);
 
       gst_preset_load_preset (GST_PRESET (encoder), "Profile Baseline");
       break;
 
     case ELEMENT_VAH264:
-      encoder = gst_element_factory_make ("vah264enc", "wfd-encoder");
+      encoder = make_in_bin (bin, "vah264enc", "wfd-encoder");
+      if (!encoder)
+        return NULL;
       encoder_elem = encoder;
-      success &= gst_bin_add (bin, encoder);
       g_object_set (encoder,
                     "qos", TRUE,
                     "key-int-max", 30,
@@ -249,13 +287,20 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
         GstElement *vaapi_convert;
 
         encoder = gst_bin_new ("wfd-encoder-bin");
+        if (!gst_bin_add (bin, encoder))
+          {
+            gst_object_unref (encoder);
+            return NULL;
+          }
 
-        vaapi_convert = gst_element_factory_make ("vaapipostproc", "wfd-vaapi-convert");
-        success &= gst_bin_add (GST_BIN (encoder), vaapi_convert);
+        vaapi_convert = make_in_bin (GST_BIN (encoder), "vaapipostproc", "wfd-vaapi-convert");
+        if (!vaapi_convert)
+          return NULL;
 
-        vaapi_encoder = gst_element_factory_make ("vaapih264enc", "wfd-encoder");
+        vaapi_encoder = make_in_bin (GST_BIN (encoder), "vaapih264enc", "wfd-encoder");
+        if (!vaapi_encoder)
+          return NULL;
         encoder_elem = vaapi_encoder;
-        success &= gst_bin_add (GST_BIN (encoder), vaapi_encoder);
 
         g_object_set (vaapi_encoder,
                       "qos", TRUE,
@@ -269,33 +314,27 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                       "compliance-mode", 0, /* strict */
                       NULL);
 
-        gst_element_link (vaapi_convert, vaapi_encoder);
-
-
-        gst_element_add_pad (encoder,
-                             gst_ghost_pad_new ("sink",
-                                                gst_element_get_static_pad (vaapi_convert,
-                                                                            "sink")));
-        gst_element_add_pad (encoder,
-                             gst_ghost_pad_new ("src",
-                                                gst_element_get_static_pad (vaapi_encoder,
-                                                                            "src")));
-
-        success &= gst_bin_add (bin, encoder);
+        if (!gst_element_link (vaapi_convert, vaapi_encoder) ||
+            !add_ghost_pad (encoder, vaapi_convert, "sink") ||
+            !add_ghost_pad (encoder, vaapi_encoder, "src"))
+          return NULL;
         break;
       }
 
     default:
-      g_assert_not_reached ();
+      return NULL;
     }
   g_object_set_data (G_OBJECT (encoder_elem), "wfd-encoder-impl", GINT_TO_POINTER (wfd_media_factory_profiles[self->factory_profile].video_encoder));
 
-  encoding_perf = gst_element_factory_make ("identity", "wfd-measure-encoder-realtime");
-  success &= gst_bin_add (bin, encoding_perf);
+  encoding_perf = make_in_bin (bin, "identity", "wfd-measure-encoder-realtime");
+  if (!encoding_perf)
+    return NULL;
   qos_data = g_new0 (QOSData, 1);
   g_object_set_data_full (G_OBJECT (encoding_perf), "wfd-qos-data", qos_data, (GDestroyNotify) free_qos_data);
   g_signal_connect (encoding_perf, "handoff", G_CALLBACK (encoding_perf_handoff_cb), qos_data);
   encoding_perf_sink = gst_element_get_static_pad (encoding_perf, "sink");
+  if (!encoding_perf_sink)
+    return NULL;
   gst_pad_add_probe (encoding_perf_sink,
                      GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
                      encoding_perf_probe_cb,
@@ -303,8 +342,9 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                      NULL);
 
   /* Repack the H264 stream */
-  parse = gst_element_factory_make ("h264parse", "wfd-h264parse");
-  success &= gst_bin_add (bin, parse);
+  parse = make_in_bin (bin, "h264parse", "wfd-h264parse");
+  if (!parse)
+    return NULL;
   g_object_set (parse,
                 "config-interval", (gint) - 1,
                 NULL);
@@ -313,15 +353,17 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
   caps = gst_caps_from_string ("video/x-h264,stream-format=byte-stream,profile=constrained-baseline");
   gst_caps_append (caps,
                    gst_caps_from_string ("video/x-h264,stream-format=byte-stream,profile=baseline"));
-  codecfilter = gst_element_factory_make ("capsfilter", "wfd-codecfilter");
+  codecfilter = make_in_bin (bin, "capsfilter", "wfd-codecfilter");
+  if (!codecfilter)
+    return NULL;
   g_object_set (codecfilter,
                 "caps", caps,
                 NULL);
   g_clear_pointer (&caps, gst_caps_unref);
-  success &= gst_bin_add (bin, codecfilter);
 
-  queue_mpegmux_video = gst_element_factory_make ("queue", "wfd-mpegmux-video-queue");
-  success &= gst_bin_add (bin, queue_mpegmux_video);
+  queue_mpegmux_video = make_in_bin (bin, "queue", "wfd-mpegmux-video-queue");
+  if (!queue_mpegmux_video)
+    return NULL;
   g_object_set (queue_mpegmux_video,
                 "max-size-buffers", (guint) 1000,
                 "max-size-time", 500 * GST_MSECOND,
@@ -344,7 +386,7 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
       GST_DEBUG_BIN_TO_DOT_FILE (bin,
                                  GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE,
                                  "wfd-video-encoder-bin");
-      g_error ("WfdMediaFactory: Error creating video encoding pipeline. If gstreamer is compiled with debugging and GST_DEBUG_DUMP_DOT_DIR is set, then the pipeline will have been dumped.");
+      return NULL;
     }
 
   return (GstElement *) g_steal_pointer (&queue_mpegmux_video);
@@ -377,40 +419,51 @@ wfd_media_factory_create_audio_element (WfdMediaFactory *self)
    * enable it during configuration. */
   gst_element_set_locked_state (GST_ELEMENT (audio_pipeline), TRUE);
 
-  success &= gst_bin_add (audio_pipeline, audio_source);
+  if (g_object_is_floating (audio_source))
+    gst_object_ref_sink (audio_source);
+  if (!gst_bin_add (audio_pipeline, audio_source))
+    return NULL;
 
-  audioresample = gst_element_factory_make ("audioresample", "wfd-audio-resample");
-  success &= gst_bin_add (audio_pipeline, audioresample);
+  audioresample = make_in_bin (audio_pipeline, "audioresample", "wfd-audio-resample");
+  if (!audioresample)
+    return NULL;
 
-  audioconvert = gst_element_factory_make ("audioconvert", "wfd-audio-convert");
-  success &= gst_bin_add (audio_pipeline, audioconvert);
+  audioconvert = make_in_bin (audio_pipeline, "audioconvert", "wfd-audio-convert");
+  if (!audioconvert)
+    return NULL;
 
   switch (wfd_media_factory_profiles[self->factory_profile].audio_encoder)
     {
     case ELEMENT_AAC_FDK:
-      audioencoder = gst_element_factory_make ("fdkaacenc", "wfd-audio-aac-enc");
+      audioencoder = make_in_bin (audio_pipeline, "fdkaacenc", "wfd-audio-aac-enc");
+      if (!audioencoder)
+        return NULL;
       break;
 
     case ELEMENT_AAC_FAAC:
-      audioencoder = gst_element_factory_make ("faac", "wfd-audio-aac-enc");
+      audioencoder = make_in_bin (audio_pipeline, "faac", "wfd-audio-aac-enc");
+      if (!audioencoder)
+        return NULL;
       break;
 
     case ELEMENT_AAC_AVENC:
-      audioencoder = gst_element_factory_make ("avenc_aac", "wfd-audio-aac-enc");
+      audioencoder = make_in_bin (audio_pipeline, "avenc_aac", "wfd-audio-aac-enc");
+      if (!audioencoder)
+        return NULL;
       break;
 
     default:
-      g_assert_not_reached ();
+      return NULL;
     }
-  success &= gst_bin_add (audio_pipeline, audioencoder);
 
-  queue_mpegmux_audio = gst_element_factory_make ("queue", "wfd-mpegmux-audio-queue");
+  queue_mpegmux_audio = make_in_bin (audio_pipeline, "queue", "wfd-mpegmux-audio-queue");
+  if (!queue_mpegmux_audio)
+    return NULL;
   g_object_set (queue_mpegmux_audio,
                 "max-size-buffers", (guint) 100000,
                 "max-size-time", 500 * GST_MSECOND,
                 "leaky", 0,
                 NULL);
-  success &= gst_bin_add (audio_pipeline, queue_mpegmux_audio);
 
   caps = gst_caps_new_simple ("audio/mpeg",
                               "channels", G_TYPE_INT, 2,
@@ -422,17 +475,14 @@ wfd_media_factory_create_audio_element (WfdMediaFactory *self)
   success &= gst_element_link_filtered (audioencoder, queue_mpegmux_audio, caps);
   g_clear_pointer (&caps, gst_caps_unref);
 
-  gst_element_add_pad (GST_ELEMENT (audio_pipeline),
-                       gst_ghost_pad_new ("src",
-                                          gst_element_get_static_pad (queue_mpegmux_audio,
-                                                                      "src")));
+  success &= add_ghost_pad (GST_ELEMENT (audio_pipeline), queue_mpegmux_audio, "src");
 
   if (!success)
     {
       GST_DEBUG_BIN_TO_DOT_FILE (audio_pipeline,
                                  GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE,
                                  "wfd-audio-encoder-bin");
-      g_error ("WfdMediaFactory: Error creating audio encoding pipeline. If gstreamer is compiled with debugging and GST_DEBUG_DUMP_DOT_DIR is set, then the pipeline will have been dumped.");
+      return NULL;
     }
 
   return (GstBin *) g_steal_pointer (&audio_pipeline);
@@ -454,6 +504,8 @@ wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl
   bin = GST_BIN (gst_bin_new ("nd-wfd-pipeline"));
 
   queue_mpegmux_video = wfd_media_factory_create_video_element (self, bin);
+  if (!queue_mpegmux_video)
+    return NULL;
 
   /* TODO: With gstreamer 1.17 we should be able to set things up so
    *       that audio frames are still send even if there are no new
@@ -461,22 +513,25 @@ wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl
    *       changed like doing proper variable framerate and such.
    *       This is possible as mpegtsmux was being ported to GstAggregator.
    */
-  mpegmux = gst_element_factory_make ("mpegtsmux", "wfd-mpegtsmux");
-  success &= gst_bin_add (bin, mpegmux);
+  mpegmux = make_in_bin (bin, "mpegtsmux", "wfd-mpegtsmux");
+  if (!mpegmux)
+    return NULL;
   g_object_set (mpegmux,
                 "alignment", (gint) 7, /* Force the correct alignment for UDP */
                 NULL);
 
 
-  queue_pre_payloader = gst_element_factory_make ("queue", "wfd-pre-payloader-queue");
-  success &= gst_bin_add (bin, queue_pre_payloader);
+  queue_pre_payloader = make_in_bin (bin, "queue", "wfd-pre-payloader-queue");
+  if (!queue_pre_payloader)
+    return NULL;
   g_object_set (queue_pre_payloader,
                 "max-size-buffers", (guint) 1,
                 "leaky", 0,
                 NULL);
 
-  payloader = gst_element_factory_make ("rtpmp2tpay", "pay0");
-  success &= gst_bin_add (bin, payloader);
+  payloader = make_in_bin (bin, "rtpmp2tpay", "pay0");
+  if (!payloader)
+    return NULL;
   g_object_set (payloader,
                 "ssrc", 1,
                 /* Perfect is in relation to the input buffers, but we want the
@@ -497,15 +552,18 @@ wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl
   /* Add audio elements */
   audio_pipeline = wfd_media_factory_create_audio_element (self);
   if (audio_pipeline != NULL)
-    success &= gst_bin_add (bin, GST_ELEMENT (g_object_ref (audio_pipeline)));
+    {
+      gst_object_ref_sink (audio_pipeline);
+      if (!gst_bin_add (bin, GST_ELEMENT (audio_pipeline)))
+        return NULL;
+    }
 
   GST_DEBUG_BIN_TO_DOT_FILE (bin,
                              GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE,
                              "nd-wfd-pipeline");
   if (!success)
     {
-      g_error ("WfdMediaFactory: Error creating encoding pipeline. If gstreamer is compiled with debugging and GST_DEBUG_DUMP_DOT_DIR is set, then the pipeline will have been dumped.");
-      g_clear_object (&bin);
+      return NULL;
     }
 
   return (GstElement *) g_steal_pointer (&bin);
@@ -521,6 +579,8 @@ wfd_media_factory_create_pipeline (GstRTSPMediaFactory *factory, GstRTSPMedia *m
   /* We need a high latency for the openh264 encoder at least when the
    * usage-type is set to "screen". After e.g. scene changes the latency will
    * be very high for short periods of time, and this prevents further issues. */
+  if (!pipeline)
+    return NULL;
   gst_pipeline_set_latency (GST_PIPELINE (pipeline), 500 * GST_MSECOND);
 
   return pipeline;
@@ -537,6 +597,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
   g_autoptr(GstElement) audio_pipeline = NULL;
   g_autoptr(GstElement) mpegmux = NULL;
   WfdMediaQuirks quirks = 0;
+  if (!bin || !params || !params->selected_codec || !params->selected_resolution)
+    return WFD_MEDIA_CONFIG_FAILED;
   WfdVideoCodec *codec = params->selected_codec;
   WfdResolution *resolution = params->selected_resolution;
   WfdGstElement encoder_impl;
@@ -553,6 +615,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
     g_warning ("Resolution should never be set to interlaced as that is not supported with all codecs.");
 
   encoder = gst_bin_get_by_name (bin, "wfd-encoder");
+  if (!encoder)
+    return WFD_MEDIA_CONFIG_FAILED;
   encoder_impl = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (encoder), "wfd-encoder-impl"));
 
   if (encoder_impl == ELEMENT_VAAPIH264)
@@ -592,6 +656,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
                               NULL);
 
   sinkfilter = gst_bin_get_by_name (bin, "wfd-sinkfilter");
+  if (!sinkfilter)
+    return WFD_MEDIA_CONFIG_FAILED;
   g_object_set (sinkfilter,
                 "caps", caps,
                 NULL);
@@ -671,7 +737,7 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
       break;
 
     default:
-      g_assert_not_reached ();
+      return WFD_MEDIA_CONFIG_FAILED;
     }
 
   if (profile == WFD_H264_PROFILE_HIGH)
@@ -685,6 +751,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
     }
 
   codecfilter = gst_bin_get_by_name (bin, "wfd-codecfilter");
+  if (!codecfilter)
+    return WFD_MEDIA_CONFIG_FAILED;
   g_object_set (codecfilter,
                 "caps", caps,
                 NULL);
@@ -693,6 +761,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
   g_debug ("An audiocodec has been selected: %s", params->selected_audio_codec ? "yes" : "no");
   audio_pipeline = gst_bin_get_by_name (bin, "wfd-audio");
   mpegmux = gst_bin_get_by_name (bin, "wfd-mpegtsmux");
+  if (!mpegmux)
+    return WFD_MEDIA_CONFIG_FAILED;
   if (audio_pipeline)
     {
       gst_element_unlink (audio_pipeline, mpegmux);
@@ -700,13 +770,11 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
       if (params->selected_audio_codec)
         {
           /* We currently only handle AAC with 2 channels and 48kHz */
-          g_assert (params->selected_audio_codec->type == WFD_AUDIO_AAC);
-          g_assert (params->selected_audio_codec->modes == 0x1);
-
-          gst_element_set_locked_state (GST_ELEMENT (audio_pipeline), FALSE);
-
-          /* Hook up the audio channel */
-          gst_element_link_pads (audio_pipeline, "src", mpegmux, "sink_4352");
+          if (params->selected_audio_codec->type != WFD_AUDIO_AAC ||
+              params->selected_audio_codec->modes != 0x1 ||
+              !gst_element_link_pads (audio_pipeline, "src", mpegmux, "sink_4352"))
+            return WFD_MEDIA_CONFIG_FAILED;
+          gst_element_set_locked_state (audio_pipeline, FALSE);
         }
       else
         {
@@ -730,7 +798,14 @@ wfd_media_factory_construct (GstRTSPMediaFactory *factory, const GstRTSPUrl *url
 
   res = GST_RTSP_MEDIA_FACTORY_CLASS (wfd_media_factory_parent_class)->construct (factory, url);
 
+  if (!res)
+    return NULL;
   stream = gst_rtsp_media_get_stream (res, 0);
+  if (!stream)
+    {
+      g_object_unref (res);
+      return NULL;
+    }
   gst_rtsp_stream_set_control (stream, "streamid=0");
   g_debug ("WfdMedia init: Got %d streams", gst_rtsp_media_n_streams (res));
 

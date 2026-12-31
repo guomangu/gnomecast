@@ -41,6 +41,32 @@ enum {
 
 static guint signals[NR_SIGNALS];
 
+/* Transfer floating elements to the bin immediately so that a later
+ * missing plugin or failed link cannot leak a partially built branch. */
+static GstElement *
+make_in_bin (GstBin *bin, const gchar *plugin, const gchar *name)
+{
+  GstElement *element = gst_element_factory_make (plugin, name);
+  if (element && !gst_bin_add (bin, element))
+    gst_clear_object (&element);
+  return element;
+}
+
+static gboolean
+add_ghost_pad (GstElement *bin, GstElement *element, const gchar *name)
+{
+  g_autoptr(GstPad) target = gst_element_get_static_pad (element, name);
+  if (!target)
+    return FALSE;
+  GstPad *ghost = gst_ghost_pad_new (name, target);
+  if (!ghost)
+    return FALSE;
+  if (gst_element_add_pad (bin, ghost))
+    return TRUE;
+  gst_object_unref (ghost);
+  return FALSE;
+}
+
 GstBin *
 cc_media_factory_create_video_element (CcMediaFactory *self)
 {
@@ -70,10 +96,14 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
 
   bin = GST_BIN (gst_bin_new ("cc-video-bin"));
 
-  success &= gst_bin_add (bin, source);
+  if (g_object_is_floating (source))
+    gst_object_ref_sink (source);
+  if (!gst_bin_add (bin, source))
+    return NULL;
 
-  scale = gst_element_factory_make ("videoscale", "cc-scale");
-  success &= gst_bin_add (bin, scale);
+  scale = make_in_bin (bin, "videoscale", "cc-scale");
+  if (!scale)
+    return NULL;
 
   /* TODO: this is the initial config, change it once the info is
    * available from the source in gst bus events
@@ -83,24 +113,29 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
                               "width", G_TYPE_INT, 1920,
                               "height", G_TYPE_INT, 1080,
                               NULL);
-  sinkfilter = gst_element_factory_make ("capsfilter", "cc-sinkfilter");
-  success &= gst_bin_add (bin, sinkfilter);
+  sinkfilter = make_in_bin (bin, "capsfilter", "cc-sinkfilter");
+  if (!sinkfilter)
+    return NULL;
   g_object_set (sinkfilter,
                 "caps", caps,
                 NULL);
   g_clear_pointer (&caps, gst_caps_unref);
 
-  convert = gst_element_factory_make ("videoconvert", "cc-videoconvert");
-  success &= gst_bin_add (bin, convert);
+  convert = make_in_bin (bin, "videoconvert", "cc-videoconvert");
+  if (!convert)
+    return NULL;
 
-  queue_pre_encoder = gst_element_factory_make ("queue", "cc-pre-encoder-queue");
+  queue_pre_encoder = make_in_bin (bin, "queue", "cc-pre-encoder-queue");
+  if (!queue_pre_encoder)
+    return NULL;
   /* TODO: play with the queue max buffers */
-  success &= gst_bin_add (bin, queue_pre_encoder);
 
   switch (cc_media_factory_profiles[self->factory_profile].video_encoder)
     {
     case ELEMENT_X264:
-      encoder = gst_element_factory_make ("x264enc", "cc-video-encoder");
+      encoder = make_in_bin (bin, "x264enc", "cc-video-encoder");
+      if (!encoder)
+        return NULL;
       gst_preset_load_preset (GST_PRESET (encoder), "Zero Latency");
       gst_preset_load_preset (GST_PRESET (encoder), "Profile High");
       g_object_set (encoder,
@@ -109,34 +144,46 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
                     "tune", 0x00000004,
                     NULL);
 
-      parser = gst_element_factory_make ("h264parse", "cc-h264parse");
+      parser = make_in_bin (bin, "h264parse", "cc-h264parse");
+      if (!parser)
+        return NULL;
       caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=high");
       break;
 
     case ELEMENT_VAH264:
-      encoder = gst_element_factory_make ("vah264enc", "cc-video-encoder");
+      encoder = make_in_bin (bin, "vah264enc", "cc-video-encoder");
+      if (!encoder)
+        return NULL;
       g_object_set (encoder,
                     "rate-control", 2,
                     NULL);
 
-      parser = gst_element_factory_make ("h264parse", "cc-h264parse");
+      parser = make_in_bin (bin, "h264parse", "cc-h264parse");
+      if (!parser)
+        return NULL;
       caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=high");
       break;
 
     case ELEMENT_VAAPIH264:
-      encoder = gst_element_factory_make ("vaapih264enc", "cc-video-encoder");
+      encoder = make_in_bin (bin, "vaapih264enc", "cc-video-encoder");
+      if (!encoder)
+        return NULL;
       g_object_set (encoder,
                     "prediction-type", 1,
                     "rate-control", 2,
                     "compliance-mode", 0,
                     NULL);
 
-      parser = gst_element_factory_make ("h264parse", "cc-h264parse");
+      parser = make_in_bin (bin, "h264parse", "cc-h264parse");
+      if (!parser)
+        return NULL;
       caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=high");
       break;
 
     case ELEMENT_VP8:
-      encoder = gst_element_factory_make ("vp8enc", "cc-video-encoder");
+      encoder = make_in_bin (bin, "vp8enc", "cc-video-encoder");
+      if (!encoder)
+        return NULL;
 
       /* TODO: in search of the perfect settings */
       /* TODO: change the encoder settings on renegotiation of caps */
@@ -163,22 +210,20 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       break;
 
     default:
-      g_assert_not_reached ();
+      return NULL;
     }
 
-  success &= gst_bin_add (bin, encoder);
-  /* TODO: what is this? */
-  /* g_object_set_data (G_OBJECT (encoder_elem), "wfd-encoder-impl", GINT_TO_POINTER (self->encoder)); */
-
-  codecfilter = gst_element_factory_make ("capsfilter", "cc-codecfilter");
+  codecfilter = make_in_bin (bin, "capsfilter", "cc-codecfilter");
+  if (!codecfilter)
+    return NULL;
   g_object_set (codecfilter,
                 "caps", caps,
                 NULL);
   g_clear_pointer (&caps, gst_caps_unref);
-  success &= gst_bin_add (bin, codecfilter);
 
-  queue_post_encoder = gst_element_factory_make ("queue", "cc-post-encoder-queue");
-  success &= gst_bin_add (bin, queue_post_encoder);
+  queue_post_encoder = make_in_bin (bin, "queue", "cc-post-encoder-queue");
+  if (!queue_post_encoder)
+    return NULL;
 
   success &= gst_element_link_many (source,
                                     scale,
@@ -190,7 +235,6 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
 
   if (parser != NULL)
     {
-      success &= gst_bin_add (bin, parser);
       success &= gst_element_link_many (encoder,
                                         parser,
                                         codecfilter,
@@ -203,8 +247,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
                                       queue_post_encoder,
                                       NULL);
 
-  g_autoptr(GstPad) output = gst_element_get_static_pad (queue_post_encoder, "src");
-  success &= gst_element_add_pad (GST_ELEMENT (bin), gst_ghost_pad_new ("src", output));
+  success &= add_ghost_pad (GST_ELEMENT (bin), queue_post_encoder, "src");
 
   GST_DEBUG_BIN_TO_DOT_FILE (bin,
                              GST_DEBUG_GRAPH_SHOW_ALL,
@@ -239,47 +282,62 @@ cc_media_factory_create_audio_element (CcMediaFactory *self)
 
   bin = GST_BIN (gst_bin_new ("cc-audio-bin"));
 
-  success &= gst_bin_add (bin, audio_source);
+  if (g_object_is_floating (audio_source))
+    gst_object_ref_sink (audio_source);
+  if (!gst_bin_add (bin, audio_source))
+    return NULL;
 
-  audioresample = gst_element_factory_make ("audioresample", "cc-audio-resample");
+  audioresample = make_in_bin (bin, "audioresample", "cc-audio-resample");
+  if (!audioresample)
+    return NULL;
   g_object_set (audioresample,
                 "quality", (guint) 8, /* 10 is best */
                 NULL);
-  success &= gst_bin_add (bin, audioresample);
 
-  audioconvert = gst_element_factory_make ("audioconvert", "cc-audio-convert");
-  success &= gst_bin_add (bin, audioconvert);
+  audioconvert = make_in_bin (bin, "audioconvert", "cc-audio-convert");
+  if (!audioconvert)
+    return NULL;
 
   switch (cc_media_factory_profiles[self->factory_profile].audio_encoder)
     {
     case ELEMENT_AAC_FDK:
-      audioencoder = gst_element_factory_make ("fdkaacenc", "cc-audio-encoder");
+      audioencoder = make_in_bin (bin, "fdkaacenc", "cc-audio-encoder");
+      if (!audioencoder)
+        return NULL;
       g_object_set (audioencoder,
                     "bitrate", (gint) 128000,
                     NULL);
       break;
 
     case ELEMENT_AAC_AVENC:
-      audioencoder = gst_element_factory_make ("avenc_aac", "cc-audio-encoder");
+      audioencoder = make_in_bin (bin, "avenc_aac", "cc-audio-encoder");
+      if (!audioencoder)
+        return NULL;
       g_object_set (audioencoder,
                     "bitrate", (gint) 128000,
                     NULL);
       break;
 
     case ELEMENT_AAC_FAAC:
-      audioencoder = gst_element_factory_make ("faac", "cc-audio-encoder");
+      audioencoder = make_in_bin (bin, "faac", "cc-audio-encoder");
+      if (!audioencoder)
+        return NULL;
       /* default bitrate is 128000 */
       break;
 
     case ELEMENT_VORBIS:
-      audioencoder = gst_element_factory_make ("vorbisenc", "cc-audio-encoder");
+      audioencoder = make_in_bin (bin, "vorbisenc", "cc-audio-encoder");
+      if (!audioencoder)
+        return NULL;
       g_object_set (audioencoder,
                     "quality", (gfloat) 0.8,
                     NULL);
       break;
 
     case ELEMENT_OPUS:
-      audioencoder = gst_element_factory_make ("opusenc", "cc-audio-encoder");
+      audioencoder = make_in_bin (bin, "opusenc", "cc-audio-encoder");
+      if (!audioencoder)
+        return NULL;
       g_object_set (audioencoder,
                     "bitrate", (gint) 128000,
                     "bitrate-type", (guint) 0, /* CBR */
@@ -287,12 +345,12 @@ cc_media_factory_create_audio_element (CcMediaFactory *self)
       break;
 
     default:
-      g_assert_not_reached ();
+      return NULL;
     }
-  success &= gst_bin_add (bin, audioencoder);
 
-  queue_post_encoder = gst_element_factory_make ("queue", "cc-post-audio-encoder-queue");
-  success &= gst_bin_add (bin, queue_post_encoder);
+  queue_post_encoder = make_in_bin (bin, "queue", "cc-post-audio-encoder-queue");
+  if (!queue_post_encoder)
+    return NULL;
 
   /* no caps, we use the provided channels and rate */
   success &= gst_element_link_many (audio_source,
@@ -302,8 +360,7 @@ cc_media_factory_create_audio_element (CcMediaFactory *self)
                                     queue_post_encoder,
                                     NULL);
 
-  g_autoptr(GstPad) output = gst_element_get_static_pad (queue_post_encoder, "src");
-  success &= gst_element_add_pad (GST_ELEMENT (bin), gst_ghost_pad_new ("src", output));
+  success &= add_ghost_pad (GST_ELEMENT (bin), queue_post_encoder, "src");
 
   if (!success)
     {
@@ -333,12 +390,23 @@ cc_media_factory_create_element (CcMediaFactory *self)
   bin = GST_BIN (self->pipeline);
 
   video_pipeline = cc_media_factory_create_video_element (self);
+  /* A failed video source must not silently turn into an audio cast. */
+  if (!video_pipeline && cc_media_factory_profiles[self->factory_profile].video_encoder != ELEMENT_VIDEO_NONE)
+    return FALSE;
   if (video_pipeline != NULL)
-    success &= gst_bin_add (bin, GST_ELEMENT (g_object_ref (video_pipeline)));
+    {
+      gst_object_ref_sink (video_pipeline);
+      if (!gst_bin_add (bin, GST_ELEMENT (video_pipeline)))
+        return FALSE;
+    }
 
   audio_pipeline = cc_media_factory_create_audio_element (self);
   if (audio_pipeline != NULL)
-    success &= gst_bin_add (bin, GST_ELEMENT (g_object_ref (audio_pipeline)));
+    {
+      gst_object_ref_sink (audio_pipeline);
+      if (!gst_bin_add (bin, GST_ELEMENT (audio_pipeline)))
+        return FALSE;
+    }
 
   if (video_pipeline == NULL && audio_pipeline == NULL)
     return FALSE;
@@ -347,37 +415,44 @@ cc_media_factory_create_element (CcMediaFactory *self)
     {
     /* TODO: some muxer settings? */
     case ELEMENT_WEBM:
-      muxer = gst_element_factory_make ("webmmux", "cc-muxer");
+      muxer = make_in_bin (bin, "webmmux", "cc-muxer");
+      if (!muxer)
+        return FALSE;
       g_object_set (muxer,
                     "streamable", TRUE,
                     NULL);
       break;
 
     case ELEMENT_MATROSKA:
-      muxer = gst_element_factory_make ("matroskamux", "cc-muxer");
+      muxer = make_in_bin (bin, "matroskamux", "cc-muxer");
+      if (!muxer)
+        return FALSE;
       g_object_set (muxer,
                     "streamable", TRUE,
                     NULL);
       break;
 
     case ELEMENT_MP4:
-      muxer = gst_element_factory_make ("mp4mux", "cc-muxer");
+      muxer = make_in_bin (bin, "mp4mux", "cc-muxer");
+      if (!muxer)
+        return FALSE;
       g_object_set (muxer,
                     "streamable", TRUE,
                     NULL);
       break;
 
     default:
-      g_assert_not_reached ();
+      return FALSE;
     }
 
-  success &= gst_bin_add (bin, muxer);
 
-  queue_post_muxer = gst_element_factory_make ("queue", "cc-queue-post-muxer");
-  success &= gst_bin_add (bin, queue_post_muxer);
+  queue_post_muxer = make_in_bin (bin, "queue", "cc-queue-post-muxer");
+  if (!queue_post_muxer)
+    return FALSE;
 
-  multisocketsink = gst_element_factory_make ("multisocketsink", "cc-multisocketsink");
-  success &= gst_bin_add (bin, multisocketsink);
+  multisocketsink = make_in_bin (bin, "multisocketsink", "cc-multisocketsink");
+  if (!multisocketsink)
+    return FALSE;
 
   g_object_set (multisocketsink,
                 "blocksize", (guint) 32768, /* 32 KiB */
@@ -638,30 +713,8 @@ cc_media_factory_lookup_encoders (CcMediaFactory *self,
       return TRUE;
     }
 
-  /* PROFILE_AUDIO_VORBIS */
-  if ((factory_profile = cc_gst_media_profile_present (PROFILE_AUDIO_VORBIS)) != -1)
-    {
-      self->factory_profile = factory_profile;
-      g_warning ("CcMediaFactory: Selected audio-only media profile PROFILE_AUDIO_VORBIS. Setting factory profile to %d", factory_profile);
-      return TRUE;
-    }
-
-  /* PROFILE_AUDIO_OPUS */
-  if ((factory_profile = cc_gst_media_profile_present (PROFILE_AUDIO_OPUS)) != -1)
-    {
-      self->factory_profile = factory_profile;
-      g_warning ("CcMediaFactory: Selected audio-only media profile PROFILE_AUDIO_OPUS. Setting factory profile to %d", factory_profile);
-      return TRUE;
-    }
-
-  /* PROFILE_AUDIO_AAC */
-  if ((factory_profile = cc_gst_media_profile_present (PROFILE_AUDIO_AAC)) != -1)
-    {
-      self->factory_profile = factory_profile;
-      g_warning ("CcMediaFactory: Selected audio-only media profile PROFILE_AUDIO_AAC. Setting factory profile to %d", factory_profile);
-      return TRUE;
-    }
-
+  /* Only explicitly selected audio-only profiles may omit video.
+   * Auto-selection for desktop casting requires a video encoder. */
   /* no usage profile found */
 missing_elements:
   switch (media_profile)
