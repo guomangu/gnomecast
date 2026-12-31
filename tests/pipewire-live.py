@@ -32,7 +32,7 @@ def node(name):
                  and x["info"]["props"].get("node.name") == name), None)
 
 
-def complete_sample(data):
+def complete_sample(data, audio):
     # The reader stops mid-broadcast. Keep only PES packets whose successor
     # has started on the same PID, without touching the encoded payload.
     assert len(data) % 188 == 0
@@ -46,24 +46,29 @@ def complete_sample(data):
             offset = 5 + packet[4] if packet[3] & 0x20 else 4
             if packet[offset:offset+3] == bytes((0, 0, 1)):
                 ends[pid(packet)] = i
-    assert len(ends) >= 2
+    assert len(ends) >= (2 if audio else 1)
     return b"".join(p for i, p in enumerate(packets) if i < ends.get(pid(p), len(packets)))
 
 
-def verify(data):
+def verify(data, audio):
     sp.run(FF + ["-xerror", "-i", "pipe:0", "-f", "null", "-"],
            input=data, check=True, timeout=15)
     streams = json.loads(sp.check_output([
         "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
         "-of", "json", "pipe:0"], input=data, timeout=10))["streams"]
     assert {"codec_name": "h264", "width": 640, "height": 360} in streams
-    assert {"codec_name": "aac"} in streams
+    if audio:
+        assert {"codec_name": "aac"} in streams
+    else:
+        assert len(streams) == 1, streams
     frames = sp.check_output(FF + ["-i", "pipe:0", "-an", "-frames:v", "20",
         "-vf", "scale=64:36", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
         input=data, timeout=10)
     size = 64 * 36
     assert len(frames) == 20 * size
     assert len({frames[i:i+size] for i in range(0, len(frames), size)}) > 5
+    if not audio:
+        return
     samples = array("h", sp.check_output(FF + ["-i", "pipe:0", "-vn", "-ar", "48000",
         "-ac", "1", "-f", "s16le", "-"], input=data, timeout=10))
     # Test a contiguous half-second of the generated tone, allowing AAC startup.
@@ -106,8 +111,10 @@ def run():
                 "-ac", "2", "test.wav"], check=True)
     sp.Popen(["pw-play", "--target", "SimOutput", "test.wav"])
     mode = os.environ.get("GND_TEST_END", "stop")
-    fill = mode == "fill" or mode.endswith("-fill")
-    transport = mode.removesuffix("-fill")
+    audio = not mode.endswith("-silent")
+    detail = "live" if audio else "video_only"
+    fill = mode == "fill" or mode.endswith("-fill") or not audio
+    transport = mode.removesuffix("-fill").removesuffix("-silent")
     padding = ["videobox", "top=-60", "bottom=-60", "!"] if fill else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
@@ -136,7 +143,7 @@ def run():
     send(op="hello", id="1", features=["desktop"])
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
-    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if fill else {})),
+    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=audio, **({"fill": True} if fill else {})),
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
          if transport == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
@@ -208,7 +215,7 @@ def run():
     events = []
     for _ in range(8):
         events.append(receive())
-        if events[-1].get("detail") == "live":
+        if events[-1].get("detail") == detail:
             break
     send(op="stop", id="3", **session)
     for _ in range(12):
@@ -217,7 +224,7 @@ def run():
         if event.get("event") == "ended":
             break
     assert events[-1].get("event") == "ended"
-    assert any(e.get("detail") == "live" for e in events)
+    assert any(e.get("detail") == detail for e in events)
     assert {"requested", "sending"} <= {e.get("phase") for e in events}
     assert device.actions.get(timeout=6)[0] == "Stop"
     proc.stdin.close()
@@ -229,8 +236,8 @@ def run():
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
     if not hls:
-        data = complete_sample(data)
-    verify(data)
+        data = complete_sample(data, audio)
+    verify(data, audio)
     if fill or mode == "suspend":
         pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
             "-pix_fmt", "gray", "-f", "rawvideo", "-"], input=data, timeout=12)
@@ -241,7 +248,8 @@ def run():
             spots = [max(range(size), key=frame.__getitem__) for frame in images]
             assert len(spots) > 180 and len(set(spots[-30:])) > 5, "motion did not resume"
             assert any(len(set(spots[i:i+40])) <= 4 for i in range(len(spots)-40)), "no hold"
-    print(f"PASS PipeWire → {mode}: moving 640x360 H.264, AAC 440 Hz, stop and port closure")
+    sound = "AAC 440 Hz" if audio else "no audio track"
+    print(f"PASS PipeWire → {mode}: moving 640x360 H.264, {sound}, stop and port closure")
 
 
 if __name__ == "__main__":
