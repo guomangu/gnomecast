@@ -29,7 +29,7 @@ for line in sys.stdin:
         emit(event="device_added", route=dict(device="synthetic", name="Salon",
              interface="test0", protocol="airplay", audio_only=False, location="192.0.2.1:7000"))
     elif req["op"] == "start":
-        assert desktop and req["source"] == dict(kind="desktop", node=42)
+        assert desktop and req["source"] == dict(kind="desktop", node=42, fill=os.getenv("WINDOW_MODE") == "fill")
         assert req["route"]["device"] == "synthetic"
         session = dict(session=req["session"], generation=req["generation"])
         emit(event="state", state="connecting", seq=1, **session)

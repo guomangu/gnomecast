@@ -117,7 +117,9 @@ test_pipewire (void)
   g_autoptr(NdCaptureSource) source = nd_capture_source_new_pipewire (fds[0], 42, 2, NULL, &error);
   g_assert_no_error (error);
   g_assert_nonnull (source);
+  nd_capture_source_set_fill (source, TRUE);
   g_autoptr(GstElement) video = nd_capture_source_take_video (source);
+  g_assert_nonnull (g_object_get_data (G_OBJECT (video), "nd-fill"));
   g_clear_object (&source);
   g_assert_cmpint (GST_STATE (video), ==, GST_STATE_NULL);
   g_assert_cmpint (fcntl (fds[0], F_GETFD), >=, 0);
@@ -169,6 +171,7 @@ test_x11 (void)
   g_assert_no_error (error);
   g_autoptr(NdCaptureSource) b = nd_capture_source_new_x11 (NULL, &error);
   g_assert_no_error (error);
+  nd_capture_source_set_fill (a, TRUE);
   Tracks left = { .source = a }, right = { .source = a };
   GThread *one = g_thread_new ("left", take_tracks, &left);
   GThread *two = g_thread_new ("right", take_tracks, &right);
@@ -179,6 +182,7 @@ test_x11 (void)
   g_autoptr(GstElement) video = left.video ? left.video : right.video;
   g_autoptr(GstElement) audio = left.audio ? left.audio : right.audio;
   g_autoptr(GstElement) other = nd_capture_source_take_video (b);
+  g_assert_null (g_object_get_data (G_OBJECT (video), "nd-fill"));
   g_assert_true (audio == input);
   g_assert_false (g_object_is_floating (audio));
   g_assert_false (g_object_is_floating (video));

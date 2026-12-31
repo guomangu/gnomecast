@@ -68,6 +68,7 @@ GVariant *
 xdp_session_get_streams (XdpSession *session)
 {
   GVariant *v = g_variant_ref_sink (g_variant_parse (G_VARIANT_TYPE ("a(ua{sv})"),
+                                                   g_getenv ("WINDOW_MODE") ? "[(42, {'source_type': <uint32 2>})]" :
                                                    g_getenv ("NATIVE_RETRY") && attempt == 2 ?
                                                    "[(42, {}), (43, {})]" : "[(42, {})]", NULL, NULL, NULL));
   g_object_set_data_full (G_OBJECT (session), "streams", v, (GDestroyNotify) g_variant_unref);
@@ -200,6 +201,19 @@ inspect_diagnostics (GtkWidget *widget)
 }
 
 static gboolean
+press_button (GtkWidget *widget, const gchar *label)
+{
+  if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget) &&
+      g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), label) == 0)
+    return gtk_widget_activate (widget);
+  for (GtkWidget *child = gtk_widget_get_first_child (widget); child;
+       child = gtk_widget_get_next_sibling (child))
+    if (press_button (child, label))
+      return TRUE;
+  return FALSE;
+}
+
+static gboolean
 locate (gpointer data)
 {
   if (!gtk_is_initialized ())
@@ -215,6 +229,23 @@ locate (gpointer data)
               g_object_set_data (G_OBJECT (dialog), "seen", GINT_TO_POINTER (1));
               g_assert_nonnull (adw_alert_dialog_get_body (ADW_ALERT_DIALOG (dialog)));
               record ("alert");
+            }
+        }
+      const char *mode = g_getenv ("WINDOW_MODE");
+      static gboolean selected;
+      if (mode && !selected && ADW_IS_APPLICATION_WINDOW (w->data))
+        {
+          AdwDialog *dialog = adw_application_window_get_visible_dialog (w->data);
+          if (ADW_IS_ALERT_DIALOG (dialog))
+            {
+              AdwAlertDialog *framing = ADW_ALERT_DIALOG (dialog);
+              g_assert_cmpstr (adw_alert_dialog_get_default_response (framing), ==, "fill");
+              g_assert_cmpstr (adw_alert_dialog_get_close_response (framing), ==, "cancel");
+              g_assert_nonnull (strstr (adw_alert_dialog_get_body (framing), "16:9"));
+              g_assert_nonnull (strstr (adw_alert_dialog_get_body (framing), "Alt+Space"));
+              selected = press_button (GTK_WIDGET (dialog), adw_alert_dialog_get_response_label (framing, mode));
+              if (selected)
+                record (mode);
             }
         }
       inspect_diagnostics (w->data);

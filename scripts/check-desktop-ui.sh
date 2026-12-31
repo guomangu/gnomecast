@@ -14,7 +14,10 @@ gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --c
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
-for mode in deny accept native; do
+for mode in deny accept cancel fit fill native; do
+  rm -f /tmp/seen-* /tmp/playing /tmp/sending-issued
+  unset WINDOW_MODE
+  case $mode in cancel|fit|fill) export WINDOW_MODE="$mode" ;; esac
   if [ "$mode" = native ]; then
     export NETWORK_DISPLAYS_DUMMY=1 NATIVE_RETRY=1 XDG_SESSION_TYPE=x11
   fi
@@ -41,13 +44,17 @@ if [ -n "${NATIVE_RETRY:-}" ]; then
     fi
   done
   printf '%s\n' discover create deny alert create accept alert create accept invalid-fd alert create accept revoked fd-closed alert | diff - /tmp/actions
+elif [ "${WINDOW_MODE:-}" = cancel ]; then
+  timeout 6 bash -c 'until grep -qx cancel /tmp/actions; do sleep .1; done'
+  sleep .8
+  printf '%s\n' discover create accept cancel | diff - /tmp/actions
 elif [ -n "${DENY:-}" ]; then
   sleep 2
   printf '%s\n' discover create deny | diff - /tmp/actions
 else
   timeout 15 bash -c 'until grep -qx eof /tmp/actions; do sleep .1; done'
   for phase in listening playing requested sending; do test -f "/tmp/seen-$phase"; done
-  printf '%s\n' discover create accept open fd3 listening playing requested sending portal-closed eof | diff - /tmp/actions
+  printf '%s\n' discover create accept ${WINDOW_MODE:-} open fd3 listening playing requested sending portal-closed eof | diff - /tmp/actions
 fi
 kill -0 "$app"
 ACTIONS
