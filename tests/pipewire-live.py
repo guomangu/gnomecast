@@ -118,9 +118,16 @@ def run():
     mode = os.environ.get("GND_TEST_END", "stop")
     audio = not mode.endswith("-silent")
     detail = "live" if audio else "video_only"
-    fill = mode == "fill" or mode.endswith("-fill") or not audio or mode.endswith("-suspend")
+    fill = mode == "fill" or mode.endswith(("-fill", "-suspend")) or not audio
     transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend")
-    padding = ["videobox", "top=-60", "bottom=-60", "!"] if fill else []
+    # The only moving area is the central 640x360 rectangle. All padding
+    # must disappear from the decoded frame, including odd edge pixels.
+    borders = {
+        "portrait-fill": ["top=-389", "bottom=-390", "right=-1"],
+        "wide-fill": ["left=-320", "right=-321", "bottom=-1"],
+    }
+    edges = borders.get(mode, ["top=-60", "bottom=-60"])
+    padding = ["videobox", *edges, "!"] if fill else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
