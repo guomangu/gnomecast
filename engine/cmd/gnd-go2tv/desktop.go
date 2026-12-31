@@ -45,7 +45,7 @@ func serveDesktopIPC(parent context.Context, in io.Reader, out io.Writer, fd int
 	return sessionIPC(parent, in, out, fd)
 }
 
-func runDesktop(parent context.Context, fd int, r request, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache, detail *string) error {
+func runDesktop(parent context.Context, fd int, r request, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache, detail *string, trace *transportTrace) error {
 	defer syscall.Shutdown(fd, syscall.SHUT_RDWR)
 	dst, err := destination(r.Route)
 	if err != nil {
@@ -118,7 +118,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 		*detail = "live"
 	}
 	peer := dst.Addr().String()
-	mediaURL, closeHTTP, failed, err := serveLive(ctx, local, peer, stream, dir)
+	mediaURL, closeHTTP, failed, err := serveTracedLive(ctx, local, peer, stream, dir, trace)
 	if err != nil {
 		return err
 	}

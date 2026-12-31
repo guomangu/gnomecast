@@ -79,6 +79,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	var pending *challenge
 	var active request
 	var seq uint64
+	var trace *transportTrace
+	var transport <-chan transportPhase
 	var stop context.CancelFunc
 	var done chan error
 	var playing chan struct{}
@@ -109,6 +111,22 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			<-done
 		}
 	}()
+	emitTransport := func(p transportPhase) error {
+		seq++
+		return enc.Encode(message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": "transport", "port": p.port, "phase": p.phase})
+	}
+	drainTransport := func() error {
+		for {
+			select {
+			case p := <-transport:
+				if err := emitTransport(p); err != nil {
+					return err
+				}
+			default:
+				return nil
+			}
+		}
+	}
 	event := func(kind string) error {
 		seq++
 		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": kind, "state": state}
@@ -157,7 +175,14 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					return err
 				}
 			}
+		case p := <-transport:
+			if err := emitTransport(p); err != nil {
+				return err
+			}
 		case <-playing:
+			if err := drainTransport(); err != nil {
+				return err
+			}
 			playing = nil
 			state = "playing"
 			if err := event("state"); err != nil {
@@ -168,6 +193,11 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			pending = nil
 			stop()
 			done = nil
+			trace.stop()
+			if err := drainTransport(); err != nil {
+				return err
+			}
+			transport = nil
 			playing = nil
 			stateBefore := state
 			state = "idle"
@@ -227,7 +257,11 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				} else if r.Op == "status" {
 					reply["state"] = state
 				} else if done != nil {
+					trace.stop()
 					stop()
+					if err := drainTransport(); err != nil {
+						return err
+					}
 					playing = nil
 					pending = nil
 					state = "stopping"
@@ -296,12 +330,16 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				if !desktop && r.Route.Protocol != "dlna" && !r.Route.AudioOnly {
 					preparing = make(chan bool)
 				}
+				if desktop {
+					trace = newTransportTrace()
+					transport = trace.events
+				}
 				consumed = true
 				go func(result chan<- error, ready chan<- struct{}, phase chan<- bool) {
 					ask := func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }
 					if desktop {
 						// Closing ready publishes the detail to the IPC writer.
-						result <- runDesktop(session, fd, r, ready, ask, &keys, &liveDetail)
+						result <- runDesktop(session, fd, r, ready, ask, &keys, &liveDetail, trace)
 					} else {
 						result <- run(session, r, ready, ask, &keys, phase)
 					}

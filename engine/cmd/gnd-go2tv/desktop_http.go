@@ -25,6 +25,10 @@ var liveSegment = regexp.MustCompile(`^segment_[0-9]{3,18}\.ts$`)
 // The directory is private to one HLS session. Serve only the filenames that
 // its muxer produces, never an index, staging file or redirected path.
 func liveHandler(prefix, peer string, stream io.Reader, dir string, report func(error)) http.HandlerFunc {
+	return tracedLiveHandler(prefix, peer, stream, dir, report, nil)
+}
+
+func tracedLiveHandler(prefix, peer string, stream io.Reader, dir string, report func(error), trace *transportTrace) http.HandlerFunc {
 	var claimed atomic.Bool
 	return func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -37,6 +41,9 @@ func liveHandler(prefix, peer string, stream io.Reader, dir string, report func(
 			w.Header().Set("Allow", "GET, HEAD")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
+		}
+		if trace != nil && r.Method == http.MethodGet {
+			w = &transportWriter{ResponseWriter: w, trace: trace, media: stream != nil || liveSegment.MatchString(name)}
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -112,6 +119,10 @@ func liveAddress(addr string) bool {
 // The caller validates the selected network with sourceAddress first and
 // owns the underlying screencast session, including the TS reader.
 func serveLive(ctx context.Context, local, peer string, stream io.ReadCloser, dir string) (string, func(), <-chan error, error) {
+	return serveTracedLive(ctx, local, peer, stream, dir, nil)
+}
+
+func serveTracedLive(ctx context.Context, local, peer string, stream io.ReadCloser, dir string, trace *transportTrace) (string, func(), <-chan error, error) {
 	if !liveAddress(local) || !liveAddress(peer) || (local == "127.0.0.1") != (peer == "127.0.0.1") || (stream == nil) == (dir == "") {
 		return "", nil, nil, errRoute
 	}
@@ -129,6 +140,7 @@ func serveLive(ctx context.Context, local, peer string, stream io.ReadCloser, di
 	if err != nil {
 		return "", nil, nil, err
 	}
+	trace.listen(ln.Addr().(*net.TCPAddr).Port)
 	done := make(chan error, 1)
 	report := func(err error) {
 		select {
@@ -136,9 +148,9 @@ func serveLive(ctx context.Context, local, peer string, stream io.ReadCloser, di
 		default:
 		}
 	}
-	server := &http.Server{Handler: liveHandler(prefix, peer, stream, dir, report), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Handler: tracedLiveHandler(prefix, peer, stream, dir, report, trace), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
 	var once sync.Once
-	closeServer := func() { once.Do(func() { _ = server.Close(); _ = ln.Close() }) }
+	closeServer := func() { once.Do(func() { trace.stop(); _ = server.Close(); _ = ln.Close() }) }
 	unregister := context.AfterFunc(ctx, closeServer)
 	go func() {
 		if err := server.Serve(netutil.LimitListener(ln, 8)); err != http.ErrServerClosed {
