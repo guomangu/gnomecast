@@ -535,3 +535,12 @@ msgstr "Le délai de connexion Wi-Fi Direct a expiré. Activez la duplication d�
 
 msgid "Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer."
 msgstr "Le délai de connexion au réseau local a expiré. Vérifiez que les deux appareils sont sur le même réseau et que le récepteur peut joindre cet ordinateur."
+
+msgid "AirPlay 1 video"
+msgstr "AirPlay 1 vidéo"
+
+msgid "Desktop sharing requires HLS support."
+msgstr "Le partage du bureau nécessite la prise en charge de HLS."
+
+msgid "This AirPlay receiver requires authentication. Choose another receiver or protocol."
+msgstr "Ce récepteur AirPlay exige une authentification. Choisissez un autre récepteur ou protocole."

@@ -228,6 +228,7 @@ begin_diagnostics (NdWindow *self, NdSink *sink)
     {
       const NdRoute *route = self->desktop_route;
       self->diagnostic_protocol = g_str_equal (route->protocol, "cast") ? "Google Cast" :
+                                  route->airplay1 ? _("AirPlay 1 video") :
                                   g_str_equal (route->protocol, "airplay") ? "AirPlay" : "DLNA";
       self->diagnostic_interface = g_strdup (route->interface);
     }
@@ -771,7 +772,9 @@ desktop_route_present (NdWindow *self)
   for (guint i = 0; i < routes->len; i++)
     {
       const NdRoute *route = g_ptr_array_index (routes, i);
-      if (!route->audio_only &&
+      if (nd_route_supports_desktop (route) &&
+          route->airplay1 == selected->airplay1 &&
+          route->airplay1_hls == selected->airplay1_hls &&
           g_str_equal (route->protocol, selected->protocol) &&
           g_str_equal (route->device, selected->device) &&
           g_str_equal (route->interface, selected->interface) &&
@@ -1100,9 +1103,11 @@ show_go_route (NdWindow *self, NdRoute *route)
         choose_media (self);
       return;
     }
-  if (route->audio_only)
+  if (!nd_route_supports_desktop (route))
     {
-      AdwDialog *dialog = adw_alert_dialog_new (route->name, _("Desktop sharing requires a video receiver."));
+      AdwDialog *dialog = adw_alert_dialog_new (route->name, route->audio_only ?
+                                                _("Desktop sharing requires a video receiver.") :
+                                                _("Desktop sharing requires HLS support."));
       adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
       adw_dialog_present (dialog, GTK_WIDGET (self));
       return;
@@ -1246,13 +1251,16 @@ render_routes (gpointer data)
         capability = _("Audio only");
       else if (file_mode (self))
         capability = _("File");
+      else if (!nd_route_supports_desktop (route))
+        capability = _("Desktop sharing requires HLS support.");
       else if (g_str_equal (route->protocol, "airplay"))
         capability = _("Live desktop may lag by several seconds");
       else if (g_str_equal (route->protocol, "dlna"))
         capability = _("Desktop requires support for live streams");
-      gtk_widget_set_sensitive (row, !route->audio_only || file_mode (self));
+      gtk_widget_set_sensitive (row, nd_route_supports_desktop (route) || file_mode (self));
       g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV · %s",
-        route->protocol, route->interface, capability);
+        route->airplay1 && !route->audio_only ? _("AirPlay 1 video") : route->protocol,
+        route->interface, capability);
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
       gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
       g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),

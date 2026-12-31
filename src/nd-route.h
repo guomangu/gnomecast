@@ -13,8 +13,11 @@ typedef struct
   gchar *location;
   gchar *name;
   gboolean audio_only;
+  gboolean airplay1;
+  gboolean airplay1_hls;
 } NdRoute;
 
+gboolean nd_route_supports_desktop (const NdRoute *route);
 NdRoute *nd_route_copy (const NdRoute *route);
 void nd_route_free (NdRoute *route);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (NdRoute, nd_route_free)
