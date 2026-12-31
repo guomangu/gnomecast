@@ -2,6 +2,7 @@
 #include "nd-file-player.h"
 #include "nd-go-client.h"
 #include <glib/gi18n.h>
+#include <unistd.h>
 #include <json-glib/json-glib.h>
 
 struct _NdFilePlayer
@@ -15,6 +16,8 @@ struct _NdFilePlayer
   gint64 generation;
   gint64 sequence;
   guint timer;
+  guint32 node;
+  gboolean desktop;
   gboolean ready;
   gboolean pairing;
   gboolean stopping;
@@ -45,12 +48,15 @@ reset (NdFilePlayer *self)
   g_clear_pointer (&self->path, g_free);
   self->pairing = self->stopping = self->forgetting = FALSE;
   self->sequence = 0;
+  self->desktop = FALSE;
 }
 
 static void
 finish (NdFilePlayer *self, const gchar *failure)
 {
   gboolean forget = self->forgetting;
+  if (self->desktop)
+    drop_client (self);
   reset (self);
   g_signal_emit (self, state_signal, 0, failure ? "error" : forget ? "forgotten" : "ended",
                  failure ? failure : "");
@@ -95,8 +101,16 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
       json_object_set_string_member (route, "name", r->name);
       json_object_set_boolean_member (route, "audio_only", r->audio_only);
       json_object_set_object_member (request, "route", route);
-      json_object_set_string_member (source, "kind", "file");
-      json_object_set_string_member (source, "path", self->path);
+      if (self->desktop)
+        {
+          json_object_set_string_member (source, "kind", "desktop");
+          json_object_set_int_member (source, "node", self->node);
+        }
+      else
+        {
+          json_object_set_string_member (source, "kind", "file");
+          json_object_set_string_member (source, "path", self->path);
+        }
       json_object_set_object_member (request, "source", source);
     }
   json_node_set_object (root, request);
@@ -141,14 +155,17 @@ number_field (JsonObject *obj, const gchar *name)
 }
 
 static const gchar *
-error_message (const gchar *code)
+error_message (NdFilePlayer *self, const gchar *code)
 {
-  if (g_str_equal (code, "TRANSCODER_FAILED") || g_str_equal (code, "CONVERSION_FAILED"))
-    return _("Conversion failed. Check FFmpeg and available disk space.");
+
   if (g_str_equal (code, "PAIRING_REJECTED") || g_str_equal (code, "INVALID_PIN"))
     return _("Pairing failed. Check the code on your receiver.");
   if (g_str_equal (code, "UNSUPPORTED_ROUTE") || g_str_equal (code, "UNSUPPORTED_MEDIA"))
     return _("The receiver or media format is not supported.");
+  if (self->desktop)
+    return _("Desktop streaming failed. Check screen sharing permissions and receiver support for live video.");
+  if (g_str_equal (code, "TRANSCODER_FAILED") || g_str_equal (code, "CONVERSION_FAILED"))
+    return _("Conversion failed. Check FFmpeg and available disk space.");
   if (g_str_equal (code, "HTTP_UNREACHABLE"))
     return _("The receiver cannot reach the file on this network.");
   return _("Could not play this file. Check the receiver, network and available space for conversion.");
@@ -170,7 +187,7 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
         {
           if (self->stopping || self->sequence)
             drop_client (self);
-          finish (self, error_message (text_field (obj, "error")));
+          finish (self, error_message (self, text_field (obj, "error")));
         }
       else if (self->forgetting)
         finish (self, NULL);
@@ -188,7 +205,7 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
   else if (self->stopping)
     return;
   else if (g_str_equal (event, "error"))
-    finish (self, error_message (text_field (obj, "code")));
+    finish (self, error_message (self, text_field (obj, "code")));
   else if (g_str_equal (event, "pairing_required") && !self->pairing)
     {
       self->pairing = TRUE;
@@ -210,7 +227,10 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
     {
       self->pairing = FALSE;
       g_clear_handle_id (&self->timer, g_source_remove);
-      g_signal_emit (self, state_signal, 0, "playing", self->route->name);
+      const gchar *detail = self->route->name;
+      if (self->desktop)
+        detail = g_str_equal (text_field (obj, "detail"), "video_only") ? "video_only" : "live";
+      g_signal_emit (self, state_signal, 0, "playing", detail);
     }
 }
 
@@ -218,6 +238,28 @@ gboolean
 nd_file_player_busy (NdFilePlayer *self)
 {
   return self->uuid || self->forgetting;
+}
+
+static void
+launch (NdFilePlayer *self, const NdRoute *route)
+{
+  self->route = nd_route_copy (route);
+  self->uuid = g_uuid_string_random ();
+  gint64 generation = ++self->generation;
+  g_signal_emit (self, state_signal, 0, "connecting", route->name);
+  if (!self->uuid || self->generation != generation)
+    return;
+  if (self->ready)
+    {
+      command (self, "start", NULL);
+      return;
+    }
+  if (!self->client)
+    self->client = nd_go_client_new (NULL);
+  g_signal_connect_object (self->client, "ready", G_CALLBACK (on_ready), self, 0);
+  g_signal_connect_object (self->client, "message", G_CALLBACK (on_message), self, 0);
+  g_signal_connect_object (self->client, "closed", G_CALLBACK (on_closed), self, 0);
+  nd_go_client_start (self->client, NULL);
 }
 
 void
@@ -231,20 +273,25 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
       finish (self, _("Choose a local file with a UTF-8 path."));
       return;
     }
-  self->route = nd_route_copy (route);
-  self->uuid = g_uuid_string_random ();
-  self->generation++;
-  g_signal_emit (self, state_signal, 0, "connecting", route->name);
-  if (self->ready)
+  launch (self, route);
+}
+
+void
+nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node)
+{
+  if (nd_file_player_busy (self) || !route || fd < 0 || node == G_MAXUINT32 || route->audio_only)
     {
-      command (self, "start", NULL);
+      if (fd >= 0)
+        close (fd);
+      if (!nd_file_player_busy (self))
+        finish (self, _("No usable screen capture or video receiver."));
       return;
     }
-  self->client = nd_go_client_new (NULL);
-  g_signal_connect_object (self->client, "ready", G_CALLBACK (on_ready), self, 0);
-  g_signal_connect_object (self->client, "message", G_CALLBACK (on_message), self, 0);
-  g_signal_connect_object (self->client, "closed", G_CALLBACK (on_closed), self, 0);
-  nd_go_client_start (self->client, NULL);
+  drop_client (self);
+  self->desktop = TRUE;
+  self->node = node;
+  self->client = nd_go_client_new_desktop (NULL, fd);
+  launch (self, route);
 }
 
 void
@@ -263,7 +310,7 @@ nd_file_player_stop (NdFilePlayer *self)
   if (!self->uuid || self->stopping)
     return;
   self->stopping = TRUE;
-  if (!self->ready)
+  if (!self->ready || self->desktop)
     {
       drop_client (self);
       finish (self, NULL);

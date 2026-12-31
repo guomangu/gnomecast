@@ -14,6 +14,8 @@ G_DECLARE_FINAL_TYPE (NdFilePlayer, nd_file_player, ND, FILE_PLAYER, GObject)
 NdFilePlayer *nd_file_player_new (void);
 gboolean nd_file_player_busy (NdFilePlayer *self);
 void nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *route);
+/* Always consumes fd. Desktop playing detail is "live" or "video_only". */
+void nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node);
 void nd_file_player_pair (NdFilePlayer *self, const gchar *pin);
 void nd_file_player_stop (NdFilePlayer *self);
 void nd_file_player_forget (NdFilePlayer *self);
