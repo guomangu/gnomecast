@@ -31,3 +31,5 @@ Pour Miracast fichier, lancer `meson test -C build file-info file-stream --print
 Les doublures fake-desktop-portal.c et fake-desktop-player.py servent au [test GTK de bureau](../scripts/README.md) en conteneur isolé. Le portail factice conserve sa session sans bus jusqu’à la sortie du processus. Le test observe les appels et la fermeture du descripteur sans simuler la négociation des trames PipeWire.
 
 `meson test -C build route --print-errorlogs` vérifie aussi le nom de la carte Wi-Fi Direct, le chargement initial des cibles, les doublons, les retraits et le remplacement du fournisseur. Les tests Go de discovery_status_test.go remplacent les sockets UDP et injectent les refus d’envoi sans trafic LAN.
+
+Le [test GTK de découverte](../scripts/README.md) utilise fake-probes.py et probe-inspector.c pour observer les états du bouton et le contenu du dialogue sous Xvfb.

@@ -53,3 +53,5 @@ de chaîne. Récréer le module si les sources changent. Meson installe
 Après préparation de vendor, `python3 scripts/bind-portal.py /module` adapte la [capture Linux](../engine/portal/README.md) dans ce module temporaire. Lancer cette commande à nouveau après chaque régénération de vendor.
 
 `scripts/check-desktop-ui.sh /chemin/build/src/gnome-network-displays` utilise un binaire au préfixe /usr/local avec Xvfb et deux doublures locales du portail et de l’auxiliaire. Il vérifie le refus sans ouverture de flux et la révocation après transfert du FD 3. La simulation ne lit aucune image du bureau.
+
+`scripts/check-discovery-ui.sh /chemin/build/src/gnome-network-displays` utilise Xvfb en 480 × 680 et un auxiliaire simulé au préfixe /usr/local. Le test vérifie les diagnostics de refus, le dialogue d’aide, le rétablissement partiel puis complet, sans connexion au réseau local.
