@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <libportal/portal.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <adwaita.h>
 static guint attempt;
 #include <unistd.h>
@@ -90,7 +91,7 @@ xdp_session_open_pipewire_remote (XdpSession *session)
       return -1;
     }
   int fds[2];
-  g_assert_cmpint (pipe (fds), ==, 0);
+  g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM, 0, fds), ==, 0);
   g_assert_cmpint (write (fds[1], "test", 4), ==, 4);
   close (fds[1]);
   record ("open");

@@ -13,6 +13,8 @@ G_DECLARE_FINAL_TYPE (NdCaptureSource, nd_capture_source, ND, CAPTURE_SOURCE, GO
 gboolean nd_capture_source_parse_streams (GVariant *streams, guint32 *node,
                                           guint32 *type, GError **error);
 
+gboolean nd_capture_source_valid_fd (int fd);
+
 /* Prepare on the main thread, without starting capture. Always consume fd and
  * optional audio (floating or owned), including on failure. */
 NdCaptureSource *nd_capture_source_new_pipewire (int fd, guint32 node, guint32 type,

@@ -784,8 +784,10 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
         close (fd);
       return;
     }
-  if (fd < 0)
+  if (!nd_capture_source_valid_fd (fd))
     {
+      if (fd >= 0)
+        close (fd);
       capture_failed (self, _("The PipeWire connection could not be opened."));
       return;
     }

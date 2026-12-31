@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "nd-capture-source.h"
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <gst/base/gstbasesrc.h>
 #include <unistd.h>
 
@@ -77,6 +78,19 @@ invalid:
   return FALSE;
 }
 
+gboolean
+nd_capture_source_valid_fd (int fd)
+{
+  struct sockaddr_storage peer;
+  socklen_t length = sizeof peer;
+  int type = 0;
+  socklen_t size = sizeof type;
+  return fd >= 0 && getpeername (fd, (struct sockaddr *) &peer, &length) == 0 &&
+         peer.ss_family == AF_UNIX &&
+         getsockopt (fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0 &&
+         type == SOCK_STREAM && fcntl (fd, F_SETFD, FD_CLOEXEC) == 0;
+}
+
 static void
 release_fd (gpointer data)
 {
@@ -112,7 +126,7 @@ prepare (gboolean x11, int fd, guint32 node, guint32 type, GstElement *audio, GE
   if (audio && g_object_is_floating (audio))
     gst_object_ref_sink (audio);
 
-  if (!x11 && (!valid_stream (node, type) || fd < 0 || fcntl (fd, F_GETFD) == -1))
+  if (!x11 && (!valid_stream (node, type) || !nd_capture_source_valid_fd (fd)))
     {
       if (fd >= 0)
         close (fd);
