@@ -51,6 +51,7 @@ struct _NdWindow
   XdpSession            *session;
   NdScreenCastSourceType screencast_type;
   gboolean               use_x11;
+  gboolean               test_pattern;
 
   NdPulseaudio          *pulse;
 
@@ -385,7 +386,7 @@ find_sink_list_row_activated_cb (NdWindow *self, NdSinkRow *row, GtkListBox *sin
 {
   NdSink *sink;
 
-  if (!self->use_x11 && !self->portal)
+  if (!self->test_pattern && !self->use_x11 && !self->portal)
     {
       g_warning ("Cannot start streaming right now as we don't have a portal!");
       return;
@@ -417,17 +418,20 @@ find_sink_list_row_activated_cb (NdWindow *self, NdSinkRow *row, GtkListBox *sin
       return;
     }
 
-  g_signal_connect_object (self->stream_sink,
-                           "create-source",
-                           (GCallback) sink_create_source_cb,
-                           self,
-                           G_CONNECT_SWAPPED);
+  if (!self->test_pattern)
+    {
+      g_signal_connect_object (self->stream_sink,
+                               "create-source",
+                               (GCallback) sink_create_source_cb,
+                               self,
+                               G_CONNECT_SWAPPED);
 
-  g_signal_connect_object (self->stream_sink,
-                           "create-audio-source",
-                           (GCallback) sink_create_audio_source_cb,
-                           self,
-                           G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->stream_sink,
+                               "create-audio-source",
+                               (GCallback) sink_create_audio_source_cb,
+                               self,
+                               G_CONNECT_SWAPPED);
+    }
 
   g_signal_connect_object (self->stream_sink,
                            "notify::state",
@@ -474,7 +478,13 @@ gnome_nd_window_constructed (GObject *obj)
 
   NdWindow *self = ND_WINDOW (obj);
 
-  self->cancellable = g_cancellable_new ();
+  if (self->test_pattern)
+    {
+      g_autoptr(NdDummyProvider) provider = nd_dummy_provider_new_pattern ();
+
+      nd_meta_provider_add_provider (self->meta_provider, ND_PROVIDER (provider));
+      return;
+    }
 
   if (g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_DUMMY"), "1") == 0)
     {
@@ -528,7 +538,8 @@ gnome_nd_window_finalize (GObject *obj)
 
   g_cancellable_cancel (self->cancellable);
   g_clear_object (&self->cancellable);
-  nd_pulseaudio_unload (self->pulse);
+  if (self->pulse)
+    nd_pulseaudio_unload (self->pulse);
   g_clear_object (&self->portal);
   g_clear_object (&self->pulse);
 
@@ -652,7 +663,9 @@ gnome_nd_window_init (NdWindow *self)
                            self,
                            G_CONNECT_SWAPPED);
 
-  self->nm_device_registry = nd_nm_device_registry_new (self->meta_provider);
+  self->test_pattern = g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0;
+  if (!self->test_pattern)
+    self->nm_device_registry = nd_nm_device_registry_new (self->meta_provider);
 
   self->connect_sink_list_model = g_list_store_new (ND_TYPE_SINK);
   self->stream_sink_list_model = g_list_store_new (ND_TYPE_SINK);
@@ -708,6 +721,10 @@ gnome_nd_window_init (NdWindow *self)
                            self,
                            G_CONNECT_SWAPPED);
 
+  self->sink_property_bindings = g_ptr_array_new_full (0, (GDestroyNotify) g_binding_unbind);
+  if (self->test_pattern)
+    return;
+
   self->portal = xdp_portal_initable_new (&error);
   if (error)
     {
@@ -736,6 +753,4 @@ gnome_nd_window_init (NdWindow *self)
                                self->cancellable,
                                nd_pulseaudio_init_async_cb,
                                self);
-
-  self->sink_property_bindings = g_ptr_array_new_full (0, (GDestroyNotify) g_binding_unbind);
 }

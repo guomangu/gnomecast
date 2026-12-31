@@ -10,4 +10,6 @@ G_DECLARE_FINAL_TYPE (NdDummyProvider, nd_dummy_provider, ND, DUMMY_PROVIDER, GO
 
 NdDummyProvider * nd_dummy_provider_new (void);
 
+NdDummyProvider * nd_dummy_provider_new_pattern (void);
+
 G_END_DECLS

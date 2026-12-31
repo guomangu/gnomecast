@@ -1,3 +1,5 @@
 # Tests natifs
 
 Meson déclare les tests dans src/meson.build et src/wfd/meson.build. Lancer `meson test -C build --print-errorlogs` après configuration. Les tests client-event couvrent les événements génériques, P2P et MICE. wfd-qos-segment vérifie les segments temporels. public-protocol teste les valeurs du contrat D-Bus, y compris les types factices. Ces tests ne nécessitent aucun téléviseur.
+
+`meson test -C build wfd-pattern --print-errorlogs` sollicite les signaux du récepteur factice et vérifie deux cycles avec vidéo 640×360 à 30 images/s et audio stéréo 48 kHz à faible volume vers fakesink. Nécessite les plugins GStreamer de base. Ce contrôle ne couvre ni RTSP, ni les encodeurs, ni le rendu sur téléviseur.

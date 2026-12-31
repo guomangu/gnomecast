@@ -112,9 +112,6 @@ nd_dummy_provider_init (NdDummyProvider *dummy_provider)
 {
   dummy_provider->discover = TRUE;
   dummy_provider->sinks = g_ptr_array_new_with_free_func (g_object_unref);
-
-  g_ptr_array_add (dummy_provider->sinks, nd_dummy_wfd_sink_new ());
-  g_ptr_array_add (dummy_provider->sinks, nd_dummy_cc_sink_new ());
 }
 
 /******************************************************************
@@ -142,6 +139,18 @@ nd_dummy_provider_provider_get_sinks (NdProvider *provider)
 NdDummyProvider *
 nd_dummy_provider_new (void)
 {
-  return g_object_new (ND_TYPE_DUMMY_PROVIDER,
-                       NULL);
+  NdDummyProvider *provider = g_object_new (ND_TYPE_DUMMY_PROVIDER, NULL);
+
+  g_ptr_array_add (provider->sinks, nd_dummy_wfd_sink_new ());
+  g_ptr_array_add (provider->sinks, nd_dummy_cc_sink_new ());
+  return provider;
+}
+
+NdDummyProvider *
+nd_dummy_provider_new_pattern (void)
+{
+  NdDummyProvider *provider = g_object_new (ND_TYPE_DUMMY_PROVIDER, NULL);
+
+  g_ptr_array_add (provider->sinks, nd_dummy_wfd_sink_new_pattern ());
+  return provider;
 }
