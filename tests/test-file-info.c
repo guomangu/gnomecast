@@ -68,6 +68,28 @@ check_sample (gconstpointer data)
   g_assert_cmpint (!!nd_file_info_get_audio_id (info), ==, sample->audio);
   g_assert_cmpint (!!nd_file_info_get_video_id (info), ==, sample->video);
   g_assert_cmpint (nd_file_info_is_image (info), ==, sample->image);
+  guint count = g_str_equal (sample->name, "deux pistes.mkv") ? 2 : sample->audio;
+  g_assert_cmpuint (nd_file_info_audio_count (info), ==, count);
+  g_assert_null (nd_file_info_audio_language (info, 0));
+  g_assert_null (nd_file_info_audio_language (info, count + 1));
+  g_autofree char *automatic = g_strdup (nd_file_info_get_audio_id (info));
+  if (count == 2)
+    {
+      const char *first = nd_file_info_audio_language (info, 1);
+      const char *second = nd_file_info_audio_language (info, 2);
+      g_assert_true (!g_strcmp0 (first, "fr") || !g_strcmp0 (first, "fra") || !g_strcmp0 (first, "fre"));
+      g_assert_true (!g_strcmp0 (second, "ar") || !g_strcmp0 (second, "ara"));
+      g_assert_true (nd_file_info_select_audio (info, 1));
+      g_assert_cmpstr (nd_file_info_get_audio_id (info), ==, automatic);
+      g_assert_true (nd_file_info_select_audio (info, 2));
+      g_assert_nonnull (nd_file_info_get_audio_id (info));
+      g_assert_cmpstr (nd_file_info_get_audio_id (info), !=, automatic);
+    }
+  g_autofree char *selected = g_strdup (nd_file_info_get_audio_id (info));
+  g_assert_false (nd_file_info_select_audio (info, count + 1));
+  g_assert_cmpstr (nd_file_info_get_audio_id (info), ==, selected);
+  g_assert_true (nd_file_info_select_audio (info, 0));
+  g_assert_cmpstr (nd_file_info_get_audio_id (info), ==, automatic);
 }
 
 static void

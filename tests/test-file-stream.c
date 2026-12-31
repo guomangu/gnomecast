@@ -7,6 +7,8 @@ typedef struct
   gint count;
   gint silent_bytes;
   gboolean check_silence;
+  guint tone, frames, cycles;
+  gboolean negative;
   GstClockTime first, last;
 } Track;
 
@@ -21,6 +23,29 @@ handoff (GstElement *sink G_GNUC_UNUSED, GstBuffer *buffer,
     track->first = pts;
   else
     g_assert_cmpuint (pts, >=, track->last);
+  if (track->tone)
+    {
+      /* One channel of interleaved S16LE stereo. Skip codec priming and
+       * count positive crossings with hysteresis over the next two seconds. */
+      GstMapInfo map;
+      g_assert_true (gst_buffer_map (buffer, &map, GST_MAP_READ));
+      g_assert_cmpuint (map.size % 4, ==, 0);
+      for (gsize i = 0; i < map.size; i += 4)
+        {
+          guint frame = track->frames++;
+          if (frame < 24000 || frame >= 120000)
+            continue;
+          gint16 sample = (gint16) GST_READ_UINT16_LE (map.data + i);
+          if (sample < -40)
+            track->negative = TRUE;
+          if (sample > 40 && track->negative)
+            {
+              track->cycles++;
+              track->negative = FALSE;
+            }
+        }
+      gst_buffer_unmap (buffer, &map);
+    }
   if (track->check_silence)
     {
       GstMapInfo map;
@@ -85,7 +110,8 @@ typedef enum
   PAUSE,
   STOP,
   CANCEL_START,
-  INACTIVE_AUDIO
+  INACTIVE_AUDIO,
+  SECOND_TRACK
 } Mode;
 
 static void
@@ -107,6 +133,13 @@ exercise (const gchar *path, gboolean audio, Mode mode)
   nd_file_info_discover_async (file, NULL, on_info, &info);
   while (!info)
     g_main_context_iteration (NULL, TRUE);
+  if (mode == SECOND_TRACK)
+    {
+      g_assert_true (nd_file_info_select_audio (info, 2));
+      a.tone = 660;
+    }
+  else if (g_str_has_suffix (path, "/deux pistes.mkv"))
+    a.tone = 440;
   stream = nd_file_stream_new (info);
   nd_file_stream_set_photo_seconds (stream, 1);
   g_signal_connect (stream, "error", G_CALLBACK (on_error), NULL);
@@ -183,6 +216,13 @@ exercise (const gchar *path, gboolean audio, Mode mode)
       assert_close (a.first, v.first);
       assert_close (a.last, v.last);
     }
+  if (a.tone)
+    {
+      g_assert_cmpuint (a.frames, >=, 120000);
+      g_test_message ("Expected %u Hz, measured %.1f Hz", a.tone, a.cycles / 2.0);
+      g_assert_cmpuint (a.cycles, >=, 2 * a.tone - 6);
+      g_assert_cmpuint (a.cycles, <=, 2 * a.tone + 6);
+    }
   if (nd_file_info_is_image (info))
     assert_close (v.last - v.first, GST_SECOND);
   if (resume_at)
@@ -211,6 +251,19 @@ synthetic (gconstpointer data)
   exercise (path, TRUE, mode);
   g_unlink (path);
   g_rmdir (dir);
+}
+
+static void
+second_track (void)
+{
+  const gchar *dir = g_getenv ("GND_MEDIA_FIXTURES");
+  if (!dir)
+    {
+      g_test_skip ("GND_MEDIA_FIXTURES unavailable");
+      return;
+    }
+  g_autofree gchar *path = g_build_filename (dir, "deux pistes.mkv", NULL);
+  exercise (path, TRUE, SECOND_TRACK);
 }
 
 static void
@@ -243,6 +296,7 @@ main (int argc, char **argv)
   g_test_add_data_func ("/stream/png", "mire.png", fixture);
   g_test_add_data_func ("/stream/mp4", "mire été.mp4", fixture);
   g_test_add_data_func ("/stream/silent", "muet.mp4", fixture);
+  g_test_add_func ("/stream/mkv-second", second_track);
   g_test_add_data_func ("/stream/mkv", "deux pistes.mkv", fixture);
   g_test_add_data_func ("/stream/webm", "test.webm", fixture);
   return g_test_run ();
