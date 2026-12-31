@@ -51,6 +51,14 @@
 #include "nd-wfd-mice-provider.h"
 #endif
 
+typedef enum
+{
+  P2P_IDLE,
+  P2P_ASSOCIATION,
+  P2P_IP,
+  P2P_RTSP
+} P2pStage;
+
 struct _NdWindow
 {
   AdwApplicationWindow   parent_instance;
@@ -131,7 +139,7 @@ struct _NdWindow
   GtkLabel        *stream_diagnostics;
   guint            diagnostic_timer;
   guint            transport_timeout;
-  guint            p2p_stage;
+  P2pStage         p2p_stage;
   GtkLabel        *p2p_report;
   gint64           p2p_started;
   gint64           p2p_expires;
@@ -383,10 +391,12 @@ connection_error_detail (NdSink *sink)
       _("The P2P-WiFi-Display zone is missing. Ask the administrator to check the Wi-Fi Direct configuration.");
   if (g_strcmp0 (reason, "activation-denied") == 0)
     return _("NetworkManager denied Wi-Fi Direct activation. Check your network permissions and try again.");
+  if (g_strcmp0 (reason, "supplicant-timeout") == 0)
+    return _("NetworkManager reported a Wi-Fi Direct supplicant timeout. Reopen display mirroring and refresh the receiver list.");
   if (g_strcmp0 (reason, "config-failed") == 0)
     return _("Wi-Fi Direct setup stopped before IP configuration. On Fire TV, reopen display mirroring, refresh the list and try again.");
   if (g_strcmp0 (reason, "ip-failed") == 0)
-    return _("Wi-Fi Direct IP configuration failed. Reopen display mirroring and check the NetworkManager connection details.");
+    return _("NetworkManager reported an IP configuration failure. Reopen display mirroring and check the connection details.");
   if (g_strcmp0 (reason, "server") == 0)
     return _("The Miracast server could not start. Close other screen sharing sessions and try again.");
   if (g_strcmp0 (reason, "disconnected") == 0)
@@ -422,9 +432,11 @@ pairing_phase (NdSink *sink)
 static const gchar *
 p2p_timeout_reason (NdWindow *self)
 {
-  return self->p2p_stage == 2 ?
-    _("The receiver did not start Miracast playback in time. Reopen screen mirroring on the receiver and try again.") :
-    _("Wi-Fi Direct connection timed out. On Fire TV, keep display mirroring open. Refresh the list and select the receiver again.");
+  if (self->p2p_stage == P2P_RTSP)
+    return _("Local RTSP deadline reached. Reopen display mirroring on the receiver and try again.");
+  if (self->p2p_stage == P2P_IP)
+    return _("Local IP configuration deadline reached. Check the Wi-Fi Direct connection in NetworkManager.");
+  return _("Wi-Fi Direct connection timed out. Local pairing deadline reached. On Fire TV, keep display mirroring open and refresh the list.");
 }
 
 /* Only local, translated messages and elapsed time. No device names,
@@ -746,15 +758,22 @@ static gboolean transport_timed_out (gpointer data);
 static void
 update_p2p_deadline (NdWindow *self, NdSink *sink, NdSinkState state, guint64 generation)
 {
-  guint stage;
+  P2pStage stage;
+  if (self->p2p_playing)
+    return;
   if (state == ND_SINK_STATE_WAIT_P2P)
     {
       g_autofree gchar *phase = NULL;
       g_object_get (sink, "p2p-phase", &phase, NULL);
-      stage = g_strcmp0 (phase, "activated") == 0 ? 2 : 1;
+      if (g_strcmp0 (phase, "activated") == 0)
+        stage = P2P_RTSP;
+      else if (g_strcmp0 (phase, "ip-config") == 0 || g_strcmp0 (phase, "ip-check") == 0)
+        stage = P2P_IP;
+      else
+        stage = P2P_ASSOCIATION;
     }
   else if (state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
-    stage = 2;
+    stage = P2P_RTSP;
   else
     return;
   if (stage <= self->p2p_stage)
@@ -767,7 +786,7 @@ update_p2p_deadline (NdWindow *self, NdSink *sink, NdSinkState state, guint64 ge
 #ifdef ND_TEST_CONNECT_MS
   guint delay = ND_TEST_CONNECT_MS;
 #else
-  guint delay = stage == 1 ? 45000 : 15000;
+  guint delay = stage == P2P_ASSOCIATION ? 75000 : stage == P2P_IP ? 45000 : 15000;
 #endif
   self->p2p_expires = g_get_monotonic_time () + (gint64) delay * 1000;
   self->transport_timeout = g_timeout_add_full (G_PRIORITY_DEFAULT, delay, transport_timed_out,
@@ -792,14 +811,12 @@ transport_timed_out (gpointer data)
       state == ND_SINK_STATE_DISCONNECTED)
     return G_SOURCE_REMOVE;
 
-  if (self->p2p_stage == 1)
-    {
-      update_p2p_deadline (self, self->stream_sink, state, ((CastRequest *) data)->generation);
-      if (self->p2p_stage == 2)
-        return G_SOURCE_REMOVE;
-    }
   if (self->p2p_started)
     {
+      /* A newer phase may have arrived before its GTK notification. */
+      update_p2p_deadline (self, self->stream_sink, state, ((CastRequest *) data)->generation);
+      if (self->transport_timeout)
+        return G_SOURCE_REMOVE;
       record_p2p_result (self, p2p_timeout_reason (self));
       stop_cast (self);
       return G_SOURCE_REMOVE;
@@ -811,13 +828,11 @@ transport_timed_out (gpointer data)
     reason = _("The firewall check timed out. Ask an administrator to check firewalld and the system bus. No settings were changed.");
   else if (!transport_is_p2p (self->stream_sink))
     reason = _("Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer.");
-  else if (self->p2p_stage == 2 || state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
+  else if (state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
     reason = _("The receiver did not start Miracast playback in time. Reopen screen mirroring on the receiver and try again.");
   else
     reason = _("Wi-Fi Direct connection timed out. On Fire TV, keep display mirroring open. Refresh the list and select the receiver again.");
   g_autoptr(GString) message = g_string_new (reason);
-  if (self->p2p_stage)
-    g_string_append_printf (message, "\n\n%s", gtk_label_get_text (self->connect_state_label));
   if (self->diagnostic_timer)
     g_string_append_printf (message, "\n\n%s", gtk_label_get_text (self->connect_diagnostics));
   if (self->file_stream)
@@ -877,9 +892,9 @@ start_transport (NdWindow *self, guint64 generation)
 #ifdef ND_TEST_CONNECT_MS
   guint deadline_ms = self->file_stream ? 0 : ND_TEST_CONNECT_MS;
 #else
-  guint deadline_ms = self->capture ? (transport_is_p2p (sink) ? 45000 : 15000) : 0;
+  guint deadline_ms = self->capture && !transport_is_p2p (sink) ? 15000 : 0;
 #endif
-  self->p2p_stage = 0;
+  self->p2p_stage = P2P_IDLE;
   gboolean phased = g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "p2p-phase") != NULL;
   if (deadline_ms && !phased)
     self->transport_timeout = g_timeout_add_full (G_PRIORITY_DEFAULT, deadline_ms,

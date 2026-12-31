@@ -682,8 +682,8 @@ msgstr "NetworkManager a refusé l’activation de Wi-Fi Direct. Vérifiez vos a
 msgid "Wi-Fi Direct setup stopped before IP configuration. On Fire TV, reopen display mirroring, refresh the list and try again."
 msgstr "La configuration Wi-Fi Direct s’est arrêtée avant l’attribution d’une adresse IP. Sur Fire TV, rouvrez la duplication d’affichage, actualisez la liste et réessayez."
 
-msgid "Wi-Fi Direct IP configuration failed. Reopen display mirroring and check the NetworkManager connection details."
-msgstr "La configuration IP de Wi-Fi Direct a échoué. Rouvrez la duplication d’affichage et vérifiez les détails de la connexion dans NetworkManager."
+msgid "NetworkManager reported an IP configuration failure. Reopen display mirroring and check the connection details."
+msgstr "NetworkManager signale un échec de configuration IP. Rouvrez la duplication d’affichage et vérifiez les détails de la connexion."
 
 msgid "Waiting for network authorization…"
 msgstr "En attente de l’autorisation réseau…"
@@ -709,8 +709,8 @@ msgstr "En attente de la connexion RTSP…"
 msgid "Negotiating Miracast playback…"
 msgstr "Négociation de la lecture Miracast…"
 
-msgid "If prompted, check the network authorization request. On Fire TV, keep display mirroring open. Allow up to 45 seconds for pairing and 15 seconds for playback to start. You can cancel at any time."
-msgstr "Vérifiez toute demande d’autorisation réseau. Sur Fire TV, laissez la duplication d’affichage ouverte. Comptez jusqu’à 45 secondes pour l’appairage puis 15 secondes pour le démarrage de la lecture. Vous pouvez annuler à tout moment."
+msgid "If prompted, check the network authorization request. On Fire TV, keep display mirroring open. Allow up to 75 seconds for discovery and pairing, 45 seconds for IP configuration and 15 seconds for RTSP playback to start. You can cancel at any time."
+msgstr "Vérifiez toute demande d’autorisation réseau. Sur Fire TV, laissez la duplication d’affichage ouverte. Comptez jusqu’à 75 secondes pour la découverte et l’appairage, 45 secondes pour la configuration IP et 15 secondes pour le démarrage de la lecture RTSP. Vous pouvez annuler à tout moment."
 
 msgid "Economy · 720p"
 msgstr "Économie · 720p"
@@ -759,3 +759,15 @@ msgstr "En attente du récepteur…"
 
 msgid "The receiver did not confirm the playback command. Try again."
 msgstr "Le récepteur n’a pas confirmé la commande de lecture. Réessayez."
+
+msgid "NetworkManager reported a Wi-Fi Direct supplicant timeout. Reopen display mirroring and refresh the receiver list."
+msgstr "NetworkManager signale que le délai du service d’authentification Wi-Fi Direct a expiré. Rouvrez la duplication d’affichage et actualisez la liste des récepteurs."
+
+msgid "Local RTSP deadline reached. Reopen display mirroring on the receiver and try again."
+msgstr "Le délai local de démarrage RTSP a expiré. Rouvrez la duplication d’affichage sur le récepteur et réessayez."
+
+msgid "Local IP configuration deadline reached. Check the Wi-Fi Direct connection in NetworkManager."
+msgstr "Le délai local de configuration IP a expiré. Vérifiez la connexion Wi-Fi Direct dans NetworkManager."
+
+msgid "Wi-Fi Direct connection timed out. Local pairing deadline reached. On Fire TV, keep display mirroring open and refresh the list."
+msgstr "Le délai local de découverte et d’appairage Wi-Fi Direct a expiré. Sur Fire TV, laissez la duplication d’affichage ouverte et actualisez la liste."
