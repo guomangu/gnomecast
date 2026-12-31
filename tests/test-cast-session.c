@@ -1,0 +1,176 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <gst/gst.h>
+#include "nd-capture-policy.h"
+#include "nd-cast-session.h"
+
+typedef struct {
+  GObject parent;
+  NdSink *effective;
+  NdCastSession *interrupt;
+  guint starts, stops, video, audio;
+} TestSink;
+typedef GObjectClass TestSinkClass;
+
+static NdSink *
+start_stream (NdSink *sink)
+{
+  TestSink *self = (TestSink *) sink;
+  self->starts++;
+  if (self->interrupt)
+    nd_cast_session_stop (self->interrupt);
+  return g_object_ref (self->effective);
+}
+
+static void
+stop_stream (NdSink *sink)
+{
+  ((TestSink *) sink)->stops++;
+}
+
+static void
+sink_iface_init (NdSinkIface *iface)
+{
+  iface->start_stream = start_stream;
+  iface->stop_stream = stop_stream;
+}
+
+G_DEFINE_TYPE_WITH_CODE (TestSink, test_sink, G_TYPE_OBJECT,
+                         G_IMPLEMENT_INTERFACE (ND_TYPE_SINK, sink_iface_init))
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (TestSink, g_object_unref)
+
+static void
+get_property (GObject *object, guint id, GValue *value, GParamSpec *spec)
+{
+  (void) object;
+  (void) id;
+  g_param_value_set_default (spec, value);
+}
+
+static void
+test_sink_class_init (TestSinkClass *klass)
+{
+  gpointer iface = g_type_default_interface_ref (ND_TYPE_SINK);
+  guint count;
+  g_autofree GParamSpec **props = g_object_interface_list_properties (iface, &count);
+
+  klass->get_property = get_property;
+  for (guint i = 0; i < count; i++)
+    g_object_class_override_property (klass, i + 1, props[i]->name);
+  g_type_default_interface_unref (iface);
+}
+
+static void
+test_sink_init (TestSink *self)
+{
+  self->effective = ND_SINK (self);
+}
+
+static GstElement *
+video (TestSink *owner, NdSink *sender)
+{
+  g_assert_true (sender == owner->effective);
+  owner->video++;
+  return NULL;
+}
+
+static GstElement *
+audio (TestSink *owner, NdSink *sender)
+{
+  g_assert_true (sender == owner->effective);
+  owner->audio++;
+  return NULL;
+}
+
+static void
+emit_sources (TestSink *sink)
+{
+  GstElement *result = NULL;
+  g_signal_emit_by_name (sink, "create-source", &result);
+  g_signal_emit_by_name (sink, "create-audio-source", &result);
+}
+
+static void
+test_restart (void)
+{
+  g_autoptr(TestSink) route = g_object_new (test_sink_get_type (), NULL);
+  g_autoptr(TestSink) actual = g_object_new (test_sink_get_type (), NULL);
+  g_autoptr(NdCastSession) session = nd_cast_session_new ();
+  g_autoptr(NdSourceSpec) desktop = nd_source_spec_new_desktop ();
+  g_autoptr(GFile) file = g_file_new_for_uri ("sftp://example.invalid/movie.mp4");
+  g_autoptr(NdSourceSpec) remote = nd_source_spec_new_file (file);
+  guint64 previous = 0;
+
+  route->effective = ND_SINK (actual);
+  g_assert_cmpint (nd_source_spec_get_kind (remote), ==, ND_SOURCE_FILE);
+  g_assert_true (g_file_equal (file, nd_source_spec_get_file (remote)));
+  for (guint i = 1; i <= 2; i++)
+    {
+      NdSourceSpec *source = i == 1 ? desktop : remote;
+      guint64 gen = nd_cast_session_begin (session, ND_SINK (route), source);
+      g_autoptr(GCancellable) cancel = g_object_ref (nd_cast_session_get_cancellable (session));
+
+      g_assert_true (nd_cast_session_is_current (session, gen));
+      g_assert_true (nd_cast_session_get_source (session) == source);
+      g_assert_true (g_uuid_string_is_valid (nd_cast_session_get_uuid (session)));
+      g_assert_false (g_cancellable_is_cancelled (cancel));
+      g_assert_null (nd_cast_session_start (session, previous, NULL, NULL, NULL));
+      g_assert_true (nd_cast_session_start (session, gen, G_CALLBACK (video),
+                                            G_CALLBACK (audio), G_OBJECT (route)) == ND_SINK (actual));
+      g_assert_true (nd_cast_session_get_sink (session) == ND_SINK (actual));
+      g_assert_cmpuint (route->starts, ==, i);
+      emit_sources (route);
+      emit_sources (actual);
+      g_assert_cmpuint (route->video, ==, i);
+      g_assert_cmpuint (route->audio, ==, i);
+      nd_cast_session_stop (session);
+      nd_cast_session_stop (session);
+      g_assert_true (g_cancellable_is_cancelled (cancel));
+      g_assert_false (nd_cast_session_is_current (session, gen));
+      g_assert_null (nd_cast_session_get_sink (session));
+      g_assert_cmpuint (actual->stops, ==, i);
+      g_assert_cmpuint (route->stops, ==, 0);
+      emit_sources (actual);
+      g_assert_cmpuint (route->video, ==, i);
+      g_assert_cmpuint (route->audio, ==, i);
+      previous = gen;
+    }
+}
+
+static void
+test_interrupt (void)
+{
+  g_autoptr(TestSink) route = g_object_new (test_sink_get_type (), NULL);
+  g_autoptr(NdCastSession) session = nd_cast_session_new ();
+  g_autoptr(NdSourceSpec) source = nd_source_spec_new_pattern ();
+  guint64 gen = nd_cast_session_begin (session, ND_SINK (route), source);
+
+  route->interrupt = session;
+  g_assert_null (nd_cast_session_start (session, gen, NULL, NULL, NULL));
+  g_assert_false (nd_cast_session_is_current (session, gen));
+  g_assert_cmpuint (route->stops, ==, 1);
+}
+
+static void
+test_portal (void)
+{
+  g_autoptr(GError) denied = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "denied");
+  g_autoptr(GError) cancel = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_CANCELLED, "cancelled");
+  g_autoptr(GError) missing = g_error_new_literal (G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN, "missing");
+
+  g_assert_false (nd_capture_can_fallback_x11 ("x11", denied));
+  g_assert_false (nd_capture_can_fallback_x11 ("x11", cancel));
+  g_assert_true (nd_capture_can_fallback_x11 ("x11", missing));
+  g_assert_false (nd_capture_can_fallback_x11 ("wayland", missing));
+  g_assert_false (nd_capture_can_fallback_x11 (NULL, missing));
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  gst_init (&argc, &argv);
+  g_test_add_func ("/cast/restart", test_restart);
+  g_test_add_func ("/cast/interrupt", test_interrupt);
+  g_test_add_func ("/cast/portal", test_portal);
+  return g_test_run ();
+}
