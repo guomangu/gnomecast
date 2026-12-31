@@ -25,13 +25,16 @@ import (
 )
 
 func main() {
+	desktop := flag.Bool("ipc-desktop", false, "single portal-authorized desktop session on fd 3")
 	ipc := flag.Bool("ipc", false, "JSONL session protocol")
 	device := flag.String("device", "", "loopback renderer description URL")
 	file := flag.String("file", "", "local media file")
 	flag.Parse()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var err error
-	if *ipc {
+	if *desktop {
+		err = serveDesktopIPC(ctx, os.Stdin, os.Stdout, 3)
+	} else if *ipc {
 		err = serveIPC(ctx, os.Stdin, os.Stdout)
 	} else {
 		r := request{Route: route{Protocol: "dlna", Location: *device, Interface: "lo"}}
@@ -154,8 +157,7 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("expected a regular file")
 	}
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+
 	mediaType := mime.TypeByExtension(filepath.Ext(filename))
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
@@ -183,6 +185,12 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 	if r.Route.Protocol != "dlna" {
 		return playRemote(ctx, r, mediaURL, mediaType, playing, askPIN, keys)
 	}
+	return playDLNA(ctx, r, peer, local, mediaURL, mediaType, playing, done, func() { server.Close() })
+}
+
+func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType string, playing chan<- struct{}, done <-chan error, closeHTTP func()) (result error) {
+	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	control, err := controlURL(startup, r.Route.Location, peer, local)
 	if err != nil {
 		return err
@@ -190,14 +198,14 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 	tv := soapcalls.TVPayload{
 		ControlURL: control, PinnedIP: peer,
 		MediaURL:  mediaURL,
-		MediaType: mediaType, Seekable: true, LogOutput: io.Discard,
+		MediaType: mediaType, Seekable: r.Source.Kind != "desktop", LogOutput: io.Discard,
 	}
 	natural := false
 	if tv.SetAVTransportURIContext(startup) != nil {
 		return errors.New("SetAVTransportURI failed")
 	}
 	defer func() {
-		server.Close()
+		closeHTTP()
 		if natural {
 			return
 		}

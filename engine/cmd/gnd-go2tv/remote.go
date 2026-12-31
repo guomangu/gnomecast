@@ -136,7 +136,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		if err = c.ConnectContext(setup); err != nil {
 			return err
 		}
-		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{MediaURL: mediaURL, ContentType: mime}); err != nil {
+		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{MediaURL: mediaURL, ContentType: mime, Live: r.Source.Kind == "desktop"}); err != nil {
 			return err
 		}
 		shutdown := sync.OnceFunc(func() { c.StopAndClose(time.Second) })
@@ -175,7 +175,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		if err != nil {
 			return err
 		}
-		req := airplaycast.LoadRequest{URL: mediaURL, SubtitleTrack: -1, Image: strings.HasPrefix(mime, "image/")}
+		req := airplaycast.LoadRequest{URL: mediaURL, Live: r.Source.Kind == "desktop", SubtitleTrack: -1, Image: strings.HasPrefix(mime, "image/")}
 		if rt.AudioOnly {
 			req.PCM = func(p context.Context, start time.Duration) (io.ReadCloser, error) {
 				if p.Err() != nil {
