@@ -59,35 +59,35 @@ func dlnaHTTPClient(local string) *http.Client {
 	}
 }
 
-func controlURL(ctx context.Context, device, peer, local string) (string, error) {
+func controlURL(ctx context.Context, device, peer, local string) (string, string, error) {
 	u, err := url.Parse(device)
 	if err != nil || u.Scheme != "http" || u.Hostname() != peer || u.User != nil {
-		return "", errRoute
+		return "", "", errRoute
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, device, nil)
 	if err != nil {
-		return "", errors.New("invalid description URL")
+		return "", "", errors.New("invalid description URL")
 	}
 	client := dlnaHTTPClient(local)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("description unavailable")
+		return "", "", errors.New("description unavailable")
 	}
 	defer resp.Body.Close()
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if resp.StatusCode != 200 || err != nil || len(data) > limit {
-		return "", errors.New("invalid description response")
+		return "", "", errors.New("invalid description response")
 	}
 	renderer, err := soapcalls.ParseDMRFromXML(data, u)
 	if err != nil {
-		return "", errors.New("missing AVTransport service")
+		return "", "", errors.New("missing AVTransport service")
 	}
 	endpoint, err := url.Parse(renderer.AvtransportControlURL)
 	if err != nil || endpoint.Scheme != u.Scheme || endpoint.Host != u.Host || endpoint.User != nil {
-		return "", errors.New("invalid control origin")
+		return "", "", errors.New("invalid control origin")
 	}
-	return endpoint.String(), nil
+	return endpoint.String(), renderingURL(u, renderer.RenderingControlURL), nil
 }
 
 // Refresh the deadline while a large transfer makes progress.
@@ -216,7 +216,7 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 		startup, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	control, err := controlURL(startup, r.Route.Location, peer, local)
+	control, rendering, err := controlURL(startup, r.Route.Location, peer, local)
 	if err != nil {
 		return err
 	}
@@ -284,6 +284,15 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 	if progress {
 		actionClient = dlnaHTTPClient(local)
 	}
+	var mixer *dlnaMixer
+	if controls != nil && wantsMixer(ctx) {
+		mixer = &dlnaMixer{client: dlnaHTTPClient(local), endpoint: rendering, tv: &tv, uri: mediaURL}
+		var initial mixerState
+		initial, replaced = mixer.initial(ctx)
+		if ctx.Err() == nil {
+			reportMixer(ctx, initial)
+		}
+	}
 	var actionState string
 	var actionExpiry time.Time
 	var seekable bool
@@ -304,6 +313,20 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 			}
 			if ctx.Err() != nil || replaced {
 				cmd.Finish(false)
+				continue
+			}
+			if cmd.Mixer != "" {
+				if mixer == nil {
+					cmd.Finish(false)
+					continue
+				}
+				state, ok, changed := mixer.apply(ctx, cmd)
+				replaced = changed
+				if ok && ctx.Err() == nil {
+					cmd.FinishMixer(state)
+				} else {
+					cmd.Finish(false)
+				}
 				continue
 			}
 			if cmd.Seek {
