@@ -15,3 +15,7 @@ Le test pulse-offline force un socket absent et vérifie deux initialisations et
 `meson test -C build go-client --print-errorlogs` lance fake-go.py en sous-processus. Il vérifie notamment la négociation, l’annulation, les files bornées, le délai de réponse et les ruptures du flux. Python 3 est nécessaire. Le scénario DLNA utilise aussi le moteur Go en mode privé et les [exemples JSONL](../protocol/v1/README.md). Il exige une confirmation GetTransportInfo avant l’événement playing et vérifie les arrêts sur EOF, stop et cancel. Un ordre d’arrêt d’une génération obsolète doit être refusé, un arrêt répété doit réussir.
 
 Lorsque go2tv_module est renseigné, go-client-real relie le client GLib au binaire Go construit par Meson. Il vérifie hello, status au repos et la fermeture.
+
+`meson test -C build route --print-errorlogs` couvre les homonymes, retraits, annonces invalides et le rapprochement de Cast à travers un NdMetaSink. Les trames mDNS et SSDP, leurs durées de vie et les fragments contradictoires sont testés par `go test -mod=vendor -race ./cmd/gnd-go2tv` dans le module préparé.
+
+Pour la recette GTK, dans le conteneur UI Fedora avec `--network none`, monter tests/fake-discovery.py en lecture seule à la place de /usr/local/libexec/gnd-go2tv. Lancer la fenêtre sans variable de mire sous Xvfb avec D-Bus privé. À 360 × 480, vérifier deux lignes Salon (DLNA, AirPlay audio seul) et une ligne Bureau (Cast). Cliquer sur Salon doit expliquer l’indisponibilité de la capture et ne pas demander le portail. Ne jamais installer cette fixture sur le poste.
