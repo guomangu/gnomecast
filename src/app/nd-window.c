@@ -150,6 +150,7 @@ struct _NdWindow
   GListStore      *error_sink_list_model;
   GtkRevealer     *error_firewall_zone;
   GtkLabel        *firewall_detail;
+  GtkLabel        *error_diagnostics;
   GtkButton       *error_return;
 };
 
@@ -469,6 +470,23 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
       release_capture (self);
       {
         const gchar *detail = connection_error_detail (sink);
+        if (g_object_get_data (G_OBJECT (sink), "wfd-encoder-error"))
+          {
+            const gchar *advice = _("Miracast could not find a compatible H.264 encoder or progressive video mode. If available, install a GStreamer encoder supporting H.264 High Profile.");
+            if (self->file_stream || self->test_pattern)
+              gtk_label_set_text (self->error_diagnostics, advice);
+            else
+              {
+                const gchar *retry = self->economy ?
+                  _("Uncheck Economy to try Automatic.") :
+                  _("Try Economy to target 720p.");
+                g_autofree gchar *message = g_strdup_printf ("%s\n\n%s", advice, retry);
+                gtk_label_set_text (self->error_diagnostics, message);
+              }
+          }
+        else
+          gtk_label_set_text (self->error_diagnostics,
+                              _("Check the receiver and network interface. For Miracast, enable screen mirroring on the receiver."));
         gtk_revealer_set_reveal_child (self->error_firewall_zone, detail != NULL);
         if (detail)
           gtk_label_set_text (self->firewall_detail, detail);
@@ -1954,6 +1972,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_firewall_zone);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, firewall_detail);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, error_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_return);
 }
 

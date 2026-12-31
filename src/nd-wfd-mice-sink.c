@@ -449,10 +449,13 @@ closed_on_main (GObject *owner, GObject *client)
 
   g_debug ("NdWFDMiceSink: Client closed the connection");
 
+  /* The queued close holds this exact client alive. Copy only the
+   * failure flag, never a pointer owned by the RTSP worker. */
+  gboolean failed = g_object_get_data (client, "wfd-encoder-error") != NULL;
   nd_wfd_mice_sink_sink_stop_stream_int (sink);
-
-  sink->state = ND_SINK_STATE_DISCONNECTED;
-  g_object_notify (G_OBJECT (sink), "state");
+  g_object_set_data (owner, "wfd-encoder-error", failed ? GINT_TO_POINTER (1) : NULL);
+  sink->state = failed ? ND_SINK_STATE_ERROR : ND_SINK_STATE_DISCONNECTED;
+  g_object_notify (owner, "state");
 }
 
 static void
@@ -467,13 +470,15 @@ watch_client (NdWFDMiceSink *sink, WfdClient *client)
 static void
 client_connected_cb (NdWFDMiceSink *sink, WfdClient *client, WfdServer *server)
 {
+  if (sink->server != server || sink->state != ND_SINK_STATE_WAIT_SOCKET)
+    return;
+
   g_debug ("NdWFDMiceSink: Got client connection");
 
   g_signal_handlers_disconnect_by_func (sink->server, client_connected_cb, sink);
+  watch_client (sink, client);
   sink->state = ND_SINK_STATE_WAIT_STREAMING;
   g_object_notify (G_OBJECT (sink), "state");
-
-  watch_client (sink, client);
 }
 
 static GstElement *
@@ -515,6 +520,7 @@ nd_wfd_mice_sink_sink_start_stream (NdSink *sink)
   g_debug ("NdWFDMiceSink: Start Stream");
 
   g_return_val_if_fail (self->state == ND_SINK_STATE_DISCONNECTED, NULL);
+  g_object_set_data (G_OBJECT (sink), "wfd-encoder-error", NULL);
 
   if (self->ip == NULL)
     {
@@ -702,6 +708,7 @@ nd_wfd_mice_sink_sink_stop_stream (NdSink *sink)
 
   nd_wfd_mice_sink_sink_stop_stream_int (self);
 
+  g_object_set_data (G_OBJECT (self), "wfd-encoder-error", NULL);
   self->state = ND_SINK_STATE_DISCONNECTED;
   g_object_notify (G_OBJECT (self), "state");
 }
