@@ -51,3 +51,5 @@ de chaîne. Récréer le module si les sources changent. Meson installe
 `scripts/check-file-rtsp.sh HEAD` crée un WebM VP8/Vorbis synthétique de neuf secondes avec FFmpeg (libvpx et libvorbis), puis teste la source fichier GTK dans le même environnement RTSP isolé. Le port 7236 doit se fermer spontanément, le lecteur doit terminer et la fenêtre rester active. ffprobe vérifie les pistes H.264/AAC et leurs durées, puis FFmpeg décode le flux reçu. Un second argument facultatif désigne un binaire natif déjà compilé compatible avec l’image media, dont la révision reste à vérifier séparément. Ce test ne négocie pas de session Wi-Fi Direct.
 
 Après préparation de vendor, `python3 scripts/bind-portal.py /module` adapte la [capture Linux](../engine/portal/README.md) dans ce module temporaire. Lancer cette commande à nouveau après chaque régénération de vendor.
+
+`scripts/check-desktop-ui.sh /chemin/build/src/gnome-network-displays` utilise un binaire au préfixe /usr/local avec Xvfb et deux doublures locales du portail et de l’auxiliaire. Il vérifie le refus sans ouverture de flux et la révocation après transfert du FD 3. La simulation ne lit aucune image du bureau.
