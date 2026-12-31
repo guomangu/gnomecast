@@ -19,9 +19,9 @@ NOTICES = ("license", "licence", "copying", "copyright", "notice", "authors",
 
 def subset(module, dest):
     files = {"go.mod", "go.sum", "vendor/modules.txt", "LICENSE"}
-    fmt = '{{if and (not .Standard) .Dir}}{{json .}}{{end}}'
+    fields = ','.join(('Standard', 'Dir', 'ImportPath', *SOURCES))
     stream = sp.check_output(["go", "list", "-mod=vendor", "-test", "-deps",
-                              "-f", fmt, "./cmd/gnd-go2tv"], cwd=module, text=True)
+                              "-json=" + fields, "./cmd/gnd-go2tv"], cwd=module, text=True)
     decoder = json.JSONDecoder()
     offset = 0
     while offset < len(stream):
@@ -29,6 +29,8 @@ def subset(module, dest):
             offset += 1
             continue
         package, offset = decoder.raw_decode(stream, offset)
+        if package.get("Standard") or not package.get("Dir"):
+            continue
         directory = Path(package["Dir"])
         if not directory.is_relative_to(module):
             # Go may generate the test main in its private cache.
