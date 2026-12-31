@@ -10,8 +10,10 @@ trap 'rm -rf -- "$out"' EXIT
 podman run --rm -i --network none --security-opt label=disable \
   -v "$app:/tmp/gnome-network-displays:ro" \
   -v "$root/tests/fake-file-player.py:/usr/local/libexec/gnd-go2tv:ro" \
+  -v "$root/tests/fake-file-ui.c:/tmp/file-ui.c:ro" \
   -v "$out:/out:rw" "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
+gcc -Wall -Werror -shared -fPIC /tmp/file-ui.c -o /tmp/file-ui.so $(pkg-config --cflags --libs gtk4)
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
@@ -26,7 +28,7 @@ mkdir -p /tmp/conf/gtk-4.0
 printf "[Settings]\ngtk-enable-animations=false\n" >/tmp/conf/gtk-4.0/settings.ini
 dbus-run-session -- bash -es <<'ACTIONS'
 set -eu
-/tmp/gnome-network-displays &
+LD_PRELOAD=/tmp/file-ui.so /tmp/gnome-network-displays &
 app=$!
 trap 'kill "$app" 2>/dev/null || true' EXIT
 window=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --name "Network Displays" |head -1)
@@ -79,11 +81,11 @@ xdotool type --delay 50 1234
 capture typed
 click 310 423
 await_command pair_reply 1
-capture playing
-click 126 155
+# The GTK probe checks the pending label, refusal, pause, resume and
+# priority stop. The second queue run remains entirely automatic.
 await_command stop 1
 capture stopped
-printf '%s\n' hello discover hello start pair_reply stop | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply pause pause resume pause stop | diff - /out/actions
 click 135 465
 await_command start 3
 capture restarted
@@ -91,7 +93,7 @@ sleep 0.6
 click 130 291
 await_command forget 1
 capture forgotten
-printf '%s\n' hello discover hello start pair_reply stop start start forget | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply pause pause resume pause stop start start forget | diff - /out/actions
 xdotool mousemove --window "$window" 451 26 click 1
 timeout 8 tail --pid="$app" -f /dev/null
 wait "$app"

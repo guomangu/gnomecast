@@ -3,6 +3,8 @@
 """Private synthetic receiver for the isolated GTK test. No transport sockets."""
 import json
 import sys
+import time
+from pathlib import Path
 
 
 def emit(**fields):
@@ -11,6 +13,7 @@ def emit(**fields):
 
 paired = False
 starts = 0
+control = 0
 for line in sys.stdin:
     request = json.loads(line)
     op = request["op"]
@@ -39,7 +42,27 @@ for line in sys.stdin:
         assert request["pin"] == "1234"
         paired = True
         emit(event="state", state="playing", seq=3, **session)
+    elif op in ("pause", "resume"):
+        assert op == ("pause", "pause", "resume", "pause")[control]
+        assert all(request[k] == v for k, v in session.items())
+        Path(f"/tmp/accepted-{control}").touch()
+        if control == 3:
+            # Leave the last pause unconfirmed until the priority stop.
+            continue
+        deadline = time.monotonic() + 4
+        while not Path(f"/tmp/observed-{control}").exists():
+            if time.monotonic() >= deadline:
+                sys.exit("Missing pending command feedback")
+            time.sleep(0.02)
+        if control == 0:
+            emit(event="control_failed", seq=4, **session)
+        else:
+            emit(event="state", state="paused" if op == "pause" else "playing",
+                 seq=4 + control, **session)
+        control += 1
     elif op == "stop":
-        emit(event="ended", seq=4, completed=True, **session)
+        assert control == 3 and all(request[k] == v for k, v in session.items())
+        emit(event="state", state="paused", seq=7, **session)
+        emit(event="ended", seq=8, completed=True, **session)
     elif op == "forget":
         paired = False
