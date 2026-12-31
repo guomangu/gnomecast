@@ -16,6 +16,9 @@ def record(action):
         print(action, file=out)
 
 
+protocol = os.getenv("PROTOCOL", "airplay")
+locations = {"cast": "192.0.2.1:8009", "airplay": "192.0.2.1:7000",
+             "dlna": "http://192.0.2.1:8000/description.xml"}
 desktop = sys.argv[1] == "--ipc-desktop"
 if desktop:
     assert os.read(3, 4) == b"test"
@@ -27,9 +30,11 @@ for line in sys.stdin:
         assert not desktop
         record("discover")
         emit(event="device_added", route=dict(device="synthetic", name="Salon",
-             interface="test0", protocol="airplay", audio_only=False, location="192.0.2.1:7000"))
+             interface="test0", protocol=protocol, audio_only=False, location=locations[protocol]))
     elif req["op"] == "start":
-        assert desktop and req["source"] == dict(kind="desktop", node=42, fill=os.getenv("WINDOW_MODE") == "fill")
+        node = 73 if os.getenv("VIRTUAL") else 42
+        assert desktop and req["source"] == dict(kind="desktop", node=node, fill=os.getenv("WINDOW_MODE") == "fill")
+        assert req["route"]["protocol"] == protocol
         assert req["route"]["device"] == "synthetic"
         session = dict(session=req["session"], generation=req["generation"])
         emit(event="state", state="connecting", seq=1, **session)

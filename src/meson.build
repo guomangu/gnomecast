@@ -49,6 +49,7 @@ gnome_nd_common_deps = [
   dependency('gio-2.0', version: '>= 2.50'),
   dependency('gstreamer-1.0', version: '>= 1.14'),
   dependency('gstreamer-pbutils-1.0', version: '>= 1.14'),
+  dependency('gstreamer-video-1.0'),
   dependency('gstreamer-plugins-base-1.0'),
   dependency('gstreamer-rtsp-server-1.0'),
   dependency('gtk4', version: '>= 4.13.0'),
@@ -273,7 +274,7 @@ test('cc-http', executable('test-cc-http',
 test('capture-source', executable('test-capture-source',
   '../tests/test-capture-source.c', 'nd-capture-source.c',
   include_directories: include_directories('.'),
-  dependencies: [dependency('gio-2.0'), dependency('gstreamer-base-1.0')],
+  dependencies: [dependency('gio-2.0'), dependency('gstreamer-video-1.0')],
   build_by_default: false),
   env: ['G_DEBUG=fatal-criticals'])
 

@@ -28,11 +28,19 @@ xdp_portal_create_screencast_session (XdpPortal *portal, XdpOutputType outputs,
                                       XdpPersistMode persist, const char *token,
                                       GCancellable *cancel, GAsyncReadyCallback cb, gpointer data)
 {
-  g_assert_cmpint (outputs, ==, XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW |
-                   (g_getenv ("NATIVE_RETRY") ? XDP_OUTPUT_VIRTUAL : 0));
+  g_assert_cmpint (outputs, ==, XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL);
+  g_assert_cmpint (flags, ==, XDP_SCREENCAST_FLAG_NONE);
+  g_assert_cmpint (persist, ==, XDP_PERSIST_MODE_NONE);
+  g_assert_null (token);
   attempt++;
   record ("create");
   g_autoptr (GTask) task = g_task_new (portal, cancel, cb, data);
+  if (g_getenv ("NATIVE_RETRY") && attempt == 5)
+    {
+      record ("unavailable");
+      g_task_return_new_error (task, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN, "No portal");
+      return;
+    }
   /* Uninitialized libportal internals cannot run real finalizers. */
   XdpSession *session = g_object_new (XDP_TYPE_SESSION, NULL);
   g_task_return_pointer (task, g_object_ref (session), g_object_unref);
@@ -68,6 +76,7 @@ GVariant *
 xdp_session_get_streams (XdpSession *session)
 {
   GVariant *v = g_variant_ref_sink (g_variant_parse (G_VARIANT_TYPE ("a(ua{sv})"),
+                                                   g_getenv ("VIRTUAL") ? "[(73, {'source_type': <uint32 4>})]" :
                                                    g_getenv ("WINDOW_MODE") ? "[(42, {'source_type': <uint32 2>})]" :
                                                    g_getenv ("NATIVE_RETRY") && attempt == 2 ?
                                                    "[(42, {}), (43, {})]" : "[(42, {})]", NULL, NULL, NULL));
@@ -176,7 +185,9 @@ inspect_diagnostics (GtkWidget *widget)
               !strstr (text, phases[step]))
             return;
           g_assert_nonnull (strstr (text, "Go2TV"));
-          g_assert_nonnull (strstr (text, "AirPlay"));
+          const char *protocol = g_getenv ("PROTOCOL");
+          g_assert_nonnull (strstr (text, g_strcmp0 (protocol, "cast") == 0 ? "Google Cast" :
+                                   g_strcmp0 (protocol, "dlna") == 0 ? "DLNA" : "AirPlay"));
           g_assert_nonnull (strstr (text, "test0"));
           g_assert_nonnull (strstr (text, "Local port 45678"));
           g_assert_cmpint (strstr (text, "Playback confirmed") != NULL, ==, step > 0);
