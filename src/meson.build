@@ -142,6 +142,7 @@ gnome_nd_stream_deps += gnome_nd_common_deps
 gnome_nd_app_sources = [
   'app/nd-file-player.c',
   'nd-file-info.c',
+  'nd-file-stream.c',
   'nd-route.c',
   'nd-go-client.c',
   'nd-source-spec.c',
@@ -163,6 +164,8 @@ gnome_nd_app_sources += gnome_nd_common_sources
 
 gnome_nd_app_deps = []
 gnome_nd_app_deps += gnome_nd_common_deps
+file_bridge_dep = dependency('gstreamer-app-1.0', version: '>= 1.20')
+gnome_nd_app_deps += file_bridge_dep
 
 if build_daemon
   executable('gnome-network-displays-daemon',
