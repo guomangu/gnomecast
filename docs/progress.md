@@ -211,3 +211,11 @@ Trois essais successifs par mode avec alternance de l’ordre et une mire 1080p3
 | AirPlay 1, fenêtre entière | 1,46 / 145,7 | 0,85 / 111,6 |
 
 Le premier prototype 720p avec deux filtres de mise à l’échelle utilisait 2,43 à 2,69 cœurs. Les mesures finales utilisent un redimensionnement bilinéaire unique. La première mire Cast avait planté après déconnexion du récepteur. Les 18 essais retenus isolent ses tampons et contrôlent sa sortie. La charge de fond du poste peut varier. Aucune mesure de batterie ou de latence sur un téléviseur.
+
+## Profils H.264 et appairage
+
+À 4c1aa53, quatre tests ciblés passent sur chaque Fedora. Le lecteur WFD simulé obtient 228 images 720p et 356 paquets AAC en High sur Fedora 44 et en Constrained Baseline sur Fedora 45. Un profil entrelacé seul est refusé. Le repli logiciel précède la capture. Une panne après le démarrage reste à traiter.
+
+Sur le poste, vainfo 2.23.0 extrait du RPM Fedora signé, pilote Intel iHD 26.1.5. Les encodeurs vah264enc, x264enc et openh264enc ont chacun fourni 60 images 720p décodées par profil High et Constrained Baseline. Les six encodeurs du script check-encoders.py ont fourni 60 images 1080p et 15 images UHD chacun. Ces mires ne valident pas la diffusion 4K en direct.
+
+Avec la préversion 12, un Fire Stick reste sans réaction lors de la duplication et NetworkManager quitte la configuration après 45 s avant IPv4. La négociation vidéo simulée ne couvre pas cette phase radio.
