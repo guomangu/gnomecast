@@ -98,6 +98,35 @@ def encoders():
     return active
 
 
+def flashes():
+    import gi
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+    Gst.init(None)
+    pipeline = Gst.parse_launch(
+        "videotestsrc name=ball is-live=true pattern=ball background-color=0xff306080 ! "
+        "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1 ! "
+        "pipewiresink mode=provide stream-properties=props,node.name=GnomecastTest,"
+        "node.always-process=true,media.class=Video/Source")
+    ball = pipeline.get_by_name("ball")
+    def inject(pad, info):
+        if Path("/tmp/flash").exists():
+            pos = info.get_buffer().offset % 30
+            if pos == 12:
+                ball.set_property("background-color", 0xff000000)
+                ball.set_property("pattern", 2)  # black
+                with open("/tmp/injected", "a") as log:
+                    print(pos, file=log)
+            elif pos == 14 and os.environ["GND_TEST_END"] != "flash-long":
+                ball.set_property("background-color", 0xff306080)
+                ball.set_property("pattern", 18)  # moving ball
+        return Gst.PadProbeReturn.OK
+    ball.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, inject)
+    pipeline.set_state(Gst.State.PLAYING)
+    pipeline.get_bus().timed_pop_filtered(Gst.CLOCK_TIME_NONE, Gst.MessageType.ERROR)
+    raise RuntimeError("test pattern failed")
+
+
 def run():
     if (os.getenv("PIPEWIRE_RUNTIME_DIR") != "/tmp/runtime" or
             Path("/tmp/runtime/pipewire-0").exists() or not Path("/renderer.py").is_file()):
@@ -130,10 +159,12 @@ def run():
     dimensions = {"portrait": (608, 1080), "wide": (1280, 360)}
     size_px = (640, 360) if fill else dimensions.get(transport, (640, 360))
     padding = ["videobox", *edges, "!"] if fill or transport in borders else []
-    generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
+    command = ["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
-              "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"])
+              "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"]
+    flash = mode in ("flash", "flash-screen", "flash-long")
+    generator = sp.Popen(["python3", "/test.py", "flashes"] if flash else command)
     video = wait_until(lambda: node("GnomecastTest"))
     with socket.socket(socket.AF_UNIX) as grant:
         grant.connect("/tmp/runtime/pipewire-0")
@@ -157,7 +188,7 @@ def run():
     send(op="hello", id="1", features=["desktop"])
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
-    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=audio, **({"fill": True} if fill else {})),
+    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=audio, **({"window": True} if mode in ("flash", "flash-long") else {}), **({"fill": True} if fill else {})),
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
          if transport == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
@@ -227,7 +258,18 @@ def run():
         reader.request("GET", source.path)
         reply = reader.getresponse()
         assert reply.status == 200
-        if mode == "suspend":
+        if flash:
+            chunks = []
+            start = time.monotonic()
+            while time.monotonic() - start < 6:
+                if time.monotonic() - start > 1:
+                    Path("/tmp/flash").touch()
+                chunk = reply.read(188 * 20)
+                assert chunk
+                chunks.append(chunk)
+            assert len(Path("/tmp/injected").read_text().splitlines()) >= 3
+            data = b"".join(chunks)
+        elif mode == "suspend":
             chunks = []
             start = time.monotonic()
             for sig, seconds in [(None, 3), (signal.SIGSTOP, 6), (signal.SIGCONT, 10)]:
@@ -267,12 +309,25 @@ def run():
     if not hls:
         data = complete_sample(data, audio)
     verify(data, audio, size_px=size_px)
-    if fill or mode == "suspend":
+    if fill or mode == "suspend" or flash:
         pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
             "-pix_fmt", "gray", "-f", "rawvideo", "-"], input=data, timeout=12)
         size = 64 * 36
         images = [pixels[i:i+size] for i in range(0, len(pixels), size)]
-        assert all(min(frame) > 35 for frame in images), "black image or border"
+        if flash:
+            black = sum(max(frame) < 10 for frame in images)
+            print("black frames", black, "of", len(images))
+            assert len(images) > 100
+            if mode == "flash-long":
+                assert black > 60 and all(max(f) < 10 for f in images[-30:])
+            else:
+                assert len(set(images[-30:])) > 5
+                if mode == "flash-screen":
+                    assert black >= 2
+                else:
+                    assert black == 0
+        else:
+            assert all(min(frame) > 35 for frame in images), "black image or border"
         if mode == "suspend":
             spots = [max(range(size), key=frame.__getitem__) for frame in images]
             assert len(spots) > 180 and len(set(spots[-30:])) > 5, "motion did not resume"
@@ -282,4 +337,8 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    import sys
+    if sys.argv[1:] == ["flashes"] and os.getenv("PIPEWIRE_RUNTIME_DIR") == "/tmp/runtime":
+        flashes()
+    else:
+        run()
