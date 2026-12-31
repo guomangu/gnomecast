@@ -22,3 +22,4 @@ SIM-libopenh264-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,l
 SIM-vah264enc-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,vah264enc,H.264,3840x2160,30,,,,,,109.8,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
 SIM-x264enc-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,x264enc,H.264,3840x2160,30,,,,,,2135.2,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
 SIM-openh264enc-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,openh264enc,H.264,3840x2160,30,,,,,,201.8,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-B3-PW,43b72fd,d0fcfc5,preview8.fc44,Ultramarine 44,PipeWire isolé,MediaRenderer simulé,,lo,Mire + 440 Hz,DLNA,Go2TV,H.264/AAC,640x360,30,,,,,,,3/3 simulé,scripts/check-pipewire.sh à ba87759,Sans portail GNOME ni lecteur physique

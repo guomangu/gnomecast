@@ -103,3 +103,17 @@ Dans Fedora 44 isolé, tests/check-reuse.py a enchaîné 30 démarrages et arrê
 ## Serveur Google Cast natif après correction
 
 À 67e6f4f, le serveur est limité à l’adresse locale du contrôle et au lecteur de la session, avec un chemin aléatoire de 24 octets. En boucle locale, tests/test-cc-http.c vérifie HEAD, le début du flux WebM, les refus d’une autre adresse et d’un deuxième lecteur, l’arrêt avec requête incomplète, le double arrêt et l’invalidation de l’ancienne URL. L’ancienne séquence de fermeture a déclenché un avertissement fatal au troisième passage. Après arrêt du pipeline avant fermeture du flux, 100 passages réussis sans avertissement ni URL ou jeton repéré dans les logs. Fedora 45 avec démon, 16/16 tests avec moteur et 15/15 sans. La communication reste en clair sur le LAN. Les adresses IPv6 natives et les routes sans index sont refusées. Aucun Chromecast physique ni contrôle réel de certificat testé.
+
+## Préversion 8 au commit 43b72fd
+
+RPM x86_64 locaux non signés. Les images Fedora 44 et 45 passent 16 tests Meson avec l’application seule, 30 répétitions de cc-http, six scénarios DLNA et les 30 cycles de tests/check-reuse.py. Installation, lancement GTK sous Xvfb, réponse du moteur, retrait, mise à jour depuis preview5 et retour arrière réussis sur les deux versions. Sous Fedora 44, mise à jour et retour depuis preview7 vérifiés également. Transaction rpm à blanc réussie sur l’hôte Ultramarine 44. Un essai sur le commit précédent 483e056 avait dépassé le délai du scénario go-client/stubborn sous charge, sans reproduction dans les deux constructions finales. Le délai du moteur est resté inchangé.
+
+| Artefact | SHA-256 |
+|---|---|
+| gnomecast-0.1.0-0.3.preview8.fc44.x86_64.rpm | `209ac1c7e79b9c40423f86734eda3eb021c3631d92ab71ec621ae9a8ffce04d3` |
+| gnomecast-0.1.0-0.3.preview8.fc45.x86_64.rpm | `70c6b48717f3832035bca48ce950738190f030a5d54c6e37b59af97f5b256cea` |
+| gnomecast-43b72fd72db92a5c426c7bb4b32445c935b4a214-sources.tar.xz | `f64d674a2d1bd475a7fa0c49ac3b6c0a4080ea11774d89bab83730a0fad3fb5d` |
+
+Les deux archives de sources sont identiques. Après extraction, le moteur reconstruit avec les mêmes outils est identique octet par octet au moteur avant traitement RPM. Les deux suites Go -race passent dans le module extrait. Les 23 composants recensés comprennent la chaîne Go et le module principal. L’audit de chaque source et licence reste à compléter.
+
+Trois passages de scripts/check-pipewire.sh (ba87759) sur le moteur extrait du RPM fc44 ont reçu un flux MPEG-TS avec vingt images animées H.264 640×360 décodées et une tonalité de 440 Hz décodée depuis AAC. Le socket de session PipeWire vient du serveur isolé, le lecteur DLNA est simulé. La commande Stop, la fin du processus et la fermeture du port sont vérifiées. Ni boîte GNOME réelle, ni sortie sonore physique, ni écran utilisateur, ni Freebox ne participent au test. Les améliorations du portail natif du lot 8c sont postérieures aux deux RPM.
