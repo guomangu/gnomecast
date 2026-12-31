@@ -471,7 +471,7 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
 static void
 prepare_audio (NdWindow *self, guint64 generation)
 {
-  g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new ("GNOME Network Displays",
+  g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new (ND_APPLICATION_NAME,
                                                     (gchar *) nd_cast_session_get_uuid (self->cast));
   /* PulseAudio does not implement cancellation. Finish even obsolete requests
    * so their private module can be unloaded. */
@@ -1175,9 +1175,13 @@ static void
 gnome_nd_window_init (NdWindow *self)
 {
 
-  g_debug ("GNOME Network Displays v%s started", PACKAGE_VERSION);
+  g_debug ("%s v%s started", ND_APPLICATION_NAME, PACKAGE_VERSION);
 
   gtk_widget_init_template (GTK_WIDGET (self));
+#ifdef ND_GNOMECAST_PREVIEW
+  gtk_window_set_title (GTK_WINDOW (self), ND_APPLICATION_NAME);
+  gtk_window_set_icon_name (GTK_WINDOW (self), ND_APPLICATION_ID);
+#endif
 
   self->meta_provider = nd_meta_provider_new ();
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");

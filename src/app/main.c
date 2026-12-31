@@ -60,12 +60,17 @@ main (int   argc,
    * desktop features such as file opening and single-instance applications.
    */
 #if GLIB_CHECK_VERSION (2, 74, 0)
-  app = adw_application_new ("org.gnome.NetworkDisplays", G_APPLICATION_DEFAULT_FLAGS);
+  app = adw_application_new (ND_APPLICATION_ID, G_APPLICATION_DEFAULT_FLAGS);
 #else
-  app = adw_application_new ("org.gnome.NetworkDisplays", G_APPLICATION_FLAGS_NONE);
+  app = adw_application_new (ND_APPLICATION_ID, G_APPLICATION_FLAGS_NONE);
 #endif
 
+#ifdef ND_GNOMECAST_PREVIEW
+  g_set_application_name (ND_APPLICATION_NAME);
+  gtk_window_set_default_icon_name (ND_APPLICATION_ID);
+#else
   g_set_application_name (_("GNOME Network Displays"));
+#endif
 
   /*
    * We connect to the activate signal to create a window when the application

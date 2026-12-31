@@ -22,3 +22,8 @@ option('go2tv_module',
        type: 'string',
        value: '',
        description: 'Absolute path to prepared Go2TV module with vendor (empty disables helper)')
+
+option('gnomecast_preview',
+       type: 'boolean',
+       value: false,
+       description: 'Use the Gnomecast preview GTK identity and translation domain')

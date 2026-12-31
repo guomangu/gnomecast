@@ -11,7 +11,16 @@ icondir = join_paths(datadir, 'icons')
 
 config_h = configuration_data()
 config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
-config_h.set_quoted('GETTEXT_PACKAGE', 'gnome-network-displays')
+if get_option('gnomecast_preview')
+  config_h.set('ND_GNOMECAST_PREVIEW', 1)
+  config_h.set_quoted('ND_APPLICATION_ID', 'org.gnomecast.Preview')
+  config_h.set_quoted('ND_APPLICATION_NAME', 'Gnomecast')
+  config_h.set_quoted('GETTEXT_PACKAGE', 'gnomecast')
+else
+  config_h.set_quoted('ND_APPLICATION_ID', 'org.gnome.NetworkDisplays')
+  config_h.set_quoted('ND_APPLICATION_NAME', 'GNOME Network Displays')
+  config_h.set_quoted('GETTEXT_PACKAGE', 'gnome-network-displays')
+endif
 config_h.set_quoted('LOCALEDIR', join_paths(get_option('prefix'), get_option('localedir')))
 
 helper_dir = join_paths(get_option('prefix'), get_option('libexecdir'))
