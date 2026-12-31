@@ -12,7 +12,7 @@ Le test DLNA vérifie aussi le corps entier, les plages hors limites (416), les 
 
 Le test pulse-offline force un socket absent et vérifie deux initialisations et libérations, sans modifier le serveur utilisateur.
 
-`meson test -C build go-client --print-errorlogs` lance fake-go.py en sous-processus. Il vérifie notamment la négociation, l’annulation, les files bornées, le délai de réponse et les ruptures du flux. Python 3 est nécessaire. Le scénario DLNA utilise aussi le moteur Go en mode privé et les [exemples JSONL](../protocol/v1/README.md). Il exige une confirmation GetTransportInfo avant l’événement playing et vérifie les arrêts sur EOF, stop et cancel. Un ordre d’arrêt d’une génération obsolète doit être refusé, un arrêt répété doit réussir.
+`meson test -C build go-client --print-errorlogs` lance fake-go.py en sous-processus. Il vérifie notamment la négociation, l’annulation, les files bornées, le délai de réponse et les ruptures du flux. Python 3 est nécessaire. Les scénarios desktop utilisent une paire de sockets Unix pour vérifier la transmission du descripteur 3 avec le nœud 42 et sa fermeture après arrêt, refus de version, absence de capacité desktop ou annulation préalable. Ils ne sollicitent ni portail ni serveur PipeWire. Le scénario DLNA utilise aussi le moteur Go en mode privé et les [exemples JSONL](../protocol/v1/README.md). Il exige une confirmation GetTransportInfo avant l’événement playing et vérifie les arrêts sur EOF, stop et cancel. Un ordre d’arrêt d’une génération obsolète doit être refusé, un arrêt répété doit réussir.
 
 Lorsque go2tv_module est renseigné, go-client-real relie le client GLib au binaire Go construit par Meson. Il vérifie hello, status au repos et la fermeture.
 

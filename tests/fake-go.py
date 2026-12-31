@@ -7,10 +7,28 @@ import sys
 import time
 
 mode = os.path.basename(sys.argv[0])
-if sys.argv[1:] != ["--ipc"] or json.loads(sys.stdin.readline()) != {
+desktop = mode.startswith("desktop")
+if sys.argv[1:] != ["--ipc-desktop" if desktop else "--ipc"] or json.loads(sys.stdin.readline()) != {
     "v": 1, "id": "1", "op": "hello", "features": ["files", "desktop"]
 }:
     sys.exit(2)
+
+if desktop:
+    if mode == "desktop-precancel":
+        os.write(3, b"!")
+        sys.exit(4)
+    features = ["files"] if mode == "desktop-feature" else ["desktop"]
+    version = 2 if mode == "desktop-version" else 1
+    print(json.dumps(dict(v=version, reply="1", ok=True, features=features)), flush=True)
+    if mode == "desktop":
+        request = json.loads(sys.stdin.readline())
+        if request["op"] != "start" or request["source"] != {"kind": "desktop", "node": 42}:
+            sys.exit(5)
+        if os.read(3, 1) != b"X":
+            sys.exit(6)
+        print('{"v":1,"reply":"2","ok":true}', flush=True)
+    sys.stdin.read()
+    sys.exit(0)
 
 if mode == "timeout":
     sys.stdin.read()
