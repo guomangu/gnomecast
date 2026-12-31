@@ -10,7 +10,8 @@ podman run --rm -i --network none --security-opt label=disable -v "$dir:/pkg:ro"
 set -eu
 before=$(rpm -q gnome-network-displays)
 sha256sum /usr/bin/gnome-network-displays >/tmp/original
-rpm -K /pkg/*.rpm
+# This local preview has no OpenPGP signature. DNF keeps its default policy.
+rpm -K --nosignature /pkg/*.rpm
 dnf -y --disablerepo='*' install /pkg/*.rpm
 rpm -V gnomecast
 test "$before" = "$(rpm -q gnome-network-displays)"
