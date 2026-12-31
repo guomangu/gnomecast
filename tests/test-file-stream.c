@@ -224,7 +224,9 @@ fixture (gconstpointer data)
       return;
     }
   g_autofree gchar *path = g_build_filename (dir, name, NULL);
-  exercise (path, !g_str_equal (name, "muet.mp4") && !g_str_equal (name, "mire.jpg"), NORMAL);
+  exercise (path, !g_str_equal (name, "muet.mp4") &&
+                  !g_str_equal (name, "mire.jpg") &&
+                  !g_str_equal (name, "mire.png"), NORMAL);
 }
 
 int
@@ -238,6 +240,8 @@ main (int argc, char **argv)
   g_test_add_data_func ("/stream/inactive-audio", GINT_TO_POINTER (INACTIVE_AUDIO), synthetic);
   g_test_add_data_func ("/stream/flac", "test.flac", fixture);
   g_test_add_data_func ("/stream/photo", "mire.jpg", fixture);
+  g_test_add_data_func ("/stream/png", "mire.png", fixture);
+  g_test_add_data_func ("/stream/mp4", "mire été.mp4", fixture);
   g_test_add_data_func ("/stream/silent", "muet.mp4", fixture);
   g_test_add_data_func ("/stream/mkv", "deux pistes.mkv", fixture);
   g_test_add_data_func ("/stream/webm", "test.webm", fixture);
