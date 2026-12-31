@@ -1,0 +1,136 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <libportal/portal.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static void
+record (const char *event)
+{
+  FILE *out = fopen ("/tmp/actions", "a");
+  g_assert_nonnull (out);
+  fprintf (out, "%s\n", event);
+  fclose (out);
+}
+
+XdpPortal *
+xdp_portal_initable_new (GError **error)
+{
+  return g_object_new (XDP_TYPE_PORTAL, NULL);
+}
+
+void
+xdp_portal_create_screencast_session (XdpPortal *portal, XdpOutputType outputs,
+                                      XdpScreencastFlags flags, XdpCursorMode cursor,
+                                      XdpPersistMode persist, const char *token,
+                                      GCancellable *cancel, GAsyncReadyCallback cb, gpointer data)
+{
+  g_assert_cmpint (outputs, ==, XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW);
+  record ("create");
+  g_autoptr (GTask) task = g_task_new (portal, cancel, cb, data);
+  /* Uninitialized libportal internals cannot run real finalizers. */
+  XdpSession *session = g_object_new (XDP_TYPE_SESSION, NULL);
+  g_task_return_pointer (task, g_object_ref (session), g_object_unref);
+}
+
+XdpSession *
+xdp_portal_create_screencast_session_finish (XdpPortal *portal, GAsyncResult *result, GError **error)
+{
+  return g_task_propagate_pointer (G_TASK (result), error);
+}
+
+void
+xdp_session_start (XdpSession *session, XdpParent *parent, GCancellable *cancel,
+                   GAsyncReadyCallback cb, gpointer data)
+{
+  g_assert_nonnull (parent);
+  g_autoptr (GTask) task = g_task_new (session, cancel, cb, data);
+  record (g_getenv ("DENY") ? "deny" : "accept");
+  if (g_getenv ("DENY"))
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Test refusal");
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+gboolean
+xdp_session_start_finish (XdpSession *session, GAsyncResult *result, GError **error)
+{
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+GVariant *
+xdp_session_get_streams (XdpSession *session)
+{
+  GVariant *v = g_variant_ref_sink (g_variant_parse (G_VARIANT_TYPE ("a(ua{sv})"),
+                                                   "[(42, {})]", NULL, NULL, NULL));
+  g_object_set_data_full (G_OBJECT (session), "streams", v, (GDestroyNotify) g_variant_unref);
+  return v;
+}
+
+static gboolean
+close_session (gpointer data)
+{
+  if (!g_file_test ("/tmp/playing", G_FILE_TEST_EXISTS))
+    return G_SOURCE_CONTINUE;
+  record ("portal-closed");
+  g_signal_emit_by_name (data, "closed");
+  return G_SOURCE_REMOVE;
+}
+
+int
+xdp_session_open_pipewire_remote (XdpSession *session)
+{
+  int fds[2];
+  g_assert_cmpint (pipe (fds), ==, 0);
+  g_assert_cmpint (write (fds[1], "test", 4), ==, 4);
+  close (fds[1]);
+  record ("open");
+  g_timeout_add_full (G_PRIORITY_DEFAULT, 200, close_session, g_object_ref (session), g_object_unref);
+  return fds[0];
+}
+
+void
+xdp_session_close (XdpSession *session)
+{
+}
+
+#include <gtk/gtk.h>
+
+/* Locate the mapped row so xdotool can click it regardless of font metrics. */
+static gboolean
+locate_row (GtkWidget *widget, GtkWidget *window)
+{
+  if (GTK_IS_LIST_BOX_ROW (widget) && gtk_widget_get_mapped (widget) &&
+      g_object_get_data (G_OBJECT (widget), "go-route"))
+    {
+      graphene_rect_t rect;
+      if (!gtk_widget_compute_bounds (widget, window, &rect) || rect.size.height < 10)
+        return FALSE;
+      g_autofree char *xy = g_strdup_printf ("%d %d\n", (int) (rect.origin.x + rect.size.width / 2),
+                                            (int) (rect.origin.y + rect.size.height / 2));
+      g_file_set_contents ("/tmp/coords", xy, -1, NULL);
+      return TRUE;
+    }
+  for (GtkWidget *child = gtk_widget_get_first_child (widget); child;
+       child = gtk_widget_get_next_sibling (child))
+    if (locate_row (child, window))
+      return TRUE;
+  return FALSE;
+}
+
+static gboolean
+locate (gpointer data)
+{
+  if (!gtk_is_initialized ())
+    return G_SOURCE_CONTINUE;
+  g_autoptr (GList) windows = gtk_window_list_toplevels ();
+  for (GList *w = windows; w; w = w->next)
+    if (locate_row (w->data, w->data))
+      break;
+  return G_SOURCE_CONTINUE;
+}
+
+__attribute__((constructor)) static void
+start_locator (void)
+{
+  g_timeout_add (100, locate, NULL);
+}

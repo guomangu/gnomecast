@@ -279,7 +279,7 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
 void
 nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node)
 {
-  if (nd_file_player_busy (self) || !route || fd < 0 || node == G_MAXUINT32 || route->audio_only)
+  if (nd_file_player_busy (self) || !route || fd < 0 || node == 0 || node == G_MAXUINT32 || route->audio_only)
     {
       if (fd >= 0)
         close (fd);
