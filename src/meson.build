@@ -101,6 +101,12 @@ p2p_client_event_test = executable('test-p2p-client-event',
 )
 test('p2p-client-event', p2p_client_event_test)
 
+test('p2p-discovery', executable('test-p2p-discovery',
+  '../tests/test-p2p-discovery.c', enum_sources[1],
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  build_by_default: false))
+
 # Daemon sources and dependencies
 gnome_nd_daemon_sources = [
   'daemon/main.c',
