@@ -1,4 +1,6 @@
-# Essai de lecture DLNA
+# Moteur Go2TV privé
+
+## Essai de lecture DLNA
 
 Dans la copie préparée de Go2TV v3.0.0, lancer `go build ./cmd/gnd-go2tv`, puis `./gnd-go2tv --device http://127.0.0.1:9000/description.xml --file /chemin/film.mp4` avec un récepteur simulé sur le port indiqué. Vérifier avec `go list -deps ./cmd/gnd-go2tv` l’absence de Fyne et de refyne.
 
@@ -11,6 +13,12 @@ En mode CLI de test, seule la boucle locale IPv4 est admise. Le service AVTransp
 Le serveur HTTP écoute sur l’adresse source retenue, sur un port éphémère, avec 16 connexions maximum. Seule l’adresse du récepteur peut lire le chemin aléatoire en GET ou HEAD. Cette restriction ne chiffre pas le média. Vérifier avec les tests simulés de `media_test.go`.
 
 La file admet huit commandes. Au-delà de 256 Kio, une ligne peut interrompre la lecture du flux. Vérifier avec `go test -race ./cmd/gnd-go2tv` depuis le module préparé.
+
+### Adaptation et transports
+
+`adapt.go` utilise ffprobe pour les sorties Cast et AirPlay vidéo. Il préserve les pistes H.264 et AAC compatibles, remuxe vers MP4 ou M4A et adapte les autres pistes avec FFmpeg, libx264 ou libopenh264 et AAC. Les photos deviennent des vidéos de trente secondes. Les fichiers temporaires sont préparés avant lecture dans un dossier privé et supprimés à la fin normale ou à l’annulation. La conversion est limitée aux trois quarts de l’espace libre initial. Une interruption forcée peut laisser des fichiers temporaires. Le test optatif `GND_MEDIA_FIXTURES=/chemin/mires go test -mod=vendor -race ./cmd/gnd-go2tv` utilise les [mires synthétiques](../../../scripts/README.md).
+
+`main.go` dessert le fichier en lecture seule et pilote AVTransport. `remote.go` pilote castprotocol et airplaycast. L’appairage PIN utilise uniquement une mémoire du processus par interface, identité et adresse. Les mots de passe AirPlay ne sont pas gérés. En DLNA le média reste direct et sa compatibilité dépend du lecteur. Les enceintes AirPlay nécessitent FFmpeg. `remote_adapters_test.go` simule les API de contrôle et ne certifie ni le dialogue réseau de ces deux protocoles ni le matériel.
 
 ### Découverte
 

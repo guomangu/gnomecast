@@ -4,9 +4,15 @@ Un auxiliaire privé par session. Le parent lance `gnd-go2tv --ipc` sans shell. 
 
 [requests.jsonl](requests.jsonl) est un dialogue au repos, dans l’ordre d’envoi. Chaque requête porte `v`, un `id` chaîne unique et une `op`. Le moteur répond par `{"v":1,"reply":"1","ok":true,"features":["files","discover"]}` au premier hello. Le client vérifie cette réponse avant les autres échanges. Une erreur de commande renvoie `ok:false` et un code `error`. Ignorer les champs supplémentaires. Refuser une autre version majeure.
 
-[start.jsonl](start.jsonl) décrit une session DLNA simulée. Le test remplace le chemin local et l’adresse du lecteur. Le prototype limite le transport à la boucle locale. Seul le parent choisit le fichier. L’acceptation de start ne garantit pas la lecture. Les événements portent `event`, `session`, `generation` et `seq`. Ignorer les générations obsolètes. Le moteur attend l’état PLAYING du lecteur avant de signaler `state:"playing"`.
+[start.jsonl](start.jsonl) décrit une session DLNA simulée. Le test remplace le chemin local et l’adresse du lecteur. Les tests utilisent la boucle locale. Pour un récepteur distant, fournir l’adresse IPv4 privée ou locale au lien et l’interface correspondante. Seul le parent choisit le fichier. L’acceptation de start ne garantit pas la lecture. Les événements portent `event`, `session`, `generation` et `seq`. Ignorer les générations obsolètes. Le moteur attend l’état PLAYING du lecteur avant de signaler `state:"playing"`.
 
-`status` interroge le moteur. `stop` et `cancel` sont idempotents. EOF arrête la session. Le client laisse trois secondes au processus pour quitter avant de forcer son arrêt. L’opération réservée `pair_reply` renvoie UNAVAILABLE. `stop_discovery` est sans effet au repos.
+`status` interroge le moteur. `stop` et `cancel` sont idempotents. EOF arrête la session. Le client laisse trois secondes au processus pour quitter avant de forcer son arrêt. Une réponse d’appairage hors demande renvoie UNAVAILABLE. `stop_discovery` est sans effet au repos.
+
+## Lecture des fichiers
+
+`start` porte une route et sa source de type file avec un chemin absolu. Un seul média est actif par processus. Les états connecting, preparing, connecting puis playing peuvent se succéder. Le moteur peut omettre preparing en lecture directe. L’événement error transmet un code tel que TRANSCODER_FAILED, PAIRING_REJECTED, UNSUPPORTED_ROUTE ou PLAYBACK_FAILED. L’événement ended libère la session pour un prochain démarrage.
+
+Quand AirPlay émet pairing_required, envoyer `pair_reply` avec l’identifiant de session, la génération et le champ pin de quatre chiffres sous forme de chaîne. Ne jamais journaliser la requête. La demande expire après 90 secondes. Un arrêt annule la demande. L’opération `forget` efface les clés en mémoire au repos et renvoie BUSY pendant la lecture. Les clés sont aussi perdues à la fermeture du processus auxiliaire. Elles ne sont ni synchronisées ni écrites dans un fichier Go2TV.
 
 ## Découverte
 
