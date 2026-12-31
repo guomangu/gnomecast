@@ -29,8 +29,9 @@ type sourceSpec struct {
 	Kind, Path string
 	Node       uint32
 	Audio      *bool
-	AudioTrack int  `json:"audio_track,omitempty"`
-	Fill       bool `json:"fill,omitempty"`
+	Subtitle   *subtitleSpec `json:"subtitle,omitempty"`
+	AudioTrack int           `json:"audio_track,omitempty"`
+	Fill       bool          `json:"fill,omitempty"`
 }
 
 // A pointer to bool would conflate an absent property with explicit null.
@@ -38,6 +39,7 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 	type plain sourceSpec
 	var wire struct {
 		plain
+		Subtitle   json.RawMessage `json:"subtitle"`
 		AudioTrack json.RawMessage `json:"audio_track"`
 		Fill       json.RawMessage `json:"fill"`
 	}
@@ -47,6 +49,13 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 	if wire.AudioTrack != nil && (wire.Kind != "file" || string(wire.AudioTrack) == "null" ||
 		json.Unmarshal(wire.AudioTrack, &wire.plain.AudioTrack) != nil || wire.plain.AudioTrack < 0 || wire.plain.AudioTrack > 64) {
 		return errors.New("audio_track requires a file and an integer from 0 to 64")
+	}
+	if wire.Subtitle != nil {
+		sub, err := parseSubtitle(wire.Subtitle)
+		if err != nil || wire.Kind != "file" {
+			return errSubtitle
+		}
+		wire.plain.Subtitle = sub
 	}
 	if wire.Fill != nil {
 		if wire.Kind != "desktop" || (string(wire.Fill) != "true" && string(wire.Fill) != "false") {
@@ -253,6 +262,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					failureCode = "HTTP_UNREACHABLE"
 				case errors.Is(err, errCapture):
 					failureCode = "CAPTURE_FAILED"
+				case errors.Is(err, errSubtitle):
+					failureCode = "SUBTITLE_UNAVAILABLE"
 				case errors.Is(err, errAudioTrack):
 					failureCode = "AUDIO_TRACK_UNAVAILABLE"
 				case errors.Is(err, errAdapt):
@@ -379,7 +390,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				session, stop = context.WithCancel(ctx)
 				done = make(chan error, 1)
 				playing = make(chan struct{})
-				if !desktop && (r.Source.AudioTrack > 0 || (r.Route.Protocol != "dlna" && !r.Route.AudioOnly)) {
+				if !desktop && (r.Source.Subtitle != nil || r.Source.AudioTrack > 0 || (r.Route.Protocol != "dlna" && !r.Route.AudioOnly)) {
 					preparing = make(chan bool)
 				}
 				if desktop {
