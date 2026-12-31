@@ -228,3 +228,10 @@ if go2tv_module != ''
     args: [join_paths(meson.project_build_root(), 'gnd-go2tv'), 'real'],
     depends: go_helper)
 endif
+
+test('route', executable('test-route',
+  '../tests/test-route.c', 'nd-route.c', gnome_nd_common_sources,
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  link_with: [wfd_server, cc_cast_channel],
+  build_by_default: false))
