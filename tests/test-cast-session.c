@@ -136,6 +136,57 @@ test_restart (void)
     }
 }
 
+static GstElement *
+delayed_video (GObject *owner, NdSink *sender)
+{
+  GAsyncQueue *release = g_object_get_data (owner, "release");
+  g_async_queue_push (g_object_get_data (owner, "entered"), sender);
+  g_assert_nonnull (g_async_queue_timeout_pop (release, 5 * G_USEC_PER_SEC));
+  g_assert_true (g_object_get_data (owner, "release") == release);
+  return NULL;
+}
+
+static gpointer
+rtsp_worker (gpointer sink)
+{
+  GstElement *result = NULL;
+  g_signal_emit_by_name (sink, "create-source", &result);
+  return result;
+}
+
+static void
+test_revoke_during_callback (void)
+{
+  g_autoptr(TestSink) route = g_object_new (test_sink_get_type (), NULL);
+  g_autoptr(NdCastSession) session = nd_cast_session_new ();
+  g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+  g_autoptr(GAsyncQueue) entered = g_async_queue_new ();
+  g_autoptr(GAsyncQueue) release = g_async_queue_new ();
+  g_autoptr(GObject) owner = g_object_new (G_TYPE_OBJECT, NULL);
+  GWeakRef weak;
+  g_weak_ref_init (&weak, owner);
+  g_object_set_data (owner, "entered", entered);
+  g_object_set_data (owner, "release", release);
+  guint64 generation = nd_cast_session_begin (session, ND_SINK (route), source);
+  g_assert_nonnull (nd_cast_session_start (session, generation, G_CALLBACK (delayed_video), NULL, owner));
+  GThread *worker = g_thread_new ("rtsp-sim", rtsp_worker, route);
+  g_assert_nonnull (g_async_queue_timeout_pop (entered, 5 * G_USEC_PER_SEC));
+  nd_cast_session_stop (session);
+  g_clear_object (&owner);
+  owner = g_weak_ref_get (&weak);
+  g_assert_nonnull (owner);
+  g_clear_object (&owner);
+  guint64 next = nd_cast_session_begin (session, ND_SINK (route), source);
+  g_assert_nonnull (nd_cast_session_start (session, next, G_CALLBACK (video), NULL, G_OBJECT (route)));
+  g_async_queue_push (release, route);
+  g_assert_null (g_thread_join (worker));
+  g_assert_null (g_weak_ref_get (&weak));
+  g_weak_ref_clear (&weak);
+  g_assert_cmpuint (route->video, ==, 0);
+  emit_sources (route);
+  g_assert_cmpuint (route->video, ==, 1);
+}
+
 static void
 test_cancel_before_transport (void)
 {
@@ -237,6 +288,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
+  g_test_add_func ("/cast/revoke-during-callback", test_revoke_during_callback);
   g_test_add_func ("/cast/restart", test_restart);
   g_test_add_func ("/cast/cancel-before-transport", test_cancel_before_transport);
   g_test_add_func ("/cast/interrupt", test_interrupt);
