@@ -89,3 +89,5 @@ Le second argument rpm de check-desktop-ui.sh cible le titre et le préfixe du b
 Le contrôle check-rtsp.sh requiert Python GI, un décodeur H.264 et un décodeur AAC dans le conteneur. RTSP_START donne les temps de démarrage locaux en millisecondes et les paquets reçus, perdus ou tardifs.
 
 Définir GND_RTSP_RESUME=1 pour ajouter une pause de 800 ms et cinq secondes de reprise à check-rtsp.sh. Chaque phase doit produire au moins 30 tampons décodés de chaque piste et une image clé.
+
+Les modes `dlna-silent`, `cast-silent` et `airplay1-silent` de check-pipewire.sh maintiennent la tonalité locale et coupent sa transmission. Pour interrompre uniquement le producteur vidéo, utiliser `suspend` en DLNA, `cast-suspend` ou `airplay1-suspend` en HLS.
