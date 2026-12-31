@@ -29,6 +29,13 @@ check_profile (NMConnection *connection, GVariant *options)
   g_assert_true (nm_setting_connection_permissions_user_allowed (setting, g_get_user_name ()));
   g_assert_false (nm_setting_connection_get_autoconnect (setting));
   g_assert_cmpstr (nm_setting_connection_get_zone (setting), ==, ND_WFD_ZONE);
+  g_autoptr(GError) error = NULL;
+  gboolean valid = nm_setting_verify (NM_SETTING (ip4), connection, &error);
+  g_assert_no_error (error);
+  g_assert_true (valid);
+  valid = nm_setting_verify (NM_SETTING (ip6), connection, &error);
+  g_assert_no_error (error);
+  g_assert_true (valid);
   g_assert_false (nm_setting_ip_config_get_may_fail (ip4));
   g_assert_true (nm_setting_ip_config_get_never_default (ip4));
   g_assert_true (nm_setting_ip_config_get_never_default (ip6));
