@@ -87,3 +87,13 @@ Le choix retenu est NetworkManager standard et le motif stable, sans modificatio
 L’utilisateur indique avoir essayé les deux sélections dans nftables sans succès. Une quatrième tentative réelle sous preview14, du 1er janvier 2027 à 00 h 44 min 37 s, a échoué en configuration après 45,499 s avec supplicant-timeout. Les quinze annonces Fire TV relevées entre la fin du troisième essai et ce contrôle indiquent encore group_capab=0xab. Aucun groupe établi ni échec WPS explicite n’apparaît dans les messages accessibles de cette période. L’ordre et les compteurs des règles actives n’ont pas été lus. L’erreur ne justifie pas d’assouplir davantage les règles IP ni de réessayer avec une adresse fixe.
 
 La [fiche de dépannage Amazon](https://digprjsurvey.amazon.com/csad/help/node/GA7K5AML6222YDEW) propose de vérifier la prise en charge de la duplication et le Wi-Fi commun. Si ces vérifications et un redémarrage du Stick ne changent rien, le contrôle le plus discriminant consiste à comparer le même Stick avec un autre émetteur Miracast et ce PC avec une autre cible Miracast. Distinguer les essais Google Cast ou DLNA. Pour un essai de diffusion sur le réseau existant, [AirScreen](https://airscreen.app/) annonce la réception Cast et DLNA. Vérifier sa disponibilité pour le modèle exact avant usage. Aucun test de cette application sur cette clé. Aucun logiciel tiers installé.
+
+## Distinguer un joker d’une étoile littérale
+
+Pour nftables 1.1.6, la sortie brute de `nft list ruleset` distingue `"p2p-wlo1-*"` (préfixe) et `"p2p-wlo1-\*"` (étoile littérale). La transcription par messagerie peut échapper les astérisques. Le [constructeur d’interface OpenSnitch 1.8.0](https://github.com/evilsocket/opensnitch/blob/v1.8.0/daemon/firewall/nftables/exprs/iface.go#L22-L31) supprime le dernier astérisque pour former une comparaison de préfixe. Le comportement effectif dépend des octets réellement transmis. Le test isolé place les règles littérales avant les règles préfixes. Seules les secondes comptent les paquets des interfaces 17 et 18.
+
+Lecture locale des règles, si l’administrateur souhaite confirmer l’échappement sans diffuser le reste de la table.
+
+```sh
+sudo nft list table inet opensnitch | awk '/p2p-wlo1-/{print $1, index($0,sprintf("%c%c",92,42)) ? "LITTERAL" : (index($0,sprintf("%c",42)) ? "JOKER" : "NOM EXACT")}'
+```

@@ -114,6 +114,6 @@ Pour vérifier le choix d’accélération dans la bulle PipeWire, combiner `dln
 
 Le contrôle check-file-ui.sh vérifie aussi la barre de position, le déplacement en pause et son refus. Pour les moteurs mis à jour, relancer bind-portal.py sur le module préparé afin d’installer les deux adaptateurs de session Cast puis vérifier avec --check.
 
-`scripts/check-p2p-nft.sh` vérifie les compteurs TCP entrant et UDP sortant sur deux noms successifs, puis un nom exclu. Il faut Bash, Python 3, util-linux, iproute, nft et les espaces de noms utilisateur Linux autorisés. Le script isole les interfaces et les règles du poste. Ne pas le lancer avec sudo. Voir [l’audit](../docs/audit-fire-tv.md).
+`scripts/check-p2p-nft.sh` vérifie les compteurs des variantes littérale et joker en TCP entrant et UDP sortant sur deux noms successifs, puis un nom exclu. Il faut Bash, Python 3, util-linux, iproute, nft et les espaces de noms utilisateur Linux autorisés. Le script isole les interfaces et les règles du poste. Ne pas le lancer avec sudo. Voir [l’audit](../docs/audit-fire-tv.md).
 
 Avec `GND_TEST_FILE_SEEK=1 scripts/check-file-rtsp.sh HEAD`, le fichier dure treize secondes et passe du bleu au rouge, de 440 à 880 Hz, à six secondes. La sonde GTK demande un saut de 2,5 s vers 8 s. Le contrôle décode le MPEG-TS reçu et vérifie la transition anticipée, les horodatages, une image clé et la fin du transport. Le mode `GND_TEST_FILE_SEEK=reverse` enchaîne trois cibles à 8, 1 puis 10 secondes, sans rouvrir le transport.

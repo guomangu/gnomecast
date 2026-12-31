@@ -27,10 +27,12 @@ define miracast = "p2p-wlo1-*"
 table inet test {
  chain inbound {
   type filter hook input priority filter; policy drop;
+  iifname "p2p-wlo1-\*" tcp dport 7236 counter drop
   iifname $miracast tcp dport 7236 counter accept
  }
  chain outbound {
   type filter hook output priority mangle; policy drop;
+  oifname "p2p-wlo1-\*" udp dport 16384 counter drop
   oifname $miracast udp dport 16384 counter accept
  }
 }
@@ -59,6 +61,8 @@ SEND
   if [[ $name == p2p-wlo1-17 ]]; then expected=1; fi
   counters=$(nft list table inet test | grep -c "counter packets $expected bytes")
   [[ $counters == 2 ]]
-  echo "PASS $name TCP/UDP counters $expected"
+  literal=$(nft list table inet test | grep -c "counter packets 0 bytes 0 drop")
+  [[ $literal == 2 ]]
+  echo "PASS $name TCP/UDP counters $expected, literal counters 0"
 done
 ISOLATED
