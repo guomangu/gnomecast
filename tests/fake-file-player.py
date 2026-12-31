@@ -23,7 +23,10 @@ for line in sys.stdin:
     elif op == "start":
         starts += 1
         expected = "b" if starts == 3 else "a"
-        assert request["source"] == dict(kind="file", path=f"/tmp/queue/{expected}.mp4")
+        source = dict(kind="file", path=f"/tmp/queue/{expected}.mp4")
+        if starts == 3:
+            source["audio_track"] = 2
+        assert request["source"] == source, request["source"]
         session = dict(session=request["session"], generation=request["generation"])
         emit(event="state", state="connecting", seq=1, **session)
         emit(event="ended", session="stale", generation=request["generation"], seq=999)

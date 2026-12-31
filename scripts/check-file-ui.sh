@@ -17,7 +17,10 @@ Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
 : > /out/actions
 mkdir /tmp/queue
-touch /tmp/queue/{b,a}.mp4
+touch /tmp/queue/a.mp4
+ffmpeg -nostdin -loglevel error -f lavfi -i sine=frequency=440 -f lavfi -i sine=frequency=660 \
+  -t 0.8 -map 0:a -map 1:a -metadata:s:a:0 language=fra -metadata:s:a:1 language=ara \
+  -c:a aac /tmp/queue/b.mp4
 dbus-run-session -- bash -es <<'ACTIONS'
 set -eu
 /tmp/gnome-network-displays &
@@ -41,6 +44,12 @@ xdotool key Return
 sleep 1
 capture selected
 xdotool windowfocus "$window"
+click 130 322
+sleep 1.5
+click 230 495
+sleep 0.4
+xdotool key End Return
+capture track
 click 422 132
 capture file
 kill -0 "$app"
