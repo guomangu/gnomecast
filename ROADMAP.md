@@ -1,15 +1,13 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T21:07:07+01:00_
+_Dernière mise à jour : 2026-12-31T21:11:52+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
 - [ ] **Lot 0 — Bases amont** (`IN_PROGRESS` — 2026-12-31T21:01:07+01:00)
   - Archives validées, 5 paquets Go réussis. Matrice Fedora et suite Go complète en cours.
-- [ ] **Lot 2 — Extraire NdCastSession et NdSourceSpec. Garder l’interface actuelle pendant ce refactoring** (`IN_PROGRESS` — 2026-12-31T21:07:07+01:00)
-  - Sessions natives, portail différé, refus et relance.
-- [ ] **Lot 3 — Ajouter option Meson, intégration du module Go, protocole privé et faux auxiliaire** (`PENDING` — 2026-12-31T20:59:44+01:00)
-  - hello, arrêt, crash et mauvaise version testés, application utilisable sans auxiliaire
+- [ ] **Lot 3 — Ajouter option Meson, intégration du module Go, protocole privé et faux auxiliaire** (`IN_PROGRESS` — 2026-12-31T21:11:52+01:00)
+  - Contrat JSON v1, moteur optionnel et tests croisés
 - [ ] **Lot 4 — Unifier découverte et sélection de route. Brancher la liste GTK et les capacités** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - appareils homonymes séparés, doublons Cast regroupés, interface imposée respectée
 - [ ] **Lot 5 — Brancher F3 puis F2 et F4. Intégrer HTTP, appairage et gestion des secrets** (`PENDING` — 2026-12-31T20:59:44+01:00)
