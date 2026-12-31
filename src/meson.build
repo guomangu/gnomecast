@@ -267,3 +267,10 @@ test('cc-http', executable('test-cc-http',
   link_with: cc_cast_channel,
   build_by_default: false),
   env: ['G_DEBUG=fatal-criticals', 'G_MESSAGES_DEBUG=all'], timeout: 45)
+
+test('capture-source', executable('test-capture-source',
+  '../tests/test-capture-source.c', 'nd-capture-source.c',
+  include_directories: include_directories('.'),
+  dependencies: [dependency('gio-2.0'), dependency('gstreamer-base-1.0')],
+  build_by_default: false),
+  env: ['G_DEBUG=fatal-criticals'])
