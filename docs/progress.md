@@ -155,3 +155,9 @@ File locale et enchaînement sur fin confirmée à 50e9c13, conservation sur arr
 8148a89, Fedora 44 et 45, Meson 21/21 sur chaque cible après correction des décalages intégrés +500, −900 et −2100 ms. Contrôle GTK sous Xvfb. Check-audio-selection avec et sans --subtitles, 17 cas réussis sur boucle locale avec le moteur de dd30082 et FFmpeg Fedora 44 OpenH264. Revue visuelle séparée français et arabe sur hôte. Les styles SSA/ASS peuvent être simplifiés en Miracast. Les sous-titres bitmap restent hors du lecteur texte.
 
 La demande en cours donne priorité aux fenêtres et bureaux sur les quatre protocoles et au RPM Fedora 44 de test au terme de cette session. La préversion 9 reste interne.
+
+## Préversion 10 Fedora 44
+
+Code aec2f1a. Le portail GNOME est la seule source, y compris sur X11. Les quatre protocoles peuvent demander écran, fenêtre ou moniteur virtuel si proposé. Cadrage natif avant intervideo et maintien de 40 trames de test. Les 22 tests Meson et les 9 scénarios GTK sur doublures passent sous Fedora 44 et 45. README locaux revus. Dans la vérification à 232663c, l’alerte et la fermeture du descripteur doivent toutes deux précéder le prochain essai, leur ordre relatif étant asynchrone.
+
+RPM local non signé, empreinte SHA-256 1c93b9d5bca76c18b1141afe0e3e57801f2eab4f3d5116b342c2b8528beefdaf. Installation et retrait en conteneur, mise à jour et retour arrière depuis les versions 5, 7 et 8. Sur l’hôte, rpm -U --test. Binaire extrait validé avec check-desktop-ui.sh en mode rpm sur 9 parcours, check-pipewire.sh sur 10 modes, check-rtsp.sh sur la mire locale 1920×1080 H.264/AAC pendant plus de 8 s, 5 s décodées en mode strict. Sur un essai précédent avec un autre binaire, avertissement PPS au démarrage, absent au contrôle final. Ni négociation Wi-Fi Direct ni matériel ni changement réel d’espace de travail validés. Refaire le contrôle de démarrage en charge.

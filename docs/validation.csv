@@ -30,3 +30,7 @@ SIM9-fill,f1006da,d0fcfc5,preview9.fc44,Ultramarine 44,PipeWire isolé,Simulé,,
 SIM9-suspend,f1006da,d0fcfc5,preview9.fc44,Ultramarine 44,PipeWire isolé,Simulé,,lo,Mire + 440 Hz,DLNA,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,scripts/check-pipewire.sh à 24d30d9,Sans GNOME réel ni TV
 SIM9-stop,f1006da,d0fcfc5,preview9.fc44,Ultramarine 44,PipeWire isolé,Simulé,,lo,Mire + 440 Hz,DLNA,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,scripts/check-pipewire.sh à 24d30d9,Sans GNOME réel ni TV
 SIM9-airplay1,f1006da,d0fcfc5,preview9.fc44,Ultramarine 44,PipeWire isolé,Simulé,,lo,Mire + 440 Hz,AirPlay 1 HLS,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,scripts/check-pipewire.sh à 24d30d9,Sans GNOME réel ni TV
+SIM10-B1,aec2f1a,d0fcfc5,preview10.fc44,Fedora 44,isolé,Simulé,,lo,Mire + son,Miracast,GND,H.264/AAC,1920x1080,30,,,,,,,ok,RTSP local hors P2P,Sans récepteur physique
+SIM10-B2,aec2f1a,d0fcfc5,preview10.fc44,Ultramarine 44,isolé,Simulé,,lo,Mire + son,Google Cast,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,cast-fill,Sans récepteur physique
+SIM10-B3,aec2f1a,d0fcfc5,preview10.fc44,Ultramarine 44,isolé,Simulé,,lo,Mire + son,DLNA,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,fill,Sans récepteur physique
+SIM10-B4,aec2f1a,d0fcfc5,preview10.fc44,Ultramarine 44,isolé,Simulé,,lo,Mire + son,AirPlay 1,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,airplay1-fill,Sans récepteur physique
