@@ -29,3 +29,5 @@ Pour AirPlay 1 vidéo, GTK vérifie la capacité HLS avant de demander le portai
 Quand le portail renvoie une fenêtre, le dialogue de cadrage propose « Remplir l’écran » par défaut. « Afficher en entier » garde les bords et peut laisser des bandes noires. Annuler ferme la session avant l’ouverture du descripteur PipeWire. Le choix vaut uniquement pour cette fenêtre. Il n’apparaît ni pour un moniteur, ni pour une source de type inconnu assimilée à un moniteur, ni pour un fichier.
 
 Si une fenêtre devient noire après un changement de bureau GNOME, l’activer et choisir « Toujours sur l’espace de travail visible » dans le menu Alt+Espace, si disponible. L’application ne sélectionne aucune autre source.
+
+Pour un média sélectionné hors lecture, le bouton Sous-titres propose les pistes intégrées détectées et les fichiers locaux SRT, VTT, ASS ou SSA. Le décalage va de −600 000 à +600 000 ms. « Incruster » autorise le réencodage pour cet élément de la file. « Désactiver » efface le choix et le décalage. Une modification de la file pendant le réglage invalide la demande.

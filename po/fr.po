@@ -629,3 +629,31 @@ msgstr "Analyse des pistes audio…"
 
 msgid "Audio track"
 msgstr "Piste audio"
+
+msgid "Could not display these subtitles. Check the selected track, file and installed codecs."
+msgstr "Impossible d’afficher ces sous-titres. Vérifiez la piste choisie, le fichier et les codecs installés."
+
+msgid "Subtitles"
+msgstr "Sous-titres"
+
+msgid "Burning subtitles into the video requires re-encoding and increases CPU usage."
+msgstr "L’incrustation des sous-titres nécessite de réencoder la vidéo et augmente la charge du processeur."
+
+#, c-format
+msgid "Track %u · %s"
+msgstr "Piste %u · %s"
+
+msgid "Choose subtitle file…"
+msgstr "Choisir un fichier de sous-titres…"
+
+msgid "Choose a local SRT, VTT, ASS or SSA file."
+msgstr "Choisissez un fichier local SRT, VTT, ASS ou SSA."
+
+msgid "Offset (ms)"
+msgstr "Décalage (ms)"
+
+msgid "Disable"
+msgstr "Désactiver"
+
+msgid "Burn in"
+msgstr "Incruster"
