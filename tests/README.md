@@ -8,7 +8,7 @@ Avec le [moteur préparé](../scripts/README.md), lancer `python3 tests/test-dln
 
 Le test DLNA vérifie aussi le corps entier, les plages hors limites (416), les chemins et requêtes non autorisés (404) et le refus de POST (405).
 
-`meson test -C build cast-session --print-errorlogs` utilise un NdSink factice pour distinguer la cible sélectionnée du transport effectif, émettre la première demande de source et contrôler les générations après interruption et relance. Il simule aussi la révocation pendant un callback RTSP, suivie du démarrage d’une nouvelle génération. La politique X11 est testée avec des erreurs synthétiques.
+`meson test -C build cast-session --print-errorlogs` utilise un NdSink factice pour distinguer la cible sélectionnée du transport effectif, émettre la première demande de source et contrôler les générations après interruption et relance. Il simule aussi la révocation pendant un callback RTSP, suivie du démarrage d’une nouvelle génération. Le scénario X11 sans portail est couvert par `scripts/check-desktop-ui.sh`.
 
 Le test Meson `capture-source` vérifie les variantes du portail, les erreurs de descripteur et la suppression du plugin PipeWire dans un sous-processus. Les cas positifs X11 et PipeWire nécessitent ximagesrc, pipewiresrc et les éléments intervideo. Vérifier les éventuels SKIP avec `build/src/test-capture-source`. Les sources restent à l’état NULL et les transferts concurrents sont testés sans capturer le bureau. La boîte de dialogue du portail et le routage du son exigent une session graphique distincte.
 
@@ -63,3 +63,5 @@ Après scripts/media-fixtures.sh, lancer `python3 tests/check-audio-selection.py
 Avec `GND_MEDIA_FIXTURES` défini, le test `/subtitle/pixels` compare cinq images du MKV témoin aux mêmes images avec sous-titres intégrés ou externes (SRT, WebVTT, ASS et SSA). Il contrôle la variation de luminance en bas de l’image pendant les deux répliques en français et en arabe, leur intervalle, un retard de 500 ms et les avances de 900 ms et 2 100 ms qui coupent ou suppriment la première réplique. Il ne vérifie pas la forme des glyphes. Le test de file contrôle le déplacement et la désactivation des choix indépendants sur deux occurrences du même fichier.
 
 Avec `--subtitles`, le script `check-audio-selection.py` utilise un fond noir, la piste audio 2 et deux répliques. La mesure à 20 images/s contrôle apparition et disparition en DLNA simulé pour MKV intégré, SRT +200 ms, VTT −200 ms, ASS et SSA. Vérifier séparément la lisibilité des glyphes.
+
+Le test `capture-crop` utilise uniquement des trames BGRx synthétiques dont chaque pixel encode sa position et son numéro de trame. Il vérifie le changement de rectangle, le rejet des zones invalides et la restitution de l’image complète sans métadonnée. Le pont intervideo doit reproduire 40 fois les pixels recadrés quand le producteur suspend ses envois. Cette simulation ne couvre pas le comportement du compositeur lors d’un changement de bureau.
