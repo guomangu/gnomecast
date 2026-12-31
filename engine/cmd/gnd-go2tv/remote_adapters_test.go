@@ -126,3 +126,31 @@ func TestRemoteAdapters(t *testing.T) {
 		}
 	}
 }
+
+type replacedCast struct{ castDouble }
+
+func (c replacedCast) GetStatus() (*castprotocol.CastStatus, error) {
+	c.polls++
+	return &castprotocol.CastStatus{MediaSessionID: c.polls, PlayerState: "PLAYING"}, nil
+}
+
+type replacedAir struct{ airDouble }
+
+func (c replacedAir) GetStatus(context.Context) (airplaycast.Status, error) {
+	c.polls++
+	return airplaycast.Status{ItemID: uint64(c.polls), PlayerState: "PLAYING"}, nil
+}
+
+func TestReplacementLeavesNewMediaAlone(t *testing.T) {
+	for _, protocol := range []string{"cast", "airplay"} {
+		f := &fakeRemote{paired: true}
+		r := request{Route: route{Protocol: protocol, Device: "test", Interface: "dummy0", Location: "169.254.1.2:9001"}, Source: sourceSpec{Kind: "file"}}
+		a := remoteAdapters{interval: time.Millisecond, cast: func(string) (castSession, error) { return replacedCast{castDouble{f}}, nil }, air: func(airplaycast.Config) airSession { return replacedAir{airDouble{f}} }}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := a.play(ctx, r, testRemoteURL, "video/mp4", make(chan struct{}), nil, &pairCache{})
+		cancel()
+		if !errors.Is(err, errReplaced) || f.stopped || f.finished || !f.closed {
+			t.Fatal(protocol, err, f)
+		}
+	}
+}
