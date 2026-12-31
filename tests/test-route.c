@@ -2,6 +2,8 @@
 #include <gst/gst.h>
 #include <net/if.h>
 #include "nd-route.h"
+#include "nd-dummy-provider.h"
+#include "app/nd-sink-list-model.h"
 #include "nd-cc-sink.h"
 #include "nd-meta-sink.h"
 
@@ -92,6 +94,53 @@ test_cast (void)
   g_assert_false (nd_route_matches_sink (&route, ND_SINK (meta)));
 }
 
+static void
+test_p2p_interface (void)
+{
+  g_assert_true (nd_route_p2p_interface_matches ("p2p-dev-wlo1", "wlo1"));
+  g_assert_true (nd_route_p2p_interface_matches ("p2p-dev-wlo1", "p2p-dev-wlo1"));
+  g_assert_true (nd_route_p2p_interface_matches ("wlo1", "wlo1"));
+  g_assert_false (nd_route_p2p_interface_matches ("p2p-dev-wlo10", "wlo1"));
+  g_assert_false (nd_route_p2p_interface_matches ("other-p2p-dev-wlo1", "wlo1"));
+  g_assert_false (nd_route_p2p_interface_matches ("p2p-dev-wlo1", "lo1"));
+  g_assert_false (nd_route_p2p_interface_matches ("p2p-dev-", ""));
+  g_assert_false (nd_route_p2p_interface_matches (NULL, "wlo1"));
+  g_assert_false (nd_route_p2p_interface_matches ("wlo1", NULL));
+}
+
+static void
+test_sink_model (void)
+{
+  g_autoptr(NdDummyProvider) first = nd_dummy_provider_new ();
+  g_autoptr(NdDummyProvider) second = nd_dummy_provider_new_pattern ();
+  g_autoptr(NdSinkListModel) model = nd_sink_list_model_new (ND_PROVIDER (first));
+  GListModel *list = G_LIST_MODEL (model);
+  g_autoptr(NdSink) sink = g_list_model_get_item (list, 0);
+  g_autoptr(NdSink) other = g_list_model_get_item (list, 1);
+
+  g_assert_cmpuint (g_list_model_get_n_items (list), ==, 2);
+  g_assert_true (ND_IS_SINK (sink) && ND_IS_SINK (other) && sink != other);
+  g_assert_null (g_list_model_get_item (list, 2));
+  g_signal_emit_by_name (first, "sink-removed", sink);
+  g_signal_emit_by_name (first, "sink-removed", sink);
+  g_assert_cmpuint (g_list_model_get_n_items (list), ==, 1);
+  g_autoptr(NdSink) remaining = g_list_model_get_item (list, 0);
+  g_assert_true (remaining == other);
+  g_signal_emit_by_name (first, "sink-added", sink);
+  g_signal_emit_by_name (first, "sink-added", sink);
+  g_assert_cmpuint (g_list_model_get_n_items (list), ==, 2);
+  nd_sink_list_model_set_provider (model, ND_PROVIDER (second));
+  g_signal_emit_by_name (first, "sink-added", sink);
+  g_assert_cmpuint (g_list_model_get_n_items (list), ==, 1);
+  g_autoptr(NdSink) replacement = g_list_model_get_item (list, 0);
+  g_assert_true (replacement != sink && replacement != other);
+  g_signal_emit_by_name (second, "sink-removed", replacement);
+  g_assert_cmpuint (g_list_model_get_n_items (list), ==, 0);
+  nd_sink_list_model_set_provider (model, NULL);
+  g_signal_emit_by_name (second, "sink-added", replacement);
+  g_assert_cmpuint (g_list_model_get_n_items (list), ==, 0);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -100,5 +149,7 @@ main (int argc, char **argv)
   g_test_add_func ("/route/identity", test_identity);
   g_test_add_func ("/route/invalid", test_invalid);
   g_test_add_func ("/route/cast", test_cast);
+  g_test_add_func ("/route/p2p-interface", test_p2p_interface);
+  g_test_add_func ("/route/sink-model", test_sink_model);
   return g_test_run ();
 }
