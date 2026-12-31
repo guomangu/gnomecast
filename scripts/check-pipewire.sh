@@ -7,6 +7,7 @@ helper=$(realpath "${1:?path to the private helper}")
 test -x "$helper"
 mode=${2:-stop}
 case $mode in
+  dlna-openh264|cast-openh264|airplay1-openh264) ;;
   dlna-software|cast-software|airplay1-software|dlna-fallback|cast-fallback|airplay1-fallback) ;;
   dlna-hd|cast-hd|airplay1-hd|dlna-eco|cast-eco|airplay1-eco|cast-flash|airplay1-flash|flash-long|flash|flash-screen|portrait|wide|portrait-fill|wide-fill|cast-suspend|airplay1-suspend|dlna-silent|cast-silent|airplay1-silent|stop|no-get|eof|kill|cast|cast-fill|airplay1-fill|fill|suspend|airplay1) ;; *) exit 2 ;; esac
 exec timeout -k 3 80 bwrap --die-with-parent --unshare-all --clearenv \

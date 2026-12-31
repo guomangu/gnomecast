@@ -85,3 +85,5 @@ Le récepteur synthétique wfd-receiver.py échange les messages M1 à M5 avec l
 Les doublures de p2p-profile simulent aussi le retrait ou le remplacement d’un pair avant l’activation, la perte du lien et les réponses tardives. Le test p2p-client-event vérifie la conservation de la phase pendant l’erreur. Le pilote GTK fake-p2p-ui.c est chargé uniquement dans le conteneur de check-p2p-ui.sh.
 
 Le générateur Python des essais flash traite explicitement SIGINT pour fermer sa pipeline quand la suite tourne en arrière-plan. Vérifier la fin du générateur après la fermeture du moteur, y compris avec un lanceur qui ignore SIGINT.
+
+Le test d’accélération PipeWire simule une liste d’encodeurs FFmpeg et fait échouer la sonde QSV. Il contrôle l’absence de sonde en mode logiciel, le lancement unique de l’encodeur logiciel attendu et le nom communiqué à GTK. Le flux est réellement encodé et décodé. Le choix OpenH264 simule un poste sans libx264. Aucun périphérique physique n’est monté.

@@ -150,7 +150,7 @@ def stop_generator(proc):
     assert result == 0, f"generator failed: {result}"
 
 
-def encoder_environment():
+def encoder_environment(software_codec):
     # Only the helper sees this wrapper, inside the private tmpfs. Announce
     # QSV, fail its probe deterministically, and run all software jobs for real.
     tools = Path("/tmp/encoder-tools")
@@ -161,7 +161,7 @@ import os, sys
 args = sys.argv[1:]
 if "-encoders" in args:
     print(" V..... h264_qsv")
-    print(" V..... libx264")
+    print(" V.....", os.environ["TEST_SOFTWARE_CODEC"])
     sys.exit(0)
 if "-c:v" in args:
     codec = args[args.index("-c:v") + 1]
@@ -172,7 +172,7 @@ if "-c:v" in args:
 os.execv("/usr/bin/ffmpeg", ["ffmpeg", *args])
 """)
     wrapper.chmod(0o700)
-    return dict(os.environ, PATH=f"{tools}:/usr/bin")
+    return dict(os.environ, PATH=f"{tools}:/usr/bin", TEST_SOFTWARE_CODEC=software_codec)
 
 
 def run():
@@ -197,7 +197,8 @@ def run():
     detail = "live" if audio else "video_only"
     fill = mode == "fill" or mode.endswith(("-fill", "-suspend", "-flash")) or not audio
     transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend").removesuffix("-flash")
-    test_encoder = mode.endswith(("-software", "-fallback"))
+    test_encoder = mode.endswith(("-software", "-fallback", "-openh264"))
+    software_codec = "libopenh264" if mode.endswith("-openh264") else "libx264"
     if test_encoder:
         transport = mode.split("-")[0]
         fill = transport == "cast"
@@ -229,7 +230,7 @@ def run():
     flash = mode.startswith("flash") or mode.endswith("-flash")
     generator = sp.Popen(["python3", "/test.py", "flashes"] if flash else command)
     video = wait_until(lambda: node("GnomecastTest"))
-    helper_env = encoder_environment() if test_encoder else None
+    helper_env = encoder_environment(software_codec) if test_encoder else None
     with socket.socket(socket.AF_UNIX) as grant:
         grant.connect("/tmp/runtime/pipewire-0")
         assert grant.fileno() == 3
@@ -259,7 +260,7 @@ def run():
         desktop["fill"] = True
     if (hd or test_encoder) and transport != "dlna":
         desktop["window"] = True
-    if mode.endswith("-software"):
+    if mode.endswith(("-software", "-openh264")):
         desktop["software"] = True
     if eco:
         desktop["economy"] = True
@@ -406,12 +407,12 @@ def run():
         reader.close()
     case.doCleanups()
     if test_encoder:
-        expected = [] if mode.endswith("-software") else ["probe h264_qsv"]
+        expected = [] if mode.endswith(("-software", "-openh264")) else ["probe h264_qsv"]
         attempts = Path("/tmp/codecs").read_text().splitlines()
         print("ENCODER", mode, attempts)
-        assert attempts == expected + ["live libx264"], attempts
+        assert attempts == expected + [f"live {software_codec}"], attempts
         reports = [e.get("encoder") for e in events if e.get("phase") == "sending"]
-        assert reports and all(name == "libx264" for name in reports), reports
+        assert reports and all(name == software_codec for name in reports), reports
     with socket.socket() as probe:
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
