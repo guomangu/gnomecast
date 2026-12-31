@@ -28,6 +28,10 @@ struct _NdFilePlayer
   gboolean confirmed;
   gboolean paused;
   gboolean controlling;
+  gboolean seeking;
+  gboolean seekable;
+  gint64 duration_ms;
+  gint64 target_ms;
   gboolean completed;
   guint port;
   guint phase;
@@ -47,6 +51,7 @@ struct _NdFilePlayer
 
 G_DEFINE_TYPE (NdFilePlayer, nd_file_player, G_TYPE_OBJECT)
 static guint state_signal;
+static guint progress_signal;
 static guint transport_signal;
 
 static void
@@ -73,6 +78,8 @@ reset (NdFilePlayer *self)
   self->sequence = 0;
   self->confirmed = FALSE;
   self->paused = self->controlling = FALSE;
+  self->seeking = self->seekable = FALSE;
+  self->duration_ms = self->target_ms = -1;
   self->deadline_us = self->remaining_us = 0;
   self->port = self->phase = 0;
   self->software = FALSE;
@@ -113,8 +120,10 @@ control_failed (NdFilePlayer *self)
 {
   g_clear_handle_id (&self->timer, g_source_remove);
   g_clear_pointer (&self->pending, g_free);
-  self->controlling = FALSE;
+  gboolean seek = self->seeking;
+  self->seeking = self->controlling = FALSE;
   g_signal_emit (self, state_signal, 0, "control_failed",
+                 seek ? _("The receiver did not confirm the seek. Try again.") :
                  _("The receiver did not confirm the playback command. Try again."));
 }
 
@@ -166,6 +175,8 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
       json_object_set_string_member (request, "session", self->uuid);
       json_object_set_int_member (request, "generation", self->generation);
     }
+  if (g_str_equal (op, "seek"))
+    json_object_set_int_member (request, "position_ms", self->target_ms);
   if (pin)
     json_object_set_string_member (request, "pin", pin);
   if (g_str_equal (op, "start"))
@@ -196,6 +207,7 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
         }
       else
         {
+          json_object_set_boolean_member (request, "progress", TRUE);
           json_object_set_string_member (source, "kind", "file");
           json_object_set_string_member (source, "path", self->path);
           guint audio = nd_source_spec_get_audio_track (self->media);
@@ -301,6 +313,37 @@ error_message (NdFilePlayer *self, const gchar *code)
 }
 
 static void
+file_progress (NdFilePlayer *self, JsonObject *obj, gint64 seq, gboolean seeked)
+{
+  if (!self->confirmed || self->desktop || self->stopping || self->pairing ||
+      self->seeking != seeked || self->controlling != seeked ||
+      (seeked && self->pending) ||
+      !g_str_equal (text_field (obj, "state"), self->paused ? "paused" : "playing"))
+    return;
+  JsonNode *position = json_object_get_member (obj, "position_ms");
+  JsonNode *duration = json_object_get_member (obj, "duration_ms");
+  JsonNode *seekable = json_object_get_member (obj, "seekable");
+  if (!position || json_node_get_value_type (position) != G_TYPE_INT64 ||
+      !duration || json_node_get_value_type (duration) != G_TYPE_INT64 ||
+      !seekable || json_node_get_value_type (seekable) != G_TYPE_BOOLEAN)
+    return;
+  gint64 pos = json_node_get_int (position);
+  gint64 total = json_node_get_int (duration);
+  if (pos < -1 || total < -1 || (total >= 0 && pos > total) ||
+      (seeked && pos < 0) || total > G_GINT64_CONSTANT (9007199254740991))
+    return;
+  self->sequence = seq;
+  self->duration_ms = total;
+  self->seekable = json_node_get_boolean (seekable) && total > 0 && pos >= 0;
+  if (seeked)
+    {
+      self->seeking = self->controlling = FALSE;
+      g_clear_handle_id (&self->timer, g_source_remove);
+    }
+  g_signal_emit (self, progress_signal, 0, pos, total, self->seekable);
+}
+
+static void
 on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
 {
   g_autoptr(JsonParser) parser = json_parser_new ();
@@ -336,6 +379,11 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       number_field (obj, "generation") != self->generation || seq <= self->sequence)
     return;
   const gchar *event = text_field (obj, "event");
+  if (g_str_equal (event, "progress") || g_str_equal (event, "seeked"))
+    {
+      file_progress (self, obj, seq, g_str_equal (event, "seeked"));
+      return;
+    }
   if (g_str_equal (event, "transport"))
     {
       /* Never forward arbitrary helper strings or stale listener details. */
@@ -391,6 +439,8 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
           control_failed (self);
           return;
         }
+      if (self->seeking)
+        return;
       const gchar *expected = self->paused ? "playing" : "paused";
       if (!g_str_equal (event, "state") || !g_str_equal (text_field (obj, "state"), expected))
         return;
@@ -530,12 +580,25 @@ nd_file_player_set_paused (NdFilePlayer *self, gboolean paused)
   return self->controlling;
 }
 
+gboolean
+nd_file_player_seek (NdFilePlayer *self, gint64 position_ms)
+{
+  if (!self->uuid || !self->ready || self->desktop || !self->confirmed ||
+      self->stopping || self->pairing || self->controlling || self->pending ||
+      !self->seekable || position_ms < 0 || position_ms >= self->duration_ms)
+    return FALSE;
+  self->target_ms = position_ms;
+  self->seeking = self->controlling = TRUE;
+  command (self, "seek", NULL);
+  return self->seeking;
+}
+
 void
 nd_file_player_stop (NdFilePlayer *self)
 {
   if (!self->uuid || self->stopping)
     return;
-  self->controlling = FALSE;
+  self->seeking = self->controlling = FALSE;
   self->stopping = TRUE;
   if (!self->ready || self->desktop)
     {
@@ -574,6 +637,9 @@ nd_file_player_class_init (NdFilePlayerClass *klass)
   G_OBJECT_CLASS (klass)->dispose = nd_file_player_dispose;
   transport_signal = g_signal_new ("transport", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
                                    0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_STRING);
+  progress_signal = g_signal_new ("progress", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
+                                  0, NULL, NULL, NULL, G_TYPE_NONE, 3,
+                                  G_TYPE_INT64, G_TYPE_INT64, G_TYPE_BOOLEAN);
   state_signal = g_signal_new ("state", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
                                0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
 }

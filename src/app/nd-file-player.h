@@ -29,6 +29,10 @@ void nd_file_player_pair (NdFilePlayer *self, const gchar *pin);
 /* File only. TRUE means submitted, not confirmed. Keep the previous state
  * until paused, playing, control_failed or a terminal event arrives. */
 gboolean nd_file_player_set_paused (NdFilePlayer *self, gboolean paused);
+/* File-only "progress" signal (gint64 position_ms, gint64 duration_ms,
+ * gboolean seekable). Unknown times are -1. A seek completes on a confirmed
+ * position or control_failed, independently of the paused state. */
+gboolean nd_file_player_seek (NdFilePlayer *self, gint64 position_ms);
 void nd_file_player_stop (NdFilePlayer *self);
 void nd_file_player_forget (NdFilePlayer *self);
 

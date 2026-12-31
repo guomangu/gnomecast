@@ -801,3 +801,12 @@ msgstr "Indéterminé ou ambigu"
 
 msgid "nftables pattern"
 msgstr "Motif nftables"
+
+msgid "Playback position"
+msgstr "Position de lecture"
+
+msgid "Seeking unavailable on this receiver or file."
+msgstr "Ce récepteur ou ce fichier ne permet pas de changer la position de lecture."
+
+msgid "The receiver did not confirm the seek. Try again."
+msgstr "Le récepteur n’a pas confirmé le déplacement. Réessayez."
