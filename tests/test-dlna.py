@@ -28,7 +28,7 @@ class Renderer(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/xml")
         self.end_headers()
-        self.wfile.write(DESCRIPTION)
+        self.wfile.write(self.server.description)
 
     def do_POST(self):
         if self.path != "/control":
@@ -43,7 +43,7 @@ class Renderer(http.server.BaseHTTPRequestHandler):
             <s:Body><u:GetTransportInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
             <CurrentTransportState>PLAYING</CurrentTransportState>
             <CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>
-            </u:GetTransportInfoResponse></s:Body></s:Envelope>""")
+            </u:GetTransportInfoResponse></s:Body></s:Envelope>""".replace(b"PLAYING", self.server.transport))
             self.server.probed.set()
         else:
             self.server.actions.put((method, uri))
@@ -62,13 +62,29 @@ class DLNA(unittest.TestCase):
     def test_ipc_cancel(self):
         self.play(True, "cancel")
 
-    def play(self, ipc, shutdown=None):
+    def test_natural_restart(self):
+        self.play(True, "restart")
+
+    def test_foreign_control(self):
+        self.play(True, "foreign")
+
+    def renderer(self):
         device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Renderer)
         device.actions = queue.Queue()
         device.probed = threading.Event()
         self.addCleanup(device.server_close)
         threading.Thread(target=device.serve_forever, daemon=True).start()
         self.addCleanup(device.shutdown)
+        device.description = DESCRIPTION
+        device.transport = b"PLAYING"
+        return device
+
+    def play(self, ipc, shutdown=None):
+        device = self.renderer()
+        if shutdown == "foreign":
+            foreign = self.renderer()
+            control = f"http://127.0.0.1:{foreign.server_port}/control"
+            device.description = DESCRIPTION.replace(b"/control<", control.encode() + b"<")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         media = Path(tmp.name) / "vidéo test.mp4"
@@ -108,6 +124,16 @@ class DLNA(unittest.TestCase):
                 start["route"]["location"] = device_url
                 start["source"]["path"] = str(media)
                 send(start)
+                if shutdown == "foreign":
+                    for expected in ("state", "error", "ended"):
+                        event = receive()
+                        self.assertEqual(event["event"], expected)
+                        self.assertEqual(event["session"], "s1")
+                    proc.stdin.close()
+                    self.assertEqual(proc.wait(timeout=5), 0)
+                    self.assertTrue(device.actions.empty())
+                    self.assertTrue(foreign.actions.empty())
+                    return
             method, uri = device.actions.get(timeout=10)
             self.assertEqual(method, "SetAVTransportURI")
             self.assertEqual(device.actions.get(timeout=5)[0], "Play")
@@ -155,7 +181,36 @@ class DLNA(unittest.TestCase):
                     self.assertGreater(event["seq"], previous)
                     previous = event["seq"]
                 self.assertTrue(device.probed.wait(1))
-                if shutdown:
+                if shutdown == "restart":
+                    device.transport = b"STOPPED"
+                    ended = receive()
+                    self.assertEqual((ended["event"], ended["session"], ended["generation"]),
+                                     ("ended", "s1", 1))
+                    self.assertGreater(ended["seq"], previous)
+                    self.assertTrue(device.actions.empty(), "redundant Stop after natural end")
+                    with self.assertRaises(ConnectionRefusedError):
+                        conn.connect()
+                    send({"v": 1, "id": "forget", "op": "forget"})
+                    device.transport = b"PLAYING"
+                    start.update(id="restart", generation=2)
+                    send(start)
+                    method, next_uri = device.actions.get(timeout=5)
+                    self.assertEqual(method, "SetAVTransportURI")
+                    self.assertNotEqual(uri, next_uri)
+                    self.assertEqual(device.actions.get(timeout=5)[0], "Play")
+                    for expected in ("connecting", "playing"):
+                        event = receive()
+                        self.assertEqual((event["event"], event["state"]), ("state", expected))
+                        self.assertEqual((event["session"], event["generation"]), ("s1", 2))
+                    old = {"v": 1, "id": "old", "op": "stop", "session": "s1", "generation": 1}
+                    proc.stdin.write(json.dumps(old).encode() + b"\n")
+                    stale = receive()
+                    self.assertFalse(stale["ok"])
+                    self.assertEqual(stale["error"], "STALE_SESSION")
+                    send(dict(old, id="new", generation=2))
+                    ended = receive()
+                    self.assertEqual((ended["event"], ended["generation"]), ("ended", 2))
+                elif shutdown:
                     command = {"v": 1, "id": "8", "op": shutdown, "session": "s1", "generation": 2}
                     proc.stdin.write(json.dumps(command).encode() + b"\n")
                     stale = receive()
