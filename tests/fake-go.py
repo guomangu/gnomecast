@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+import time
 
 mode = os.path.basename(sys.argv[0])
 if sys.argv[1:] != ["--ipc"] or json.loads(sys.stdin.readline()) != {
@@ -29,6 +30,9 @@ else:
         sys.stderr.write("diagnostic\n" * 32768)
         sys.stderr.flush()
     print('{"v":1,"reply":"1","ok":true,"future":42}', flush=True)
+    if mode == "stubborn":
+        sys.stdin.read()
+        time.sleep(30)
     if mode in ("crash", "eof"):
         # Wait for a request so the exit cannot race the ready signal.
         sys.stdin.readline()

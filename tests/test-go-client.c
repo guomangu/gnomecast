@@ -19,7 +19,9 @@ static void
 ready_cb (NdGoClient *client, Scenario *s)
 {
   s->ready++;
-  if (g_str_equal (s->mode, "cancel"))
+  if (g_str_equal (s->mode, "stubborn"))
+    nd_go_client_stop (client);
+  else if (g_str_equal (s->mode, "cancel"))
     g_cancellable_cancel (s->cancel);
   else if (g_str_equal (s->mode, "exchange"))
     {
@@ -89,7 +91,7 @@ run_case (gconstpointer data)
   g_autoptr(GCancellable) cancel = g_cancellable_new ();
   Scenario s = { .mode = mode, .cancel = cancel };
   gboolean exchange = g_str_equal (mode, "real") || g_str_equal (mode, "exchange");
-  gboolean success = exchange || g_str_equal (mode, "cancel") ||
+  gboolean success = exchange || g_str_equal (mode, "stubborn") || g_str_equal (mode, "cancel") ||
                      g_str_equal (mode, "queue");
   gboolean ready = success || g_str_equal (mode, "crash") || g_str_equal (mode, "eof");
   guint deadline = g_timeout_add (9000, watchdog, (gpointer) mode);
@@ -118,7 +120,7 @@ int
 main (int argc, char **argv)
 {
   static const char *modes[] = { "exchange", "cancel", "queue", "version", "crash",
-                                 "eof", "invalid", "oversize", "partial", "timeout", "missing" };
+                                 "eof", "invalid", "oversize", "partial", "timeout", "missing", "stubborn" };
   g_test_init (&argc, &argv, NULL);
   g_assert_cmpint (argc, >=, 2);
   helper = argv[1];
