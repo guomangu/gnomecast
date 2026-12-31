@@ -93,3 +93,5 @@ Définir GND_RTSP_RESUME=1 pour ajouter une pause de 800 ms et cinq secondes de 
 Les modes `dlna-silent`, `cast-silent` et `airplay1-silent` de check-pipewire.sh maintiennent la tonalité locale et coupent sa transmission. Pour interrompre uniquement le producteur vidéo, utiliser `suspend` en DLNA, `cast-suspend` ou `airplay1-suspend` en HLS.
 
 Le scénario GTK muted contrôle le choix sans son et la transmission du paramètre au moteur. Les essais de capture native interceptent toute tentative d’initialisation PulseAudio lorsque le son est désactivé.
+
+Les modes `portrait` et `wide` vérifient le format entier du flux H.264 (hauteur plafonnée à 1080). Les variantes `portrait-fill` et `wide-fill` doivent supprimer les marges ajoutées à la mire centrale.

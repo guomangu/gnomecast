@@ -73,3 +73,5 @@ rtsp-start.py mesure sur la mire le premier tampon MPEG-TS reçu puis la premiè
 Dans les essais HLS de suspension, le lecteur vérifie trois segments distincts avant, pendant et après la pause. La mire doit rester visible et immobile pendant la pause et le son doit continuer. Les modes silencieux contrôlent une seule piste H.264 malgré le son émis par le système isolé.
 
 Le test capture-source contrôle également les échantillons du silence de remplacement sur la voie native. Le faux portail vérifie que le choix sans son précède le démarrage de la capture.
+
+Pour les fenêtres en 641×1139 et 1281×361, le test PipeWire attend respectivement 608×1080 et 1280×360 en entier et 640×360 sans bordure en remplissage.

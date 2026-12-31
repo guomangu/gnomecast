@@ -50,13 +50,13 @@ def complete_sample(data, audio):
     return b"".join(p for i, p in enumerate(packets) if i < ends.get(pid(p), len(packets)))
 
 
-def verify(data, audio, held=False):
+def verify(data, audio, held=False, size_px=(640, 360)):
     sp.run(FF + ["-xerror", "-i", "pipe:0", "-f", "null", "-"],
            input=data, check=True, timeout=15)
     streams = json.loads(sp.check_output([
         "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
         "-of", "json", "pipe:0"], input=data, timeout=10))["streams"]
-    assert {"codec_name": "h264", "width": 640, "height": 360} in streams
+    assert {"codec_name": "h264", "width": size_px[0], "height": size_px[1]} in streams, streams
     if audio:
         assert {"codec_name": "aac"} in streams
     else:
@@ -123,11 +123,13 @@ def run():
     # The only moving area is the central 640x360 rectangle. All padding
     # must disappear from the decoded frame, including odd edge pixels.
     borders = {
-        "portrait-fill": ["top=-389", "bottom=-390", "right=-1"],
-        "wide-fill": ["left=-320", "right=-321", "bottom=-1"],
+        "portrait": ["top=-389", "bottom=-390", "right=-1"],
+        "wide": ["left=-320", "right=-321", "bottom=-1"],
     }
-    edges = borders.get(mode, ["top=-60", "bottom=-60"])
-    padding = ["videobox", *edges, "!"] if fill else []
+    edges = borders.get(transport, ["top=-60", "bottom=-60"])
+    dimensions = {"portrait": (608, 1080), "wide": (1280, 360)}
+    size_px = (640, 360) if fill else dimensions.get(transport, (640, 360))
+    padding = ["videobox", *edges, "!"] if fill or transport in borders else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
@@ -264,7 +266,7 @@ def run():
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
     if not hls:
         data = complete_sample(data, audio)
-    verify(data, audio)
+    verify(data, audio, size_px=size_px)
     if fill or mode == "suspend":
         pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
             "-pix_fmt", "gray", "-f", "rawvideo", "-"], input=data, timeout=12)
@@ -276,7 +278,7 @@ def run():
             assert len(spots) > 180 and len(set(spots[-30:])) > 5, "motion did not resume"
             assert any(len(set(spots[i:i+40])) <= 4 for i in range(len(spots)-40)), "no hold"
     sound = "AAC 440 Hz" if audio else "no audio track"
-    print(f"PASS PipeWire → {mode}: moving 640x360 H.264, {sound}, stop and port closure")
+    print(f"PASS PipeWire → {mode}: moving {size_px[0]}x{size_px[1]} H.264, {sound}, stop and port closure")
 
 
 if __name__ == "__main__":
