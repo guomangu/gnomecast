@@ -25,7 +25,7 @@ class Handler(socketserver.StreamRequestHandler):
         state = "PLAYING"
         app = None
         media = None
-        for _ in range(100):
+        for _ in range(1024):  # Repeated status polls during unconfirmed seeks.
             try:
                 prefix = self.rfile.read(4)
             except (BrokenPipeError, ConnectionResetError):
