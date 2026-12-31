@@ -24,6 +24,8 @@ type request struct {
 	Route                      route
 	PIN                        string
 	Source                     sourceSpec
+	Progress                   bool   `json:"progress,omitempty"`
+	PositionMS                 *int64 `json:"position_ms,omitempty"`
 }
 
 type sourceSpec struct {
@@ -150,6 +152,9 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	var pending *challenge
 	var controls chan fileCommand
 	var control pendingControl
+	var samples chan mediaProgress
+	var latest mediaProgress
+	var earlySample bool
 	var active request
 	var seq uint64
 	var trace *transportTrace
@@ -210,6 +215,12 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": kind, "state": state}
 		if desktop && kind == "state" && state == "playing" {
 			m["detail"] = liveDetail
+		}
+		if kind == "progress" || kind == "seeked" {
+			m["position_ms"], m["duration_ms"], m["seekable"] = latest.position, latest.duration, latest.seekable
+			if !latest.seekable {
+				m["code"] = "SEEK_UNAVAILABLE"
+			}
 		}
 		if kind == "ended" {
 			m["completed"] = completed
@@ -272,9 +283,28 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			if err := event("control_failed"); err != nil {
 				return err
 			}
+		case sample := <-samples:
+			if state == "connecting" || state == "preparing" {
+				latest = sample
+				earlySample = true
+			}
+			if state == "playing" || state == "paused" {
+				latest = sample
+				if !control.command.Seek {
+					if err := event("progress"); err != nil {
+						return err
+					}
+				}
+			}
 		case confirmed := <-control.command.result:
 			kind := "control_failed"
-			if confirmed {
+			if confirmed && control.command.Seek {
+				select {
+				case latest = <-control.command.confirmed:
+					kind = "seeked"
+				default:
+				}
+			} else if confirmed {
 				kind = "state"
 				state = "playing"
 				if control.command.Pause {
@@ -294,7 +324,14 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			if err := event("state"); err != nil {
 				return err
 			}
+			if earlySample {
+				if err := event("progress"); err != nil {
+					return err
+				}
+				earlySample = false
+			}
 		case err := <-done:
+			samples = nil
 			control = pendingControl{}
 			controls = nil
 			preparing = nil
@@ -371,6 +408,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				}
 			case !hello:
 				failure = "HELLO_REQUIRED"
+			case r.Op == "start" && desktop && r.Progress:
+				failure = "UNAVAILABLE"
 			case r.Op == "start":
 				if done != nil {
 					failure = "BUSY"
@@ -380,8 +419,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					start = true
 					reply["session"] = r.Session
 				}
-			case r.Op == "pause" || r.Op == "resume":
-				failure = control.begin(r, active, state, desktop, controls)
+			case r.Op == "pause" || r.Op == "resume" || r.Op == "seek":
+				failure = control.begin(r, active, state, desktop, controls, latest)
 			case r.Op == "stop" || r.Op == "cancel" || r.Op == "status":
 				if done != nil && (r.Session != active.Session || r.Generation != active.Generation) {
 					failure = "STALE_SESSION"
@@ -460,6 +499,12 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				session, stop = context.WithCancel(ctx)
 				if !desktop {
 					session, controls = withFileControls(session)
+					latest = newProgress(-1, -1, false)
+					earlySample = false
+					if active.Progress {
+						samples = make(chan mediaProgress)
+						session = context.WithValue(session, progressKey{}, samples)
+					}
 				}
 				done = make(chan error, 1)
 				playing = make(chan struct{})

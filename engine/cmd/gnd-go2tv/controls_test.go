@@ -53,3 +53,78 @@ func TestFileControlGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestPositionOptIn(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	out := make(chan mediaProgress, 1)
+	reportProgress(ctx, 1, 2, true)
+	if wantsProgress(ctx) {
+		t.Fatal("unexpected opt-in")
+	}
+	ctx = context.WithValue(ctx, progressKey{}, out)
+	reportProgress(ctx, 7000, 8000, true)
+	sample := <-out
+	if !wantsProgress(ctx) || !sample.seekable || sample.position != 7000 {
+		t.Fatal(sample)
+	}
+	if newProgress(-1, 8000, true).seekable || newProgress(1, 0, true).seekable || newProgress(1, 1<<53, true).seekable {
+		t.Fatal("invalid bounds")
+	}
+	out <- sample
+	cancel()
+	reportProgress(ctx, 1, 2, true)
+}
+
+func TestSeekControls(t *testing.T) {
+	_, queue := withFileControls(t.Context())
+	active := request{Session: "media", Generation: 3, Progress: true}
+	target := int64(4000)
+	req := request{Op: "seek", Session: "media", Generation: 3, PositionMS: &target}
+	sample := newProgress(2000, 9000, true)
+	for _, tc := range []struct {
+		ms    int64
+		state string
+		want  string
+	}{
+		{-1, "playing", "INVALID_POSITION"}, {9000, "playing", "INVALID_POSITION"}, {0, "connecting", "INVALID_STATE"},
+		{0, "paused", ""}, {4000, "playing", ""},
+	} {
+		target = tc.ms
+		var p pendingControl
+		if got := p.begin(req, active, tc.state, false, queue, sample); got != tc.want {
+			t.Fatalf("got %s", got)
+		}
+		if tc.want != "" {
+			continue
+		}
+		if !p.command.Seek || p.command.Pause != (tc.state == "paused") {
+			t.Fatal("playback state")
+		}
+		if p.begin(req, active, tc.state, false, queue, sample) != "BUSY" {
+			t.Fatal("overlap")
+		}
+		p.command.FinishSeek(target+100, 9000)
+		if !<-p.command.result || (<-p.command.confirmed).position != target+100 {
+			t.Fatal("confirmation")
+		}
+	}
+	var p pendingControl
+	if p.begin(req, active, "playing", true, queue, sample) != "UNAVAILABLE" {
+		t.Fatal("desktop")
+	}
+	if p.begin(req, active, "playing", false, queue, newProgress(1, 2, false)) != "UNAVAILABLE" {
+		t.Fatal("unsupported")
+	}
+	active.Progress = false
+	if p.begin(req, active, "playing", false, queue, sample) != "UNAVAILABLE" {
+		t.Fatal("no opt-in")
+	}
+	active.Progress = true
+	if p.begin(req, active, "playing", false, queue, sample) != "" {
+		t.Fatal("rejected")
+	}
+	p.command.FinishSeek(8000, 9000)
+	if <-p.command.result {
+		t.Fatal("unconfirmed jump")
+	}
+}
