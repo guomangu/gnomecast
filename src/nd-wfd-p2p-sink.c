@@ -32,6 +32,7 @@ struct _NdWFDP2PSink
   NdSinkState         state;
 
   GCancellable       *cancellable;
+  gboolean            stopping;
 
   NMClient           *nm_client;
   NMDevice           *nm_device;
@@ -85,6 +86,40 @@ G_DEFINE_TYPE_EXTENDED (NdWFDP2PSink, nd_wfd_p2p_sink, G_TYPE_OBJECT, 0,
 static GParamSpec * props[PROP_LAST] = { NULL, };
 
 
+/* Each start owns a distinct cancellable. Keeping that token alive prevents
+ * pointer reuse without retaining a sink after the user closes the session. */
+typedef struct
+{
+  GWeakRef owner;
+  GCancellable *token;
+} P2PAttempt;
+
+static P2PAttempt *
+attempt_new (NdWFDP2PSink *self)
+{
+  P2PAttempt *attempt = g_new0 (P2PAttempt, 1);
+  g_weak_ref_init (&attempt->owner, self);
+  attempt->token = g_object_ref (self->cancellable);
+  return attempt;
+}
+
+static void
+attempt_free (P2PAttempt *attempt)
+{
+  g_weak_ref_clear (&attempt->owner);
+  g_object_unref (attempt->token);
+  g_free (attempt);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (P2PAttempt, attempt_free)
+
+static gboolean
+attempt_current (P2PAttempt *attempt, NdWFDP2PSink *self, NdSinkState state)
+{
+  return self && self->cancellable == attempt->token && self->state == state &&
+         !self->stopping && !g_cancellable_is_cancelled (attempt->token);
+}
+
 static void
 peer_notify_cb (NdWFDP2PSink *self, GParamSpec *pspec, NMWifiP2PPeer *peer)
 {
@@ -97,7 +132,7 @@ peer_notify_cb (NdWFDP2PSink *self, GParamSpec *pspec, NMWifiP2PPeer *peer)
 static void
 notify_active_connection_cb (NdWFDP2PSink *self, GParamSpec *pspec, NMDevice *device)
 {
-  if (!self->nm_ac)
+  if (self->stopping || !self->nm_ac)
     return;
 
   /* Nothing to do if it is still the correct connection. */
@@ -252,6 +287,7 @@ nd_wfd_p2p_sink_finalize (GObject *object)
   g_clear_object (&sink->nm_client);
   g_clear_object (&sink->nm_device);
   g_clear_object (&sink->nm_peer);
+  g_clear_pointer (&sink->uuid, g_free);
 
   g_clear_object (&sink->missing_video_codec);
   g_clear_object (&sink->missing_audio_codec);
@@ -397,19 +433,21 @@ watch_client (NdWFDP2PSink *sink, WfdClient *client)
 static void
 client_connected_cb (NdWFDP2PSink *sink, WfdClient *client, WfdServer *server)
 {
+  if (sink->server != server || sink->state != ND_SINK_STATE_WAIT_SOCKET || sink->stopping)
+    return;
+
   g_debug ("NdWfdP2PSink: Got client connection");
 
   g_signal_handlers_disconnect_by_func (sink->server, client_connected_cb, sink);
+  watch_client (sink, client);
   sink->state = ND_SINK_STATE_WAIT_STREAMING;
   g_object_notify (G_OBJECT (sink), "state");
-
-  watch_client (sink, client);
 }
 
 static GstElement *
 server_create_source_cb (NdWFDP2PSink *sink, WfdServer *server)
 {
-  GstElement *res;
+  GstElement *res = NULL;
 
   g_signal_emit_by_name (sink, "create-source", &res);
 
@@ -419,7 +457,7 @@ server_create_source_cb (NdWFDP2PSink *sink, WfdServer *server)
 static GstElement *
 server_create_audio_source_cb (NdWFDP2PSink *sink, WfdServer *server)
 {
-  GstElement *res;
+  GstElement *res = NULL;
 
   g_signal_emit_by_name (sink, "create-audio-source", &res);
 
@@ -432,21 +470,30 @@ p2p_connected (GObject      *source_object,
                gpointer      user_data)
 {
   g_autoptr(GError) error = NULL;
-  NdWFDP2PSink *sink = ND_WFD_P2P_SINK (user_data);
+  g_autoptr(P2PAttempt) attempt = user_data;
+  g_autoptr(NdWFDP2PSink) sink = g_weak_ref_get (&attempt->owner);
   NMActiveConnection *ac = NULL;
-  GStrv missing_video = NULL, missing_audio = NULL;
+  g_auto(GStrv) missing_video = NULL;
+  g_auto(GStrv) missing_audio = NULL;
   gboolean have_wfd_codecs;
 
   g_debug ("NdWfdP2PSink: Got P2P connection");
 
   ac = nm_client_add_and_activate_connection2_finish (NM_CLIENT (source_object), res, NULL, &error);
-  if (!ac)
+  if (!attempt_current (attempt, sink, ND_SINK_STATE_WAIT_P2P))
     {
-      /* Operation was aborted */
-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        return;
-
-      g_warning ("Error activating connection: %s", error->message);
+      /* Only undo the connection created by this request. Disconnecting
+       * the device could destroy a newer activation on the same radio. */
+      if (ac && (!sink || sink->nm_ac != ac))
+        nm_client_deactivate_connection_async (NM_CLIENT (source_object), ac, NULL, NULL, NULL);
+      g_clear_object (&ac);
+      return;
+    }
+  if (!ac || sink->server)
+    {
+      if (ac)
+        nm_client_deactivate_connection_async (NM_CLIENT (source_object), ac, NULL, NULL, NULL);
+      g_clear_object (&ac);
       nd_wfd_p2p_sink_sink_stop_stream_int (sink);
       sink->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (sink), "state");
@@ -454,8 +501,6 @@ p2p_connected (GObject      *source_object,
     }
 
   sink->nm_ac = ac;
-
-  g_assert (sink->server == NULL);
   sink->server = wfd_server_new ();
 
   have_wfd_codecs = wfd_server_lookup_encoders (sink->server,
@@ -469,11 +514,15 @@ p2p_connected (GObject      *source_object,
   sink->missing_audio_codec = gtk_string_list_new ((const char *const *) missing_audio);
 
   g_object_notify (G_OBJECT (sink), "missing-video-codec");
+  if (!attempt_current (attempt, sink, ND_SINK_STATE_WAIT_P2P))
+    return;
   g_object_notify (G_OBJECT (sink), "missing-audio-codec");
 
+  if (!attempt_current (attempt, sink, ND_SINK_STATE_WAIT_P2P))
+    return;
   if (!have_wfd_codecs)
     {
-      g_warning ("NdWfdP2PSink: Essential codecs are missing!");
+      nd_wfd_p2p_sink_sink_stop_stream_int (sink);
       sink->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (sink), "state");
 
@@ -488,10 +537,9 @@ p2p_connected (GObject      *source_object,
 
   if (sink->server_source_id == 0)
     {
+      nd_wfd_p2p_sink_sink_stop_stream_int (sink);
       sink->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (sink), "state");
-      g_clear_object (&sink->server);
-
       return;
     }
 
@@ -526,8 +574,9 @@ firewall_ready (GObject      *source_object,
   g_autoptr(NMConnection) connection = NULL;
   g_autoptr(GVariantBuilder) builder = NULL;
   g_autoptr(GBytes) wfd_ies = NULL;
-  NdWFDP2PSink *self = NULL;
-  GVariant *options = NULL;
+  g_autoptr(P2PAttempt) attempt = user_data;
+  g_autoptr(NdWFDP2PSink) self = g_weak_ref_get (&attempt->owner);
+  g_autoptr(GVariant) options = NULL;
   NMSetting *general_setting;
   NMSetting *p2p_setting;
   NMSetting *ipv4_setting;
@@ -537,33 +586,44 @@ firewall_ready (GObject      *source_object,
   g_debug ("NdWfdP2PSink: Got firewall information");
 
   firewall_ok = nd_firewalld_ensure_wfd_zone_finish (ND_FIREWALLD (source_object), res, &error);
+  if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))
+    return;
+
+  g_clear_pointer (&self->missing_firewall_zone, g_free);
   if (!firewall_ok)
     {
-      /* Operation was aborted */
-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        return;
-
-      g_warning ("Error with firewall: %s", error->message);
-      self = ND_WFD_P2P_SINK (user_data);
+      self->missing_firewall_zone = g_strdup (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)
+                                               ? ND_WFD_ZONE : "firewalld-check-failed");
       nd_wfd_p2p_sink_sink_stop_stream_int (self);
       self->state = ND_SINK_STATE_ERROR;
-      self->missing_firewall_zone = ND_WFD_ZONE;
+      g_object_freeze_notify (G_OBJECT (self));
       g_object_notify (G_OBJECT (self), "state");
       g_object_notify (G_OBJECT (self), "missing-firewall-zone");
+      g_object_thaw_notify (G_OBJECT (self));
       return;
     }
 
-  self = ND_WFD_P2P_SINK (user_data);
   self->state = ND_SINK_STATE_WAIT_P2P;
-  self->missing_firewall_zone = NULL;
-  g_object_notify (G_OBJECT (self), "state");
   g_object_notify (G_OBJECT (self), "missing-firewall-zone");
+  if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
+    return;
+  g_object_notify (G_OBJECT (self), "state");
+  if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
+    return;
+  if (!self->nm_client || !self->nm_device || !self->nm_peer ||
+      !nm_object_get_path (NM_OBJECT (self->nm_peer)))
+    {
+      nd_wfd_p2p_sink_sink_stop_stream_int (self);
+      self->state = ND_SINK_STATE_ERROR;
+      g_object_notify (G_OBJECT (self), "state");
+      return;
+    }
 
   builder = g_variant_builder_new (G_VARIANT_TYPE_VARDICT);
   g_variant_builder_add (builder, "{sv}", "bind-activation", g_variant_new_string ("dbus-client"));
   g_variant_builder_add (builder, "{sv}", "persist", g_variant_new_string ("volatile"));
 
-  options = g_variant_builder_end (builder);
+  options = g_variant_ref_sink (g_variant_builder_end (builder));
 
   /* Static WFD IEs describing a source with the RTSP server on port 7236. */
   wfd_ies = g_bytes_new_static ("\x00\x00\x06\x00\x90\x1c\x44\x00\xc8", 9);
@@ -601,9 +661,11 @@ firewall_ready (GObject      *source_object,
                                           self->nm_device,
                                           nm_object_get_path (NM_OBJECT (self->nm_peer)),
                                           options,
-                                          self->cancellable,
+                                          /* Keep the reply so a late activation can be
+                                           * deactivated by its own object, not by device. */
+                                          NULL,
                                           p2p_connected,
-                                          self);
+                                          g_steal_pointer (&attempt));
 }
 
 static NdSink *
@@ -612,16 +674,26 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
   g_autoptr(NdFirewalld) firewalld = NULL;
   NdWFDP2PSink *self = ND_WFD_P2P_SINK (sink);
 
-  g_return_val_if_fail (self->state == ND_SINK_STATE_DISCONNECTED, NULL);
+  if (self->stopping || self->state != ND_SINK_STATE_DISCONNECTED)
+    return NULL;
+
+  g_autoptr(NdWFDP2PSink) guard = g_object_ref (self);
+  g_autoptr(P2PAttempt) attempt = attempt_new (self);
+  g_clear_pointer (&self->missing_firewall_zone, g_free);
 
   self->state = ND_SINK_STATE_ENSURE_FIREWALL;
+  g_object_notify (G_OBJECT (self), "missing-firewall-zone");
+  if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))
+    return NULL;
   g_object_notify (G_OBJECT (self), "state");
 
+  if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))
+    return NULL;
   firewalld = nd_firewalld_new ();
   nd_firewalld_ensure_wfd_zone (firewalld,
                                 self->cancellable,
                                 firewall_ready,
-                                self);
+                                g_steal_pointer (&attempt));
 
   return g_object_ref (sink);
 }
@@ -629,10 +701,12 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
 static void
 nd_wfd_p2p_sink_sink_stop_stream_int (NdWFDP2PSink *self)
 {
-  g_cancellable_cancel (self->cancellable);
-  g_clear_object (&self->cancellable);
-
+  if (self->stopping)
+    return;
+  self->stopping = TRUE;
+  g_autoptr(GCancellable) old = g_steal_pointer (&self->cancellable);
   self->cancellable = g_cancellable_new ();
+  g_cancellable_cancel (old);
 
   /* Destroy the server that is streaming. */
   if (self->server_source_id)
@@ -661,9 +735,11 @@ nd_wfd_p2p_sink_sink_stop_stream_int (NdWFDP2PSink *self)
    * nm_ac will be unset if something else destroyed the connection already */
   if (self->nm_ac)
     {
-      nm_device_disconnect_async (self->nm_device, NULL, NULL, NULL);
-      g_clear_object (&self->nm_ac);
+      NMActiveConnection *ac = g_steal_pointer (&self->nm_ac);
+      nm_client_deactivate_connection_async (self->nm_client, ac, NULL, NULL, NULL);
+      g_object_unref (ac);
     }
+  self->stopping = FALSE;
 }
 
 static void
@@ -671,7 +747,7 @@ nd_wfd_p2p_sink_sink_stop_stream (NdSink *sink)
 {
   NdWFDP2PSink *self = ND_WFD_P2P_SINK (sink);
 
-  if (self->state == ND_SINK_STATE_DISCONNECTED)
+  if (self->stopping || self->state == ND_SINK_STATE_DISCONNECTED)
     return;
 
   nd_wfd_p2p_sink_sink_stop_stream_int (self);
