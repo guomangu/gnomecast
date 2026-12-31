@@ -2,7 +2,19 @@
 
 Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) communique avec le [moteur Go](engine/README.md) selon le [contrat privé](protocol/README.md).
 
+## Essayer la préversion RPM
+
+Le paquet de test lance **Gnomecast** sous l’identité `org.gnomecast.Preview`. Il peut cohabiter avec GNOME Network Displays. Vérifier le [guide de la préversion](packaging/README.md) pour l’installation, les limites et le retour arrière.
+
+- **Bureau**. Sélectionner un récepteur Miracast ou Google Cast avec le moteur GND. Autoriser ensuite l’écran ou la fenêtre dans le portail GNOME. Pour un Fire TV Stick avec duplication Miracast, activer la duplication sur la clé avant de chercher la cible. Vérifier le son avec une source de test, arrêter, puis refuser le portail lors d’un deuxième essai. Aucune capture ne doit continuer.
+- **Fichier**. Choisir un MP4 local H.264/AAC court, puis une route Go2TV DLNA, Cast ou AirPlay. Le sélecteur d’écran ne doit pas s’ouvrir. Changer d’espace de travail, arrêter et relancer. Pour AirPlay, saisir le code affiché sur le récepteur. Oublier les appairages au repos ou fermer la fenêtre pour vider les clés en mémoire.
+- **Réseau**. Essayer d’abord deux appareils sur un même réseau IPv4 de confiance. Sélectionner l’interface puis actualiser. Le VPN, le pare-feu ou l’isolation Wi-Fi peuvent empêcher découverte ou lecture. Ne pas désactiver ces protections. La diffusion locale peut transmettre le média en clair.
+
+Cette préversion ne propose pas encore la lecture de fichier via Miracast ni le partage de bureau via DLNA ou AirPlay. Un Fire TV Stick limité à Miracast requiert un récepteur supplémentaire pour les autres protocoles. Les essais automatisés et les mires locales ne certifient aucun téléviseur. Les noms de commandes peuvent encore apparaître en anglais.
+
 ## Base GNOME Network Displays
+
+Les notes et appareils ci-dessous proviennent du projet amont. Les appareils cités ne constituent pas une liste de compatibilité vérifiée pour Gnomecast.
 
 This is an experimental implementation of Wi-Fi Display (aka Miracast).
 
