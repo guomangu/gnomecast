@@ -27,7 +27,7 @@ timeout 10 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .
 dbus-run-session -- bash -ec '
   gnomecast &
   pid=$!
-  window=$(timeout 15 xdotool search --sync --onlyvisible --pid "$pid" --name "^Gnomecast$" | head -1)
+  window=$(timeout 15 xdotool search --sync --onlyvisible --all --pid "$pid" --name "^Gnomecast$" | head -1)
   test -n "$window"
   xdotool getwindowname "$window"
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")

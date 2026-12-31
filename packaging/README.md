@@ -54,3 +54,5 @@ Depuis la racine extraite, avec la même chaîne Go, les en-têtes PipeWire et l
 La preview9 ajoute le cadrage des fenêtres, la gestion AirPlay 1 HLS et les délais de connexion révisés. Vérifier la mise à jour depuis la preview8 et les modes fill, suspend et airplay1 du moteur extrait.
 
 La recommandation google-noto-sans-arabic-vf-fonts fournit les glyphes arabes pour les sous-titres. Vérifier la couverture installée avec `fc-list :lang=ar family`.
+
+La preview9 est une construction de contrôle interne. Pour tester la preview10, privilégier Fedora 44 x86_64 et vérifier la mise à jour depuis la preview8 dans une image isolée. Contrôler le moteur extrait via les scénarios PipeWire, la lecture et les sous-titres avant livraison.
