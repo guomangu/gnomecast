@@ -3,6 +3,7 @@ package capture
 
 import (
 	"errors"
+	"go2tv.app/screencast/internal/pipewire"
 	"syscall"
 	"testing"
 )
@@ -58,5 +59,34 @@ func TestPortalCancel(t *testing.T) {
 	}
 	if _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
 		t.Fatal("stale grant")
+	}
+}
+
+func TestWindowRegion(t *testing.T) {
+	// Padded rows with a contrasting colour outside a 4:3 window.
+	frame := make([]byte, 28*5)
+	for y := 1; y <= 3; y++ {
+		for x := 1; x <= 4; x++ {
+			frame[y*28+x*4] = 123
+		}
+	}
+	for _, bad := range [][4]int{{-1, 0, 1, 1}, {4, 0, 3, 1}, {0, 3, 1, 3}, {0, 0, 1, 0}} {
+		if data, _, _, _ := pipewire.WindowRegion(frame, 6, 5, 28, bad[0], bad[1], bad[2], bad[3]); data != nil {
+			t.Fatal("invalid crop accepted")
+		}
+	}
+	view, w, h, pitch := pipewire.WindowRegion(frame, 6, 5, 28, 1, 1, 4, 3)
+	for _, fill := range []bool{true, false} {
+		dst := make([]byte, 32*18*4)
+		pipewire.ResizeWindow(dst, 32, 18, view, w, h, pitch, true, fill)
+		for i := 0; i < 32*18; i++ {
+			expected := byte(123)
+			if !fill && (i%32 < 4 || i%32 >= 28) {
+				expected = 0
+			}
+			if dst[i*4+2] != expected || dst[i*4] != 0 {
+				t.Fatalf("fill=%t pixel=%d", fill, i)
+			}
+		}
 	}
 }
