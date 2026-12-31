@@ -86,9 +86,9 @@ def run():
                 "-ac", "2", "test.wav"], check=True)
     sp.Popen(["pw-play", "--target", "SimOutput", "test.wav"])
     mode = os.environ.get("GND_TEST_END", "stop")
-    height = 480 if mode == "fill" else 360
+    padding = ["videobox", "top=-60", "bottom=-60", "!"] if mode == "fill" else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
-              f"video/x-raw,format=BGRA,width=640,height={height},framerate=30/1", "!",
+              "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
               "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"])
     video = wait_until(lambda: node("GnomecastTest"))
