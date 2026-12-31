@@ -1,5 +1,6 @@
 # Documentation de Gnomecast
 
+- [Audit Fire TV](audit-fire-tv.md) distingue association Wi-Fi Direct, adressage et filtrage.
 - [Manuel français](manuel.md) explique le partage de fenêtre, les contrôles et les diagnostics.
 - [Architecture](architecture.md) décrit les processus, les sources et le cycle des sessions.
 - [Sources amont](upstream.md) fixe les références utilisées lors du portage.
