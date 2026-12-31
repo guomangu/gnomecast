@@ -257,7 +257,7 @@ test_activation_phases (void)
       g_autofree char *failure = NULL;
       g_clear_pointer (&phase, g_free);
       g_object_get (sink, "p2p-phase", &phase, "p2p-error", &failure, NULL);
-      g_assert_null (phase);
+      g_assert_cmpstr (phase, ==, steps[i].phase);
       g_assert_cmpstr (failure, ==, steps[i].failure);
       nd_sink_stop_stream (ND_SINK (sink));
       g_assert_cmpuint (deactivations, ==, i + 1);

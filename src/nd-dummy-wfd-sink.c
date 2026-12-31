@@ -58,6 +58,10 @@ enum {
   PROP_MISSING_AUDIO_CODEC,
   PROP_MISSING_FIREWALL_ZONE,
 
+#ifdef ND_TEST_P2P_TIMEOUT
+  PROP_TEST_PHASE,
+  PROP_TEST_ERROR,
+#endif
   PROP_LAST = PROP_UUID,
 };
 
@@ -85,6 +89,15 @@ nd_dummy_wfd_sink_get_property (GObject    *object,
 
   switch (prop_id)
     {
+#ifdef ND_TEST_P2P_TIMEOUT
+    case PROP_TEST_PHASE:
+      g_value_set_static_string (value, "config");
+      break;
+
+    case PROP_TEST_ERROR:
+      g_value_set_static_string (value, sink->state == ND_SINK_STATE_ERROR ? "config-failed" : NULL);
+      break;
+#endif
     case PROP_UUID:
       g_value_set_string (value, sink->uuid);
       break;
@@ -154,6 +167,12 @@ nd_dummy_wfd_sink_class_init (NdDummyWFDSinkClass *klass)
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
   object_class->get_property = nd_dummy_wfd_sink_get_property;
+#ifdef ND_TEST_P2P_TIMEOUT
+  g_object_class_install_property (object_class, PROP_TEST_PHASE,
+    g_param_spec_string ("p2p-phase", NULL, NULL, NULL, G_PARAM_READABLE));
+  g_object_class_install_property (object_class, PROP_TEST_ERROR,
+    g_param_spec_string ("p2p-error", NULL, NULL, NULL, G_PARAM_READABLE));
+#endif
   object_class->finalize = nd_dummy_wfd_sink_finalize;
 
   g_object_class_override_property (object_class, PROP_UUID, "uuid");
@@ -279,6 +298,19 @@ server_create_audio_source_cb (NdDummyWFDSink *sink, WfdServer *server)
   return res;
 }
 
+#ifdef ND_TEST_P2P_TIMEOUT
+static gboolean
+simulate_link_loss (gpointer data)
+{
+  NdDummyWFDSink *self = data;
+  self->server_source_id = 0;
+  self->state = g_strcmp0 (g_getenv ("GND_TEST_P2P"), "error") == 0 ?
+    ND_SINK_STATE_ERROR : ND_SINK_STATE_DISCONNECTED;
+  g_object_notify (G_OBJECT (self), "state");
+  return G_SOURCE_REMOVE;
+}
+#endif
+
 static NdSink *
 nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
 {
@@ -289,6 +321,16 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
   g_return_val_if_fail (self->state == ND_SINK_STATE_DISCONNECTED, NULL);
   g_object_set_data (G_OBJECT (sink), "wfd-encoder-error", NULL);
 
+#ifdef ND_TEST_P2P_TIMEOUT
+  if (self->pattern)
+    {
+      const gchar *mode = g_getenv ("GND_TEST_P2P");
+      self->state = ND_SINK_STATE_WAIT_P2P;
+      if (g_strcmp0 (mode, "disconnect") == 0 || g_strcmp0 (mode, "error") == 0)
+        self->server_source_id = g_timeout_add (600, simulate_link_loss, self);
+      return g_object_ref (sink);
+    }
+#endif
   g_assert (self->server == NULL);
   self->server = wfd_server_new ();
   if (!self->file && g_object_get_data (G_OBJECT (sink), "nd-economy"))
