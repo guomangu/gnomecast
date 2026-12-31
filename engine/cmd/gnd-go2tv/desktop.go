@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"io"
 	"os/exec"
 	"sync"
@@ -17,8 +16,6 @@ import (
 	"go2tv.app/screencast/ts"
 	"golang.org/x/sys/unix"
 )
-
-var errCapture = errors.New("desktop capture unavailable")
 
 func validDesktop(r request) bool {
 	_, err := destination(r.Route)
@@ -124,26 +121,11 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 	}
 	stopHTTP := sync.OnceFunc(closeHTTP)
 	defer stopHTTP()
-	result := make(chan error, 1)
-	go func() {
-		if stream != nil {
-			result <- playDLNA(ctx, r, peer, local, mediaURL, "video/mp2t", playing, nil, stopHTTP)
-		} else {
-			result <- playRemote(ctx, r, mediaURL, "application/vnd.apple.mpegurl", playing, askPIN, keys)
-		}
-	}()
-	select {
-	case err := <-result:
-		return err
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-failed:
-		err = errors.New("live HTTP failed")
-	case <-finished:
-		err = errCapture
-	}
-	cancel()
-	stopHTTP()
-	<-result
-	return err
+	return superviseLive(ctx, 15*time.Second, playing, trace.firstMedia, failed, finished, stopHTTP, askPIN,
+		func(ctx context.Context, ready chan<- struct{}, pin pinPrompt) error {
+			if stream != nil {
+				return playDLNA(ctx, r, peer, local, mediaURL, "video/mp2t", ready, nil, stopHTTP)
+			}
+			return playRemote(ctx, r, mediaURL, "application/vnd.apple.mpegurl", ready, pin, keys)
+		})
 }

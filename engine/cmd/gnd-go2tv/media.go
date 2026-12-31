@@ -81,6 +81,10 @@ type challenge struct {
 func askForPIN(ctx context.Context, ch chan<- challenge) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	return waitForPIN(ctx, ch)
+}
+
+func waitForPIN(ctx context.Context, ch chan<- challenge) (string, error) {
 	q := challenge{make(chan string, 1), ctx}
 	select {
 	case ch <- q:

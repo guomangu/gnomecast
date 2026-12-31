@@ -18,10 +18,11 @@ type transportTrace struct {
 	port                       int
 	requested, sending, closed bool
 	events                     chan transportPhase
+	firstMedia                 chan struct{}
 }
 
 func newTransportTrace() *transportTrace {
-	return &transportTrace{events: make(chan transportPhase, 3)}
+	return &transportTrace{events: make(chan transportPhase, 3), firstMedia: make(chan struct{})}
 }
 
 func (t *transportTrace) listen(port int) {
@@ -49,6 +50,7 @@ func (t *transportTrace) advance(sent bool) {
 	if sent && !t.sending {
 		t.sending = true
 		t.events <- transportPhase{"sending", t.port}
+		close(t.firstMedia)
 	}
 }
 
