@@ -1,6 +1,6 @@
 # Diffuser avec Gnomecast
 
-Ce guide concerne la préversion 12 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
+Ce guide décrit la préversion 12 sur GNOME et les ajouts signalés de la version de développement. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
 
 ## Partager une application, un écran ou le bureau
 
@@ -9,6 +9,8 @@ Ce guide concerne la préversion 12 sur GNOME. Pour installer ou retirer le RPM,
 3. Le **Son système** est activé par défaut. Décochez-le avant de choisir le récepteur pour partager uniquement l’image. Si le récepteur exige une piste audio, Gnomecast peut fournir du silence. Choisissez le récepteur. Lorsque GNOME demande quoi partager, ouvrez l’onglet **Fenêtres** puis sélectionnez une fenêtre pour montrer uniquement cette fenêtre, ou **un écran** pour inclure les changements de fenêtre sur cet écran. Le portail détermine les choix disponibles. Une fenêtre ne couvre pas automatiquement toutes celles de l’application.
 4. Confirmez dans GNOME. Pour une fenêtre, choisissez **Remplir l’écran** pour recadrer au centre en 16/9, ou **Afficher en entier** pour conserver tous les menus. Le recadrage peut couper les bords. Les bandes intégrées à une vidéo peuvent subsister. Vérifiez sur le téléviseur l’image, le mouvement et le son. Le partage d’une fenêtre ne limite pas le son à cette application. Le son système peut inclure d’autres programmes. Fermez les sources sonores privées.
 5. Pour terminer, utilisez la commande d’arrêt dans Gnomecast ou révoquez le partage depuis GNOME. Vérifiez que l’indicateur de partage disparaît.
+
+**Version de développement après la préversion 12.** Avant de choisir un récepteur, laissez **Économie · 720p** décoché pour la qualité automatique. Cochez-le si le PC ralentit pendant le partage. Le réglage concerne les écrans et les fenêtres, y compris les écrans virtuels. Il ne réduit pas la qualité des fichiers. Miracast choisit un format progressif annoncé par le récepteur et peut dépasser 720p si nécessaire. Un lecteur HLS peut conserver plusieurs secondes de retard. Pour changer le réglage, arrêtez la diffusion et relancez-la.
 
 En mode **Fenêtres**, Gnomecast conserve la dernière image visible si le portail transmet un noir uniforme pendant moins de 120 ms, à cadrage constant. Une coupure volontaire au noir très brève peut donc disparaître. Un noir prolongé reste visible. Le partage d’écran entier ne reçoit pas ce traitement.
 
