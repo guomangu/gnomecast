@@ -140,6 +140,7 @@ gnome_nd_stream_deps += gnome_nd_common_deps
 
 # App sources and dependencies
 gnome_nd_app_sources = [
+  'nd-route.c',
   'nd-go-client.c',
   'nd-source-spec.c',
   'nd-cast-session.c',
