@@ -115,6 +115,42 @@ test_fill (void)
     }
 }
 
+static void
+test_economy (void)
+{
+  const struct {
+    guint32 cea, vesa, hh;
+    gboolean economy;
+    gint width, height, rate;
+  } cases[] = {
+    { 0xe1, 0, 0, FALSE, 1920, 1080, 30 },
+    { 0xe1, 0, 0, TRUE, 1280, 720, 30 },
+    { 0xc0, 0, 0, TRUE, 1280, 720, 60 },
+    { 0x8400, 0, 0, TRUE, 1280, 720, 25 },
+    { 0x14, 0, 0, TRUE, 1920, 1080, 30 },
+    { 0x80, 0, 0, TRUE, 1920, 1080, 30 },
+    { 0, 0, 0, TRUE, 1920, 1080, 30 },
+    { 0x15, 0, 0, TRUE, 640, 480, 60 },
+    { 0x80, 5, 0, TRUE, 800, 600, 30 },
+    { 0x80, 1, 0x100, TRUE, 960, 540, 30 },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      WfdVideoCodec codec = { .cea_sup = cases[i].cea, .vesa_sup = cases[i].vesa,
+                              .hh_sup = cases[i].hh };
+      g_autoptr(WfdResolution) mode = wfd_video_codec_select_resolution (&codec, cases[i].economy);
+      g_assert_cmpint (mode->width, ==, cases[i].width);
+      g_assert_cmpint (mode->height, ==, cases[i].height);
+      g_assert_cmpint (mode->refresh_rate, ==, cases[i].rate);
+      g_assert_false (mode->interlaced);
+      if (i == 1)
+        {
+          g_autofree gchar *desc = wfd_video_codec_get_descriptor_for_resolution (&codec, mode);
+          g_assert_nonnull (strstr (desc, "00000020 00000000 00000000"));
+        }
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -123,5 +159,6 @@ main (int argc, char **argv)
   g_test_add_func ("/wfd/revoked", test_revoked);
   g_test_add_func ("/wfd/pattern", test_pattern);
   g_test_add_func ("/wfd/fill", test_fill);
+  g_test_add_func ("/wfd/economy", test_economy);
   return g_test_run ();
 }

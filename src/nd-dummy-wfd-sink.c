@@ -281,6 +281,8 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
 
   g_assert (self->server == NULL);
   self->server = wfd_server_new ();
+  if (!self->file && g_object_get_data (G_OBJECT (sink), "nd-economy"))
+    g_object_set_data (G_OBJECT (self->server), "nd-economy", GINT_TO_POINTER (1));
   if (self->pattern)
     {
       g_autoptr(GstElement) video = gst_element_factory_make ("videotestsrc", NULL);

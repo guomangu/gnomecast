@@ -100,19 +100,6 @@ wfd_client_check_requirements (GstRTSPClient *client, GstRTSPContext *ctx, gchar
   return res;
 }
 
-gint
-compare_resolutions (gconstpointer a, gconstpointer b)
-{
-  WfdResolution *res_a = (WfdResolution *) a;
-  WfdResolution *res_b = (WfdResolution *) b;
-  gint a_weight;
-  gint b_weight;
-
-  a_weight = res_a->width * res_a->height * 100 + res_a->refresh_rate / (res_a->interlaced ? 2 : 1) - res_a->interlaced;
-  b_weight = res_b->width * res_b->height * 100 + res_b->refresh_rate / (res_b->interlaced ? 2 : 1) - res_b->interlaced;
-  return a_weight - b_weight;
-}
-
 void
 wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags profile)
 {
@@ -134,40 +121,12 @@ wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags pro
         codec = item;
     }
 
+  g_clear_pointer (&self->params->selected_codec, wfd_video_codec_unref);
+  g_clear_pointer (&self->params->selected_resolution, wfd_resolution_free);
   if (codec)
     self->params->selected_codec = wfd_video_codec_ref (codec);
-  else
-    g_warning ("No codec/resolution could be found, falling back to defaults!");
-
-#if 0
-  /* The native resolution reported by some devices is just useless */
-  if (codec->native)
-    self->params->selected_resolution = wfd_resolution_copy (codec->native);
-  else
-    {
-      /* Find a good resolution. */
-      g_autoptr(GList) resolutions = NULL;
-      GList *last;
-
-      resolutions = wfd_video_codec_get_resolutions (codec);
-      resolutions = g_list_sort (resolutions, compare_resolutions);
-      last = g_list_last (resolutions);
-      if (last)
-        self->params->selected_resolution = wfd_resolution_copy ((WfdResolution *) last->data);
-      else
-        {
-#endif
-  /* Create a standard full HD resolution if everything fails. */
-  g_warning ("WfdClient: No resolution found, falling back to standard FullHD resolution.");
-  self->params->selected_resolution = wfd_resolution_new ();
-  self->params->selected_resolution->width = 1920;
-  self->params->selected_resolution->height = 1080;
-  self->params->selected_resolution->refresh_rate = 30;
-  self->params->selected_resolution->interlaced = FALSE;
-#if 0
-}
-}
-#endif
+  self->params->selected_resolution = wfd_video_codec_select_resolution (
+    codec, g_object_get_data (G_OBJECT (self), "nd-economy") != NULL);
   g_debug ("selected resolution %i, %i @%i", self->params->selected_resolution->width, self->params->selected_resolution->height, self->params->selected_resolution->refresh_rate);
 
   /* We currently only support AAC with two channels  */
@@ -328,6 +287,12 @@ wfd_client_handle_response (GstRTSPClient * client, GstRTSPContext *ctx)
 
       /* XXX: Pick the better profile if we have an encoder that supports it! */
       wfd_client_select_codec_and_resolution (self, WFD_H264_PROFILE_BASE);
+      if (!self->params->selected_codec)
+        {
+          g_message ("WfdClient: No usable video codec in the receiver response");
+          gst_rtsp_client_close (client);
+          return;
+        }
 
       g_idle_add (wfd_client_idle_set_params, g_object_ref (self));
       break;
@@ -550,6 +515,12 @@ wfd_client_pre_options_request (GstRTSPClient *client, GstRTSPContext *ctx)
            * Also flag the connection as "normal" RTSP and set a selected audio codec.
            */
           self->connection_type = CONNECTION_TYPE_RTSP;
+          /* A plain RTSP reader does not send a WFD capability mask. */
+          if (g_object_get_data (G_OBJECT (self), "nd-economy"))
+            {
+              self->params->selected_resolution->width = 1280;
+              self->params->selected_resolution->height = 720;
+            }
 
           /* Enable audio with AAC and 2 channels (48kHz), currently hardcoded in the media factory*/
           self->params->selected_audio_codec = wfd_audio_codec_new ();

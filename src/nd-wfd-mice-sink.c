@@ -524,6 +524,8 @@ nd_wfd_mice_sink_sink_start_stream (NdSink *sink)
 
   g_assert (self->server == NULL);
   self->server = wfd_server_new ();
+  if (g_object_get_data (G_OBJECT (sink), "nd-economy"))
+    g_object_set_data (G_OBJECT (self->server), "nd-economy", GINT_TO_POINTER (1));
 
   have_wfd_codecs = wfd_server_lookup_encoders (self->server,
                                                 &missing_video,

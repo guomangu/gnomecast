@@ -33,6 +33,7 @@ struct _NdWFDP2PSink
 
   GCancellable       *cancellable;
   gboolean            stopping;
+  gboolean            economy;
 
   NMClient           *nm_client;
   NMDevice           *nm_device;
@@ -628,6 +629,7 @@ start_rtsp (NdWFDP2PSink *sink, const char *address)
   gboolean have_wfd_codecs;
 
   sink->server = wfd_server_new ();
+  g_object_set_data (G_OBJECT (sink->server), "nd-economy", GINT_TO_POINTER (sink->economy));
 
   have_wfd_codecs = wfd_server_lookup_encoders (sink->server,
                                                 &missing_video,
@@ -827,6 +829,7 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
   g_autoptr(P2PAttempt) attempt = attempt_new (self);
   g_clear_pointer (&self->missing_firewall_zone, g_free);
 
+  self->economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
   self->p2p_error = NULL;
   self->state = ND_SINK_STATE_ENSURE_FIREWALL;
   g_object_notify (G_OBJECT (self), "missing-firewall-zone");

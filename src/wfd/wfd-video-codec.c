@@ -495,3 +495,28 @@ wfd_video_codec_dump (WfdVideoCodec *self)
                resolution->interlaced ? "i" : "p");
     }
 }
+
+WfdResolution *
+wfd_video_codec_select_resolution (WfdVideoCodec *codec, gboolean economy)
+{
+  WfdResolution automatic = { 1920, 1080, 30, FALSE };
+  WfdResolution *best = NULL;
+
+  if (economy && codec)
+    {
+      g_autoptr(GList) modes = wfd_video_codec_get_resolutions (codec);
+      for (GList *item = modes; item; item = item->next)
+        {
+          WfdResolution *mode = item->data;
+          if (mode->interlaced || mode->width > 1280 || mode->height > 720)
+            continue;
+          gint area = mode->width * mode->height;
+          if (!best || area > best->width * best->height ||
+              (area == best->width * best->height &&
+               ABS (mode->refresh_rate - 30) < ABS (best->refresh_rate - 30)))
+            best = mode;
+        }
+    }
+
+  return wfd_resolution_copy (best ? best : &automatic);
+}

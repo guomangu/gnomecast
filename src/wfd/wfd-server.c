@@ -58,6 +58,8 @@ wfd_server_create_client (GstRTSPServer *server)
   g_autoptr(GstRTSPThreadPool) thread_pool = NULL;
 
   client = wfd_client_new ();
+  if (g_object_get_data (G_OBJECT (server), "nd-economy"))
+    g_object_set_data (G_OBJECT (client), "nd-economy", GINT_TO_POINTER (1));
   rtsp_client = GST_RTSP_CLIENT (client);
 
   session_pool = gst_rtsp_server_get_session_pool (server);

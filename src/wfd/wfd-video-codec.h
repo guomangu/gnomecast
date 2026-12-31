@@ -57,4 +57,6 @@ void               wfd_video_codec_dump (WfdVideoCodec *self);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (WfdVideoCodec, wfd_video_codec_unref)
 
+WfdResolution *wfd_video_codec_select_resolution (WfdVideoCodec *codec, gboolean economy);
+
 G_END_DECLS
