@@ -1,0 +1,11 @@
+# JSONL v1
+
+Un auxiliaire privé par session. Le parent lance `gnd-go2tv --ipc` sans shell. Chaque ligne UTF-8 sur stdin et stdout contient un objet JSON, limité à 262144 octets avant LF. stderr reste réservé au diagnostic. Aucun contenu média, jeton HTTP, secret ou code d’appairage dans les traces.
+
+[requests.jsonl](requests.jsonl) est un dialogue au repos, dans l’ordre d’envoi. Chaque requête porte `v`, un `id` chaîne unique et une `op`. Le moteur répond par `{"v":1,"reply":"1","ok":true,"features":["files"]}` au premier hello. Le client vérifie cette réponse avant les autres échanges. Une erreur de commande renvoie `ok:false` et un code `error`. Ignorer les champs supplémentaires. Refuser une autre version majeure.
+
+[start.jsonl](start.jsonl) décrit une session DLNA simulée. Le test remplace le chemin local et l’adresse du lecteur. Le prototype limite le transport à la boucle locale. Seul le parent choisit le fichier. L’acceptation de start ne garantit pas la lecture. Les événements portent `event`, `session`, `generation` et `seq`. Ignorer les générations obsolètes. Le moteur attend l’état PLAYING du lecteur avant de signaler `state:"playing"`.
+
+`status` interroge le moteur. `stop` et `cancel` sont idempotents. EOF arrête la session. Le client laisse trois secondes au processus pour quitter avant de forcer son arrêt. Découverte et appairage ne sont pas encore disponibles. Les opérations réservées `discover` et `pair_reply` doivent retourner une erreur explicite. `stop_discovery` est sans effet au repos.
+
+Vérifier les exemples avec `python3 tests/test-dlna.py /chemin/gnd-go2tv`. Les chemins GTK, les lecteurs réels et le décodage ne sont pas couverts.

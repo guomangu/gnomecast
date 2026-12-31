@@ -1,0 +1,6 @@
+{"v":1,"id":"1","op":"hello","features":["files","desktop"],"future":true}
+{"v":1,"id":"2","op":"status"}
+{"v":1,"id":"3","op":"stop_discovery"}
+{"v":1,"id":"4","op":"stop"}
+{"v":1,"id":"5","op":"stop"}
+{"v":1,"id":"6","op":"cancel"}

@@ -1,6 +1,7 @@
 # Documentation de Gnomecast
 
 - [Sources amont](upstream.md) fixe les références utilisées lors du portage.
+- [Contrat JSONL](../protocol/v1/README.md) décrit les échanges privés avec le moteur Go.
 - [Parité](parity.md) situe chaque fonction et les vérifications attendues.
 - [Progression](progress.md) rassemble les commandes exécutées, leurs résultats et les limites de la recette.
 

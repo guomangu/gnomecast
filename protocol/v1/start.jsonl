@@ -1,0 +1,1 @@
+{"v":1,"id":"7","op":"start","session":"s1","generation":1,"route":{"protocol":"dlna","device":"uuid:demo","interface":"lo","location":"http://127.0.0.1:9000/description.xml"},"source":{"kind":"file","path":"/example/film.mp4"}}

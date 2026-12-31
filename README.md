@@ -1,14 +1,12 @@
 # Gnomecast
 
-Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) décrit les composants.
+Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) communique avec le [moteur Go](engine/README.md) selon le [contrat privé](protocol/README.md).
 
 ## Base GNOME Network Displays
 
 This is an experimental implementation of Wi-Fi Display (aka Miracast).
 
-The application will stream the selected monitor if the mutter screencast
-portal is available. If it is unavailable, a fallback to X11 based frame
-grabbing will happen. As such, it should work fine in almost all setups.
+Choose a target to request desktop capture. Direct X11 capture is available only on X11 if the portal is unavailable. Refusing the portal cancels sharing.
 
 To get audio streaming, you need to change the audio output in pulseaudio
 to use the created "Network-Displays" sink.
