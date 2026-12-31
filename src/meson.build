@@ -205,3 +205,9 @@ test('cast-session', executable('test-cast-session',
   include_directories: include_directories('.'),
   dependencies: gnome_nd_common_deps,
   build_by_default: false))
+
+test('pulse-offline', executable('test-pulse-offline',
+  '../tests/test-pulse-offline.c', 'nd-pulseaudio.c',
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  build_by_default: false), timeout: 8)

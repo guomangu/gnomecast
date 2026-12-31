@@ -9,3 +9,5 @@ Avec le [moteur préparé](../scripts/README.md), lancer `python3 tests/test-dln
 Le test DLNA vérifie aussi le corps entier, les plages hors limites (416), les chemins et requêtes non autorisés (404) et le refus de POST (405).
 
 `meson test -C build cast-session --print-errorlogs` utilise un NdSink factice pour distinguer la cible sélectionnée du transport effectif, émettre la première demande de source et contrôler les générations après interruption et relance. La politique X11 est testée avec des erreurs synthétiques. La boîte de dialogue du portail et le routage du son exigent une session graphique distincte.
+
+Le test pulse-offline force un socket absent et vérifie deux initialisations et libérations, sans modifier le serveur utilisateur.

@@ -250,7 +250,7 @@ sink_create_audio_source_cb (NdStream * self, NdSink * sink)
 
   res = nd_pulseaudio_get_source (self->pulse);
 
-  return g_object_ref_sink (res);
+  return res ? g_object_ref_sink (res) : NULL;
 }
 
 static void
