@@ -32,6 +32,7 @@ struct _NdFilePlayer
   guint32 node;
   gboolean desktop;
   gboolean fill;
+  gboolean window;
   gboolean desktop_audio;
   gboolean ready;
   gboolean pairing;
@@ -68,7 +69,7 @@ reset (NdFilePlayer *self)
   self->confirmed = FALSE;
   self->deadline_us = self->remaining_us = 0;
   self->port = self->phase = 0;
-  self->desktop = self->fill = self->desktop_audio = FALSE;
+  self->desktop = self->window = self->fill = self->desktop_audio = FALSE;
 }
 
 static void
@@ -164,6 +165,7 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
         {
           json_object_set_string_member (source, "kind", "desktop");
           json_object_set_int_member (source, "node", self->node);
+          json_object_set_boolean_member (source, "window", self->window);
           json_object_set_boolean_member (source, "fill", self->fill);
           json_object_set_boolean_member (source, "audio", self->desktop_audio);
         }
@@ -410,7 +412,7 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
 }
 
 void
-nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill, gboolean audio)
+nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill, gboolean audio, gboolean window)
 {
   if (nd_file_player_busy (self) || !route || fd < 0 || node == 0 || node == G_MAXUINT32 || !nd_route_supports_desktop (route))
     {
@@ -423,7 +425,8 @@ nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, 
   drop_client (self);
   self->desktop = TRUE;
   self->node = node;
-  self->fill = fill;
+  self->window = window;
+  self->fill = window && fill;
   self->desktop_audio = audio;
 #ifdef ND_TEST_HELPER
   self->client = nd_go_client_new_desktop (ND_TEST_HELPER, fd);

@@ -888,7 +888,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
       return;
     }
   nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
-                                self->share_audio);
+                                self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW);
 }
 
 static void

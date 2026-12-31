@@ -36,6 +36,7 @@ for line in sys.stdin:
         audio = not os.getenv("MUTE_AUDIO")
         assert req["source"].get("audio") is audio
         assert desktop and req["source"] == dict(kind="desktop", node=node, audio=audio,
+                                                window=os.getenv("WINDOW_MODE") in ("fit", "fill"),
                                                 fill=os.getenv("WINDOW_MODE") == "fill")
         assert req["route"]["protocol"] == protocol
         assert req["route"]["device"] == "synthetic"
