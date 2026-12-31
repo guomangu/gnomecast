@@ -233,8 +233,10 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 				c.StopAndClose(time.Second)
 			}
 		})
-		stop := context.AfterFunc(ctx, shutdown)
-		defer stop()
+		if r.Source.Kind != "file" {
+			stop := context.AfterFunc(ctx, shutdown)
+			defer stop()
+		}
 		// One in-flight read at most. A timed-out control may leave a status
 		// read pending, but does not tear down an otherwise healthy Cast session.
 		type castRead struct {
@@ -242,7 +244,10 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			err    error
 		}
 		var pending chan castRead
-		err = monitorRemoteControlled(ctx, playing, func(p context.Context) (string, string, error) {
+		readStatus := func(p context.Context) (*castprotocol.CastStatus, error) {
+			if p.Err() != nil {
+				return nil, p.Err()
+			}
 			if pending == nil {
 				pending = make(chan castRead, 1)
 				go func(out chan<- castRead) {
@@ -250,19 +255,24 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 					out <- castRead{s, e}
 				}(pending)
 			}
-			var s *castprotocol.CastStatus
 			select {
 			case <-p.Done():
-				return "", "", p.Err()
+				return nil, p.Err()
 			case read := <-pending:
 				pending = nil
 				if read.err != nil {
-					return "", "", read.err
+					return nil, read.err
 				}
-				s = read.status
+				if read.status == nil {
+					return nil, errNoControl
+				}
+				return read.status, nil
 			}
-			if s == nil {
-				return "", "", errNoControl
+		}
+		err = monitorRemoteControlled(ctx, playing, func(p context.Context) (string, string, error) {
+			s, e := readStatus(p)
+			if e != nil {
+				return "", "", e
 			}
 			if s.MediaSessionID > 0 {
 				if session != 0 && session != s.MediaSessionID {
@@ -283,8 +293,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			if r.Source.Kind != "file" || !ok || session == 0 || p.Err() != nil {
 				return errNoControl
 			}
-			// Cast's synchronous API has no context. Cancellation still closes the
-			// transport via the parent shutdown hook.
+			// Cast's synchronous API has no context. Keep cancellation responsive.
 			result := make(chan error, 1)
 			go func() {
 				if p.Err() != nil {
@@ -305,6 +314,25 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			}
 		})
 		if err != nil {
+			if r.Source.Kind == "file" {
+				if session == 0 || replaced.Load() {
+					return err
+				}
+				// A poll started before cancellation cannot authorize STOP. Drain it
+				// first, then obtain fresh evidence under one shared deadline.
+				check, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+				defer cancel()
+				if pending != nil {
+					prior, e := readStatus(check)
+					if e != nil || prior.MediaSessionID != session {
+						return err
+					}
+				}
+				latest, e := readStatus(check)
+				if e != nil || check.Err() != nil || latest.MediaSessionID != session || latest.PlayerState == "IDLE" {
+					return err
+				}
+			}
 			shutdown()
 		}
 		return err
@@ -370,6 +398,17 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		}
 		if err == nil {
 			return c.Finish()
+		}
+		if r.Source.Kind == "file" {
+			if item == 0 {
+				return err
+			}
+			check, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+			defer cancel()
+			latest, e := c.GetStatus(check)
+			if e != nil || check.Err() != nil || latest.ItemID != item || latest.PlayerState == "IDLE" {
+				return err
+			}
 		}
 		c.Stop()
 		return err

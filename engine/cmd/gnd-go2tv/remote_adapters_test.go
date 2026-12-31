@@ -154,3 +154,39 @@ func TestReplacementLeavesNewMediaAlone(t *testing.T) {
 		}
 	}
 }
+
+type cancelCast struct {
+	castDouble
+	latest int
+}
+
+func (c cancelCast) GetStatus() (*castprotocol.CastStatus, error) {
+	c.polls++
+	switch c.polls {
+	case 1:
+		return &castprotocol.CastStatus{MediaSessionID: 17, PlayerState: "PLAYING"}, nil
+	case 2:
+		// Cancellation during an old poll. Its result is not a fresh identity check.
+		c.cancel()
+		return &castprotocol.CastStatus{MediaSessionID: 17, PlayerState: "PAUSED"}, nil
+	default:
+		if c.latest < 0 {
+			return nil, errors.New("unavailable")
+		}
+		return &castprotocol.CastStatus{MediaSessionID: c.latest, PlayerState: "PAUSED"}, nil
+	}
+}
+
+func TestCastFileStopRechecksSession(t *testing.T) {
+	for _, latest := range []int{17, 18, 0, -1} {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		f := &fakeRemote{cancel: cancel}
+		r := request{Route: route{Protocol: "cast", Device: "test", Interface: "dummy0", Location: "169.254.1.2:9001"}, Source: sourceSpec{Kind: "file"}}
+		a := remoteAdapters{interval: time.Millisecond, cast: func(string) (castSession, error) { return cancelCast{castDouble{f}, latest}, nil }}
+		err := a.play(ctx, r, testRemoteURL, "video/mp4", make(chan struct{}), nil, &pairCache{})
+		cancel()
+		if !errors.Is(err, context.Canceled) || f.polls != 3 || f.stopped != (latest == 17) || !f.closed {
+			t.Fatal(latest, err, f)
+		}
+	}
+}
