@@ -287,9 +287,6 @@ mdns_device_state_changed_cb (NdNMDeviceRegistry *registry,
       remove_sd_wfd_mice_provider (registry, device);
       remove_sd_cc_provider (registry, device);
     }
-
-  /* Update has_adapters since WiFi/Ethernet device state changed */
-  nd_nm_device_registry_update_has_adapters (registry);
 }
 #endif
 
