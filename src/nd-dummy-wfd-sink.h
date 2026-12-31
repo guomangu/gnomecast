@@ -13,4 +13,6 @@ NdDummyWFDSink * nd_dummy_wfd_sink_from_uri (gchar *uri);
 
 NdDummyWFDSink * nd_dummy_wfd_sink_new_pattern (void);
 
+NdDummyWFDSink * nd_dummy_wfd_sink_new_file (void);
+
 G_END_DECLS

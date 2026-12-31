@@ -154,3 +154,12 @@ nd_dummy_provider_new_pattern (void)
   g_ptr_array_add (provider->sinks, nd_dummy_wfd_sink_new_pattern ());
   return provider;
 }
+
+NdDummyProvider *
+nd_dummy_provider_new_file (void)
+{
+  NdDummyProvider *provider = g_object_new (ND_TYPE_DUMMY_PROVIDER, NULL);
+
+  g_ptr_array_add (provider->sinks, nd_dummy_wfd_sink_new_file ());
+  return provider;
+}

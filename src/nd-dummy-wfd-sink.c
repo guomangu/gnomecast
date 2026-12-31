@@ -31,6 +31,7 @@ struct _NdDummyWFDSink
 
   NdSinkState    state;
   gboolean       pattern;
+  gboolean       file;
 
   gchar         *uuid;
 
@@ -88,7 +89,8 @@ nd_dummy_wfd_sink_get_property (GObject    *object,
       break;
 
     case PROP_DISPLAY_NAME:
-      g_value_set_string (value, sink->pattern ? "Dummy WFD Test Pattern" : "Dummy WFD Sink");
+      g_value_set_string (value, sink->pattern ? "Dummy WFD Test Pattern" :
+                                 sink->file ? "Dummy WFD File" : "Dummy WFD Sink");
       break;
 
     case PROP_MATCHES:
@@ -289,8 +291,9 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
           g_warning ("NdDummyWFDSink: Missing GStreamer test sources");
           goto error;
         }
-      gst_rtsp_server_set_address (GST_RTSP_SERVER (self->server), "127.0.0.1");
     }
+  if (self->pattern || self->file)
+    gst_rtsp_server_set_address (GST_RTSP_SERVER (self->server), "127.0.0.1");
 
   have_wfd_codecs = wfd_server_lookup_encoders (self->server,
                                                 &missing_video,
@@ -452,4 +455,13 @@ nd_dummy_wfd_sink_from_uri (gchar *uri)
     }
 
   return nd_dummy_wfd_sink_new ();
+}
+
+NdDummyWFDSink *
+nd_dummy_wfd_sink_new_file (void)
+{
+  NdDummyWFDSink *sink = nd_dummy_wfd_sink_new ();
+
+  sink->file = TRUE;
+  return sink;
 }

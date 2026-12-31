@@ -12,4 +12,6 @@ NdDummyProvider * nd_dummy_provider_new (void);
 
 NdDummyProvider * nd_dummy_provider_new_pattern (void);
 
+NdDummyProvider * nd_dummy_provider_new_file (void);
+
 G_END_DECLS
