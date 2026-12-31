@@ -66,6 +66,7 @@ struct _NdWindow
   gboolean               test_pattern;
   gboolean               test_file;
   NdFileStream          *file_stream;
+  guint                  file_drain;
   GtkButton             *file_pause;
   GtkWidget             *photo_options;
   GtkSpinButton         *photo_seconds;
@@ -269,6 +270,7 @@ release_binding (gpointer binding)
 static void
 stop_cast (NdWindow *self)
 {
+  g_clear_handle_id (&self->file_drain, g_source_remove);
   if (self->stream_sink)
     g_signal_handlers_disconnect_by_data (self->stream_sink, self);
   if (self->file_stream)
@@ -441,11 +443,25 @@ file_failure (NdWindow *self, const gchar *message)
   adw_dialog_present (dialog, GTK_WIDGET (self));
 }
 
+static gboolean
+finish_drain (gpointer data)
+{
+  NdWindow *self = data;
+  self->file_drain = 0;
+  stop_cast (self);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 file_ended (NdFileStream *stream, NdWindow *self)
 {
-  if (stream == self->file_stream)
-    stop_cast (self);
+  if (stream != self->file_stream || self->file_drain)
+    return;
+  /* Producer EOS precedes encoder/muxer drain. Allow RTCP BYE to reach
+   * the client before tearing down RTSP. A disconnect or explicit stop
+   * cancels this deadline and cleans up immediately. */
+  gtk_widget_set_visible (GTK_WIDGET (self->file_pause), FALSE);
+  self->file_drain = g_timeout_add (1500, finish_drain, self);
 }
 
 static void
