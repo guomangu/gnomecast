@@ -15,6 +15,8 @@ gboolean nd_capture_source_parse_streams (GVariant *streams, guint32 *node,
 
 /* Floating video filter, before intervideo. */
 GstElement *nd_capture_source_new_crop (void);
+/* Window-only variant: defer a transition to uniform black for 120 ms. */
+GstElement *nd_capture_source_new_window_crop (void);
 /* Floating, optional substitute when a transport expects a negotiated track. */
 GstElement *nd_capture_source_new_silence (void);
 gboolean nd_capture_source_valid_fd (int fd);

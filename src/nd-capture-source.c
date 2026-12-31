@@ -19,6 +19,11 @@ typedef struct
   GstVideoInfo input;
   GstCaps *caps;
   gint width, height;
+  gboolean window, previous_visible;
+  guint x, y;
+  GstClockID deadline;
+  gint64 due_us;
+  GstBuffer *black;
 } NdPortalCrop;
 
 typedef GstElementClass NdPortalCropClass;
@@ -29,6 +34,89 @@ static GstStaticPadTemplate crop_in = GST_STATIC_PAD_TEMPLATE ("sink", GST_PAD_S
   GST_PAD_ALWAYS, GST_STATIC_CAPS (CROP_CAPS));
 static GstStaticPadTemplate crop_out = GST_STATIC_PAD_TEMPLATE ("src", GST_PAD_SRC,
   GST_PAD_ALWAYS, GST_STATIC_CAPS (CROP_CAPS));
+
+/* All pending-frame state belongs to the sink pad's stream lock. A clock
+ * callback only schedules work: it never blocks the shared clock thread on
+ * the stream lock or on downstream backpressure. */
+static void
+reset_black (NdPortalCrop *self)
+{
+  if (self->deadline)
+    {
+      gst_clock_id_unschedule (self->deadline);
+      g_clear_pointer (&self->deadline, gst_clock_id_unref);
+    }
+  gst_clear_buffer (&self->black);
+  self->previous_visible = FALSE;
+}
+
+static void
+release_black (GstElement *element, gpointer data)
+{
+  NdPortalCrop *self = (NdPortalCrop *) element;
+  g_autoptr(GstPad) sink = gst_element_get_static_pad (element, "sink");
+  if (!sink)
+    return;
+  GST_PAD_STREAM_LOCK (sink);
+  if (self->deadline == data)
+    {
+      GstBuffer *black = g_steal_pointer (&self->black);
+      reset_black (self);
+      if (gst_pad_is_active (sink) && !GST_PAD_IS_FLUSHING (sink))
+        gst_pad_push (self->src, black);
+      else
+        gst_buffer_unref (black);
+    }
+  GST_PAD_STREAM_UNLOCK (sink);
+}
+
+static gboolean
+black_due (GstClock *clock G_GNUC_UNUSED, GstClockTime time G_GNUC_UNUSED,
+           GstClockID id, gpointer data)
+{
+  gst_element_call_async (GST_ELEMENT (data), release_black, gst_clock_id_ref (id),
+                          (GDestroyNotify) gst_clock_id_unref);
+  return FALSE;
+}
+
+static gboolean
+uniform_black (const GstVideoInfo *info, const guint8 *data, GstVideoColorRange range)
+{
+  /* Exact component values only. Never infer black from a sampled area,
+   * average brightness, transparent padding or a near-black threshold. */
+  gboolean yuv = GST_VIDEO_INFO_IS_YUV (info);
+  guint channels = GST_VIDEO_INFO_IS_GRAY (info) ? 1 : 3;
+  for (guint c = 0; c < channels; c++)
+    {
+      const guint8 *base = data + GST_VIDEO_INFO_COMP_OFFSET (info, c);
+      guint8 value = yuv && c ? 128 : 0;
+      if (yuv && !c && range == GST_VIDEO_COLOR_RANGE_16_235 && *base == 16)
+        value = 16;
+      gint step = GST_VIDEO_INFO_COMP_PSTRIDE (info, c);
+      for (gint row = 0; row < GST_VIDEO_INFO_COMP_HEIGHT (info, c); row++)
+        {
+          const guint8 *line = base + (gsize) row * GST_VIDEO_INFO_COMP_STRIDE (info, c);
+          for (gint col = 0; col < GST_VIDEO_INFO_COMP_WIDTH (info, c); col++)
+            if (line[(gsize) col * step] != value)
+              return FALSE;
+        }
+    }
+  return TRUE;
+}
+
+static GstStateChangeReturn
+crop_change_state (GstElement *element, GstStateChange transition)
+{
+  GstStateChangeReturn result = GST_ELEMENT_CLASS (nd_portal_crop_parent_class)->change_state (element, transition);
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
+    {
+      g_autoptr(GstPad) sink = gst_element_get_static_pad (element, "sink");
+      GST_PAD_STREAM_LOCK (sink);
+      reset_black ((NdPortalCrop *) element);
+      GST_PAD_STREAM_UNLOCK (sink);
+    }
+  return result;
+}
 
 static gboolean
 crop_set_size (NdPortalCrop *self, gint width, gint height)
@@ -61,6 +149,20 @@ crop_event (GstPad *pad, GstObject *parent, GstEvent *event)
 {
   NdPortalCrop *self = (NdPortalCrop *) parent;
 
+  /* FLUSH_START is not serialized. The flushing pad rejects pending data
+   * until the serialized FLUSH_STOP resets the previous generation. */
+  switch (GST_EVENT_TYPE (event))
+    {
+    case GST_EVENT_CAPS:
+    case GST_EVENT_STREAM_START:
+    case GST_EVENT_FLUSH_STOP:
+    case GST_EVENT_SEGMENT:
+    case GST_EVENT_EOS:
+      reset_black (self);
+      break;
+    default:
+      break;
+    }
   if (GST_EVENT_TYPE (event) == GST_EVENT_CAPS)
     {
       GstCaps *caps;
@@ -168,7 +270,15 @@ crop_chain (GstPad *pad G_GNUC_UNUSED, GstObject *parent, GstBuffer *input)
   guint width = crop ? crop->width : w, height = crop ? crop->height : h;
   if ((crop && gst_buffer_get_n_meta (buffer, GST_VIDEO_CROP_META_API_TYPE) != 1) ||
       !width || !height || x >= w || y >= h || width > w - x || height > h - y)
-    return GST_FLOW_OK;
+    {
+      reset_black (self);
+      return GST_FLOW_OK;
+    }
+  if (self->x != x || self->y != y || (guint) self->width != width ||
+      (guint) self->height != height || GST_BUFFER_FLAG_IS_SET (buffer, GST_BUFFER_FLAG_DISCONT))
+    reset_black (self);
+  self->x = x;
+  self->y = y;
   if (!gst_video_info_set_format (&output, GST_VIDEO_INFO_FORMAT (&self->input), width, height))
     return GST_FLOW_ERROR;
   g_autoptr (GstBuffer) out = gst_buffer_new_allocate (NULL, output.size, NULL);
@@ -180,12 +290,41 @@ crop_chain (GstPad *pad G_GNUC_UNUSED, GstObject *parent, GstBuffer *input)
       (gsize) output.stride[0] != (gsize) width * GST_VIDEO_INFO_COMP_PSTRIDE (&output, 0))
     memset (dest.data, 0, dest.size);
   gboolean valid = copy_visible (&self->input, &output, input, dest.data, x, y);
+  gboolean black = valid && self->window &&
+    uniform_black (&output, dest.data, self->input.colorimetry.range);
   gst_buffer_unmap (out, &dest);
   if (!valid)
-    return GST_FLOW_OK;
+    {
+      reset_black (self);
+      return GST_FLOW_OK;
+    }
   if (!crop_set_size (self, width, height))
     return GST_FLOW_NOT_NEGOTIATED;
   gst_buffer_copy_into (out, buffer, GST_BUFFER_COPY_TIMESTAMPS, 0, -1);
+  /* A due clock callback can be waiting for this very stream lock. In
+   * that case commit the transition before processing a later frame. */
+  if (self->deadline && g_get_monotonic_time () >= self->due_us)
+    {
+      GstBuffer *pending = g_steal_pointer (&self->black);
+      reset_black (self);
+      GstFlowReturn flow = gst_pad_push (self->src, pending);
+      if (flow != GST_FLOW_OK)
+        return flow;
+    }
+  if (self->window && black && self->previous_visible)
+    {
+      if (self->deadline)
+        return GST_FLOW_OK;
+      g_autoptr(GstClock) clock = gst_system_clock_obtain ();
+      self->due_us = g_get_monotonic_time () + 120 * G_TIME_SPAN_MILLISECOND;
+      self->deadline = gst_clock_new_single_shot_id (clock, gst_clock_get_time (clock) + 120 * GST_MSECOND);
+      self->black = gst_buffer_ref (out);
+      if (gst_clock_id_wait_async (self->deadline, black_due, gst_object_ref (self),
+                                   (GDestroyNotify) gst_object_unref) == GST_CLOCK_OK)
+        return GST_FLOW_OK;
+    }
+  reset_black (self);
+  self->previous_visible = self->window && !black;
   return gst_pad_push (self->src, g_steal_pointer (&out));
 }
 
@@ -193,6 +332,7 @@ static void
 nd_portal_crop_finalize (GObject *object)
 {
   NdPortalCrop *self = (NdPortalCrop *) object;
+  reset_black (self);
   gst_clear_caps (&self->caps);
   G_OBJECT_CLASS (nd_portal_crop_parent_class)->finalize (object);
 }
@@ -201,6 +341,7 @@ static void
 nd_portal_crop_class_init (NdPortalCropClass *klass)
 {
   G_OBJECT_CLASS (klass)->finalize = nd_portal_crop_finalize;
+  klass->change_state = crop_change_state;
   gst_element_class_set_static_metadata (klass, "Portal crop", "Filter/Video",
                                          "Copy only the visible portal region", "Gnomecast");
   gst_element_class_add_static_pad_template (klass, &crop_in);
@@ -223,6 +364,14 @@ GstElement *
 nd_capture_source_new_crop (void)
 {
   return g_object_new (nd_portal_crop_get_type (), NULL);
+}
+
+GstElement *
+nd_capture_source_new_window_crop (void)
+{
+  NdPortalCrop *self = g_object_new (nd_portal_crop_get_type (), NULL);
+  self->window = TRUE;
+  return GST_ELEMENT (self);
 }
 
 struct _NdCaptureSource
@@ -413,7 +562,7 @@ prepare (gboolean x11, int fd, guint32 node, guint32 type, GstElement *audio, GE
     }
   if (!x11)
     {
-      GstElement *crop = nd_capture_source_new_crop ();
+      GstElement *crop = self->window ? nd_capture_source_new_window_crop () : nd_capture_source_new_crop ();
       if (!gst_bin_add (GST_BIN (self->video), crop))
         {
           gst_object_unref (crop);
