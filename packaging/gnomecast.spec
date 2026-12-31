@@ -32,6 +32,7 @@ meson compile -C build -j 3
 
 %check
 meson test -C build --num-processes 2 --print-errorlogs
+meson test -C build --num-processes 1 --repeat 30 --print-errorlogs cc-http
 desktop-file-validate packaging/org.gnomecast.Preview.desktop
 python3 tests/test-dlna.py "$PWD/gnd-go2tv"
 python3 tests/check-reuse.py "$PWD/gnd-go2tv"

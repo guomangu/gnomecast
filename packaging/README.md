@@ -41,7 +41,7 @@ Ces paquets de préversion locaux ne sont pas signés. La compilation assemble l
 
 La série preview7 ajoute le bureau via le moteur privé et les fichiers via Miracast. Pour le test de mise à jour, fermer la fenêtre précédente avant installation et vérifier le nouveau numéro avec `rpm -q gnomecast`. Les dépendances ELF du moteur sont détectées par rpmbuild, y compris libpipewire.
 
-La preview8 limite le service HTTP Google Cast natif à la route sélectionnée et exige une URL aléatoire par session. Le contrôle RPM inclut aussi trente démarrages et arrêts DLNA simulés dans le même processus.
+La preview8 limite le service HTTP Google Cast natif à la route sélectionnée et exige une URL aléatoire par session. Le contrôle RPM répète trente fois la lecture HTTP locale Cast avec arrêt et nouvelle session. Il inclut aussi trente démarrages et arrêts DLNA simulés dans le même processus.
 
 Pour vérifier la mise à jour et le retour arrière dans le conteneur de test, utiliser `packaging/test-upgrade.sh 44 /ancien.rpm /nouveau.rpm`. À chaque étape, le script vérifie la version installée, les fichiers, le dialogue avec le moteur et la conservation du binaire GNOME Network Displays.
 
