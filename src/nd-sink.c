@@ -129,6 +129,19 @@ nd_sink_start_stream (NdSink *sink)
   return iface->start_stream (sink);
 }
 
+/* Scope the marker to the synchronous call, including when a meta sink
+ * forwards the request. An asynchronous transport must snapshot it now. */
+NdSink *
+nd_sink_start_stream_with_economy (NdSink *sink, gboolean economy)
+{
+  g_autoptr(NdSink) guard = g_object_ref (sink);
+  gpointer previous = g_object_get_data (G_OBJECT (sink), "nd-economy");
+  g_object_set_data (G_OBJECT (sink), "nd-economy", GINT_TO_POINTER (!!economy));
+  NdSink *result = nd_sink_start_stream (sink);
+  g_object_set_data (G_OBJECT (sink), "nd-economy", previous);
+  return result;
+}
+
 /**
  * nd_sink_stop_stream
  * @sink: the #NdSink

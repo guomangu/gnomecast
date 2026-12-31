@@ -317,9 +317,10 @@ nd_meta_sink_sink_start_stream (NdSink *sink)
 {
   NdMetaSink *meta_sink = ND_META_SINK (sink);
 
-  g_assert (meta_sink->current_sink);
-
-  return nd_sink_start_stream (meta_sink->current_sink);
+  if (!meta_sink->current_sink)
+    return NULL;
+  gboolean economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
+  return nd_sink_start_stream_with_economy (meta_sink->current_sink, economy);
 }
 
 static void

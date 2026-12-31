@@ -603,6 +603,14 @@ nd_capture_source_new_x11 (GstElement *audio, GError **error)
 }
 
 void
+nd_capture_source_set_economy (NdCaptureSource *self, gboolean economy)
+{
+  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&self->lock);
+  if (self->video)
+    g_object_set_data (G_OBJECT (self->video), "nd-economy", GINT_TO_POINTER (!!economy));
+}
+
+void
 nd_capture_source_set_fill (NdCaptureSource *self, gboolean fill)
 {
   g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&self->lock);

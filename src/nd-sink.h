@@ -74,6 +74,8 @@ struct _NdSinkIface
 GType nd_sink_get_type (void) G_GNUC_CONST;
 
 NdSink *nd_sink_start_stream (NdSink *sink);
+/* Main context only. Copy the session preference during start_stream. */
+NdSink *nd_sink_start_stream_with_economy (NdSink *sink, gboolean economy);
 void    nd_sink_stop_stream (NdSink *sink);
 gchar  *nd_sink_to_uri (NdSink *sink);
 

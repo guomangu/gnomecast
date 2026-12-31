@@ -103,6 +103,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
     return NULL;
 
   GstElement *input = source;
+  gboolean economy = g_object_get_data (G_OBJECT (source), "nd-economy") != NULL;
   gboolean cropped = FALSE;
   gboolean fill = g_object_get_data (G_OBJECT (source), "nd-fill") != NULL;
   if (fill)
@@ -135,8 +136,8 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
    */
   caps = gst_caps_new_simple ("video/x-raw",
                               "framerate", GST_TYPE_FRACTION, 30, 1,
-                              "width", G_TYPE_INT, 1920,
-                              "height", G_TYPE_INT, 1080,
+                              "width", G_TYPE_INT, economy ? 1280 : 1920,
+                              "height", G_TYPE_INT, economy ? 720 : 1080,
                               NULL);
   /* Fix square pixels so videoscale letterboxes instead of signalling
    * a non-square display ratio that the receiver may ignore. */
@@ -228,7 +229,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
                     "end-usage", 1,
                     "keyframe-mode", 1,
                     "keyframe-max-dist", 30,
-                    "target-bitrate", 3000000,
+                    "target-bitrate", economy ? 1800000 : 3000000,
                     "deadline", (gint64) 1,
                     "lag-in-frames", 0,
                     "resize-allowed", FALSE,
