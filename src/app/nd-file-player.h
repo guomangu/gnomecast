@@ -33,6 +33,10 @@ gboolean nd_file_player_set_paused (NdFilePlayer *self, gboolean paused);
  * gboolean seekable). Unknown times are -1. A seek completes on a confirmed
  * position or control_failed, independently of the paused state. */
 gboolean nd_file_player_seek (NdFilePlayer *self, gint64 position_ms);
+/* File only. "mixer" reports measured volume (-1 unknown), mute,
+ * can_volume and can_mute. Never set a value to initialize a session. */
+gboolean nd_file_player_set_volume (NdFilePlayer *self, gdouble volume);
+gboolean nd_file_player_set_mute (NdFilePlayer *self, gboolean mute);
 void nd_file_player_stop (NdFilePlayer *self);
 void nd_file_player_forget (NdFilePlayer *self);
 

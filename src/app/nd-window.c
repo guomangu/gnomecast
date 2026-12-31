@@ -83,6 +83,18 @@ struct _NdWindow
   guint                  file_drain;
   GtkButton             *file_pause;
   GtkLabel              *control_status;
+  GtkWidget             *mixer_box;
+  GtkRange              *file_volume;
+  GtkCheckButton        *file_mute;
+  GtkLabel              *mixer_status;
+  guint                  volume_timer;
+  gdouble                volume;
+  gboolean               muted;
+  gboolean               can_volume;
+  gboolean               can_mute;
+  gboolean               measured;
+  gboolean               updating_mixer;
+  gboolean               mixing;
   GtkRange              *file_seek;
   GtkLabel              *position_status;
   GtkWidget             *position_box;
@@ -887,10 +899,109 @@ confirmed_position (NdWindow *self, gint64 position, gint64 duration, gboolean s
 }
 
 static void
+show_mixer (NdWindow *self)
+{
+  self->updating_mixer = TRUE;
+  if (!self->volume_timer)
+    gtk_range_set_value (self->file_volume, MAX (0., self->volume * 100));
+  gtk_check_button_set_active (self->file_mute, self->muted);
+  self->updating_mixer = FALSE;
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_volume), self->can_volume);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_mute), self->can_mute);
+  gtk_widget_set_sensitive (self->mixer_box, !self->mixing && !self->seeking &&
+                            gtk_widget_get_sensitive (GTK_WIDGET (self->file_pause)));
+  const gchar *hint = !self->measured ? _("Waiting for receiver audio settings…") :
+                      !self->can_volume && !self->can_mute ? _("Receiver audio controls unavailable.") :
+                      !self->can_volume ? _("Volume control unavailable.") :
+                      !self->can_mute ? _("Mute unavailable.") : "";
+  g_autofree gchar *label = self->volume < 0 ? g_strdup (hint) :
+    g_strdup_printf ("%.0f%%%s%s", self->volume * 100, *hint ? " · " : "", hint);
+  gtk_label_set_text (self->mixer_status, label);
+}
+
+static void
+player_mixer (NdFilePlayer *player, gdouble volume, gboolean muted,
+              gboolean can_volume, gboolean can_mute, NdWindow *self)
+{
+  if (!self->file_route || !gtk_widget_get_visible (self->mixer_box))
+    return;
+  /* A physical remote may have changed the volume during the debounce. */
+  if (!can_volume || volume != self->volume)
+    g_clear_handle_id (&self->volume_timer, g_source_remove);
+  self->volume = volume;
+  self->muted = muted;
+  self->measured = TRUE;
+  self->can_volume = can_volume;
+  self->can_mute = can_mute;
+  if (self->mixing)
+    {
+      self->mixing = FALSE;
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+      gtk_widget_set_visible (GTK_WIDGET (self->control_status), FALSE);
+      show_position (self);
+    }
+  show_mixer (self);
+}
+
+static void
+send_mixer (NdWindow *self, gboolean volume)
+{
+  g_clear_handle_id (&self->volume_timer, g_source_remove);
+  g_clear_handle_id (&self->seek_timer, g_source_remove);
+  show_position (self);
+  self->mixing = volume ?
+    nd_file_player_set_volume (self->player, gtk_range_get_value (self->file_volume) / 100.) :
+    nd_file_player_set_mute (self->player, gtk_check_button_get_active (self->file_mute));
+  if (self->mixing)
+    {
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), FALSE);
+    }
+  show_mixer (self);
+  gtk_label_set_text (self->control_status, self->mixing ? _("Waiting for the receiver…") :
+                      _("The receiver did not confirm the audio setting. Try again."));
+  gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
+}
+
+static gboolean
+submit_volume (gpointer data)
+{
+  NdWindow *self = data;
+  self->volume_timer = 0;
+  if (self->file_route && self->can_volume && gtk_widget_get_visible (self->mixer_box) &&
+      gtk_widget_is_sensitive (GTK_WIDGET (self->file_volume)))
+    send_mixer (self, TRUE);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+volume_changed (NdWindow *self)
+{
+  if (self->updating_mixer || !self->file_route || !self->can_volume ||
+      !gtk_widget_get_visible (self->mixer_box) ||
+      !gtk_widget_is_sensitive (GTK_WIDGET (self->file_volume)))
+    return;
+  g_clear_handle_id (&self->volume_timer, g_source_remove);
+  self->volume_timer = g_timeout_add (250, submit_volume, self);
+}
+
+static void
+mute_changed (NdWindow *self)
+{
+  if (!self->updating_mixer && self->file_route && self->can_mute &&
+      gtk_widget_get_visible (self->mixer_box) &&
+      gtk_widget_is_sensitive (GTK_WIDGET (self->file_mute)))
+    send_mixer (self, FALSE);
+}
+
+static void
 player_progress (NdFilePlayer *player, gint64 position, gint64 duration, gboolean seekable, NdWindow *self)
 {
   if (self->file_route && gtk_widget_get_visible (self->position_box))
-    confirmed_position (self, position, duration, seekable);
+    {
+      confirmed_position (self, position, duration, seekable);
+      gtk_widget_set_sensitive (self->mixer_box, TRUE);
+    }
 }
 
 static void
@@ -936,7 +1047,9 @@ submit_seek (gpointer data)
         native_seek_failed (self->file_stream, self);
       return G_SOURCE_REMOVE;
     }
+  g_clear_handle_id (&self->volume_timer, g_source_remove);
   self->seeking = nd_file_player_seek (self->player, target);
+  show_mixer (self);
   if (self->seeking)
     {
       gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
@@ -972,8 +1085,11 @@ toggle_pause (NdWindow *self)
         return;
       g_clear_handle_id (&self->seek_timer, g_source_remove);
       show_position (self);
+      g_clear_handle_id (&self->volume_timer, g_source_remove);
+      show_mixer (self);
       if (nd_file_player_set_paused (self->player, !self->paused))
         {
+          gtk_widget_set_sensitive (self->mixer_box, FALSE);
           gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
           gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), FALSE);
           gtk_label_set_text (self->control_status, _("Waiting for the receiver…"));
@@ -1627,11 +1743,13 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
   close_pair_dialog (self);
   gtk_widget_set_sensitive (GTK_WIDGET (self->forget_pairing), !nd_file_player_busy (player));
   g_clear_handle_id (&self->seek_timer, g_source_remove);
-  self->seeking = FALSE;
+  g_clear_handle_id (&self->volume_timer, g_source_remove);
+  self->mixing = self->seeking = FALSE;
   if (g_str_equal (state, "control_failed"))
     {
       gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
       show_position (self);
+      show_mixer (self);
       gtk_label_set_text (self->control_status, detail);
       gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
       return;
@@ -1641,6 +1759,13 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
   self->paused = g_str_equal (state, "paused");
   gboolean show_seek = self->file_route && (self->paused || g_str_equal (state, "playing"));
   gtk_widget_set_visible (self->position_box, show_seek);
+  gtk_widget_set_visible (self->mixer_box, show_seek);
+  if (!show_seek)
+    {
+      self->volume = -1;
+      self->muted = self->can_volume = self->can_mute = self->measured = FALSE;
+    }
+  show_mixer (self);
   if (!show_seek)
     {
       self->position_ms = self->duration_ms = -1;
@@ -2426,6 +2551,7 @@ gnome_nd_window_dispose (GObject *obj)
   NdWindow *self = ND_WINDOW (obj);
 
   g_clear_handle_id (&self->seek_timer, g_source_remove);
+  g_clear_handle_id (&self->volume_timer, g_source_remove);
   close_pair_dialog (self);
   g_clear_pointer (&self->file_route, nd_route_free);
   g_clear_object (&self->queue);
@@ -2503,6 +2629,10 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, control_status);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, position_box);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, file_seek);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, file_volume);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, file_mute);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, mixer_status);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, mixer_box);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, position_status);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_options);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_seconds);
@@ -2592,6 +2722,9 @@ gnome_nd_window_init (NdWindow *self)
       g_signal_connect_object (self->refresh_routes, "clicked",
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
+      g_signal_connect_object (self->player, "mixer", G_CALLBACK (player_mixer), self, 0);
+      g_signal_connect_object (self->file_volume, "value-changed", G_CALLBACK (volume_changed), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->file_mute, "toggled", G_CALLBACK (mute_changed), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "progress", G_CALLBACK (player_progress), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
       const gchar *software_help = _("Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load.");
