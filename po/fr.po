@@ -675,3 +675,39 @@ msgstr "Désactiver"
 
 msgid "Burn in"
 msgstr "Incruster"
+
+msgid "NetworkManager denied Wi-Fi Direct activation. Check your network permissions and try again."
+msgstr "NetworkManager a refusé l’activation de Wi-Fi Direct. Vérifiez vos autorisations réseau et réessayez."
+
+msgid "Wi-Fi Direct setup stopped before IP configuration. On Fire TV, reopen display mirroring, refresh the list and try again."
+msgstr "La configuration Wi-Fi Direct s’est arrêtée avant l’attribution d’une adresse IP. Sur Fire TV, rouvrez la duplication d’affichage, actualisez la liste et réessayez."
+
+msgid "Wi-Fi Direct IP configuration failed. Reopen display mirroring and check the NetworkManager connection details."
+msgstr "La configuration IP de Wi-Fi Direct a échoué. Rouvrez la duplication d’affichage et vérifiez les détails de la connexion dans NetworkManager."
+
+msgid "Waiting for network authorization…"
+msgstr "En attente de l’autorisation réseau…"
+
+msgid "Preparing Wi-Fi Direct…"
+msgstr "Préparation de Wi-Fi Direct…"
+
+msgid "Pairing via Wi-Fi Direct…"
+msgstr "Appairage Wi-Fi Direct…"
+
+msgid "Waiting for an IP address…"
+msgstr "En attente d’une adresse IP…"
+
+msgid "Checking the IP connection…"
+msgstr "Vérification de la connexion IP…"
+
+msgid "Starting the RTSP server…"
+msgstr "Démarrage du serveur RTSP…"
+
+msgid "Waiting for the RTSP connection…"
+msgstr "En attente de la connexion RTSP…"
+
+msgid "Negotiating Miracast playback…"
+msgstr "Négociation de la lecture Miracast…"
+
+msgid "If prompted, check the network authorization request. On Fire TV, keep display mirroring open. Allow up to 45 seconds for pairing and 15 seconds for playback to start. You can cancel at any time."
+msgstr "Vérifiez toute demande d’autorisation réseau. Sur Fire TV, laissez la duplication d’affichage ouverte. Comptez jusqu’à 45 secondes pour l’appairage puis 15 secondes pour le démarrage de la lecture. Vous pouvez annuler à tout moment."
