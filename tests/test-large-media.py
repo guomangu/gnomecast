@@ -11,7 +11,8 @@ import threading
 import unittest
 from urllib.parse import urlsplit
 
-Renderer = runpy.run_path(str(Path(__file__).with_name("test-dlna.py")))["Renderer"]
+fixture = runpy.run_path(str(Path(__file__).with_name("test-dlna.py")))
+Renderer = fixture["Renderer"]
 
 
 class QuietRenderer(Renderer):
@@ -24,6 +25,8 @@ class LargeMedia(unittest.TestCase):
         device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), QuietRenderer)
         device.actions = queue.Queue()
         device.probed = threading.Event()
+        device.description = fixture["DESCRIPTION"]
+        device.transport = b"PLAYING"
         self.addCleanup(device.server_close)
         threading.Thread(target=device.serve_forever, daemon=True).start()
         self.addCleanup(device.shutdown)
