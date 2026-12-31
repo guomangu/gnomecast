@@ -38,7 +38,7 @@ func TestMessages(t *testing.T) {
 		if got.Error != want || got.OK != (want == "") {
 			t.Fatalf("reply %d: %+v", i, got)
 		}
-		if i == 2 && strings.Join(got.Features, ",") != "files" {
+		if i == 2 && strings.Join(got.Features, ",") != "files,discover" {
 			t.Fatal(got)
 		}
 		if i == 8 && got.State != "idle" {

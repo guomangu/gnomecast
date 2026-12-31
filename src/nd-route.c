@@ -140,6 +140,15 @@ nd_route_store_apply (NdRouteStore *self, const gchar *json)
       (g_strcmp0 (route->protocol, "cast") && g_strcmp0 (route->protocol, "dlna") &&
        g_strcmp0 (route->protocol, "airplay")))
     return FALSE;
+  if (g_str_equal (route->protocol, "cast"))
+    {
+      gchar *canonical = nd_cc_normalize_id (route->device);
+      if (canonical)
+        {
+          g_free (route->device);
+          route->device = canonical;
+        }
+    }
   if (!remove)
     {
       route->location = field (obj, "location", 4096);
@@ -203,17 +212,14 @@ nd_route_sink_on_interface (NdSink *sink, const gchar *interface)
 gboolean
 nd_route_matches_sink (const NdRoute *route, NdSink *sink)
 {
-  const gchar *id;
+  g_autofree gchar *id = NULL;
+  g_autofree gchar *device = NULL;
   sink = effective_sink (sink);
   if (!ND_IS_CC_SINK (sink) || g_strcmp0 (route->protocol, "cast") ||
       !route->interface || !*route->interface ||
       !nd_route_sink_on_interface (sink, route->interface))
     return FALSE;
-  id = g_object_get_data (G_OBJECT (sink), "nd-cast-id");
-  if (!id || strlen (id) != 32 || !route->device)
-    return FALSE;
-  for (guint i = 0; i < 32; i++)
-    if (!g_ascii_isxdigit (id[i]))
-      return FALSE;
-  return !g_ascii_strcasecmp (route->device, id);
+  id = nd_cc_normalize_id (g_object_get_data (G_OBJECT (sink), "nd-cast-id"));
+  device = nd_cc_normalize_id (route->device);
+  return id && device && g_str_equal (device, id);
 }

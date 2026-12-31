@@ -147,7 +147,7 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				failure = "IPC_MISMATCH"
 			case r.Op == "hello":
 				hello = true
-				reply["features"] = []string{"files"}
+				reply["features"] = []string{"files", "discover"}
 			case !hello:
 				failure = "HELLO_REQUIRED"
 			case r.Op == "start":
