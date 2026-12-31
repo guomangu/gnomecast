@@ -732,3 +732,15 @@ msgstr "Décochez « Économie » pour essayer le mode automatique."
 
 msgid "Try Economy to target 720p."
 msgstr "Essayez le mode « Économie » pour viser le 720p."
+
+msgid "The Wi-Fi Direct receiver changed or disappeared. Refresh the list and select it again."
+msgstr "Le récepteur Wi-Fi Direct a changé ou disparu. Actualisez la liste et sélectionnez-le à nouveau."
+
+msgid "Miracast playback"
+msgstr "Lecture Miracast"
+
+msgid "Miracast disconnected before playback started. Reopen display mirroring and try again."
+msgstr "Miracast s’est déconnecté avant le début de la lecture. Rouvrez la duplication d’affichage et réessayez."
+
+msgid "Connection cancelled."
+msgstr "Connexion annulée."
