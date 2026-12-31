@@ -28,4 +28,8 @@ const gchar *nd_file_info_subtitle_language (NdFileInfo *self, guint track);
 const gchar *nd_file_info_subtitle_id (NdFileInfo *self, guint track);
 gboolean nd_file_info_is_image (NdFileInfo *self);
 
+/* Discovery snapshot. Unknown duration and still images return -1. */
+gint64 nd_file_info_get_duration_ms (NdFileInfo *self);
+gboolean nd_file_info_is_seekable (NdFileInfo *self);
+
 G_END_DECLS

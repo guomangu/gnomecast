@@ -13,6 +13,8 @@ struct _NdFileInfo
   GPtrArray *subtitle_languages;
   gchar *video_id;
   gboolean image;
+  gint64 duration_ms;
+  gboolean seekable;
 };
 
 G_DEFINE_TYPE (NdFileInfo, nd_file_info, G_TYPE_OBJECT)
@@ -40,10 +42,23 @@ nd_file_info_class_init (NdFileInfoClass *klass)
 static void
 nd_file_info_init (NdFileInfo *self)
 {
+  self->duration_ms = -1;
   self->audio_ids = g_ptr_array_new_with_free_func (g_free);
   self->languages = g_ptr_array_new_with_free_func (g_free);
   self->subtitle_ids = g_ptr_array_new_with_free_func (g_free);
   self->subtitle_languages = g_ptr_array_new_with_free_func (g_free);
+}
+
+gint64
+nd_file_info_get_duration_ms (NdFileInfo *self)
+{
+  return self->duration_ms;
+}
+
+gboolean
+nd_file_info_is_seekable (NdFileInfo *self)
+{
+  return self->seekable;
 }
 
 const char *
@@ -212,6 +227,12 @@ discover_worker (GTask        *task,
       g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                                "No selectable audio or video track");
       return;
+    }
+  GstClockTime duration = gst_discoverer_info_get_duration (info);
+  if (!result->image && GST_CLOCK_TIME_IS_VALID (duration) && duration >= GST_MSECOND)
+    {
+      result->duration_ms = duration / GST_MSECOND;
+      result->seekable = gst_discoverer_info_get_seekable (info);
     }
   g_task_return_pointer (task, g_steal_pointer (&result), g_object_unref);
 }
