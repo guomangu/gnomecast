@@ -1,0 +1,11 @@
+id,commit_gnd,commit_go2tv,paquet,os,session,recepteur,firmware,interface,source,protocole,moteur,codec,resolution,fps,demarrage_ms,latence_ms,ecart_av_ms,duree_min,cpu_pct,rss_mio,resultat,preuve,anomalie
+B1,,,,,,,,,Bureau,Miracast,GND,,,,,,,,,,non vérifié,,
+B2,,,,,,,,,Bureau,Google Cast,GND,,,,,,,,,,non vérifié,,
+B3,,,,,,,,,Bureau,DLNA,Go2TV,,,,,,,,,,non vérifié,,
+B4,,,,,,,,,Bureau,AirPlay,Go2TV,,,,,,,,,,non vérifié,,
+F1,,,,,,,,,Fichier,Miracast,GND,,,,,,,,,,non vérifié,,
+F2,,,,,,,,,Fichier,Google Cast,Go2TV,,,,,,,,,,non vérifié,,
+F3,,,,,,,,,Fichier,DLNA,Go2TV,,,,,,,,,,non vérifié,,
+F4,,,,,,,,,Fichier,AirPlay,Go2TV,,,,,,,,,,non vérifié,,
+SIM-WFD,30bf06b,,,,,,,,Mire,Miracast,,,,,,,,,,,simulé,tests/test-wfd-pattern.c,Sans encodage ni client RTSP
+SIM-DLNA,f10948c,d0fcfc5,,,,,,,Fichier synthétique,DLNA,,,,,,,,,,,simulé,tests/test-dlna.py,HTTP local et SOAP sans décodage
