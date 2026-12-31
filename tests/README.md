@@ -33,3 +33,5 @@ Les doublures fake-desktop-portal.c et fake-desktop-player.py servent au [test G
 `meson test -C build route --print-errorlogs` vérifie aussi le nom de la carte Wi-Fi Direct, le chargement initial des cibles, les doublons, les retraits et le remplacement du fournisseur. Les tests Go de discovery_status_test.go remplacent les sockets UDP et injectent les refus d’envoi sans trafic LAN.
 
 Le [test GTK de découverte](../scripts/README.md) utilise fake-probes.py et probe-inspector.c pour observer les états du bouton et le contenu du dialogue sous Xvfb.
+
+`python3 tests/check-reuse.py /chemin/gnd-go2tv` exerce 30 cycles de lecture dans un même moteur Linux sur la boucle locale. Le lecteur simulé alterne arrêt et annulation. Après chaque fin, le test vérifie le refus de connexion, les descripteurs, threads, sockets et enfants du processus dans /proc. Les ressources du runtime Go peuvent se stabiliser après démarrage. Aucune session de portail ou de Wi-Fi Direct dans cet essai.
