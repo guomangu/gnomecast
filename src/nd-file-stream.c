@@ -148,7 +148,8 @@ pump (Track *t, gboolean video, gboolean paused, GstClockTime now,
       if (!video)
         gst_buffer_memset (b, 0, 0, 1920);
       GST_BUFFER_DURATION (b) = video ? GST_SECOND / 30 : 10 * GST_MSECOND;
-      t->frozen = now + GST_BUFFER_DURATION (b);
+      /* Advance from the deadline, not the delayed polling wakeup. */
+      t->frozen += GST_BUFFER_DURATION (b);
       deliver (t, b, t->next);
       return;
     }
@@ -182,7 +183,9 @@ worker (gpointer data)
   GstClockTime origin = GST_CLOCK_TIME_NONE, offset = 0, pause_at = 0;
   gboolean paused = FALSE;
   GstClockTime deadline = gst_util_get_timestamp () + 12 * GST_SECOND;
-  if (!build (self, pipeline) ||
+  if (g_atomic_int_get (&self->stopped) ||
+      !build (self, pipeline) ||
+      g_atomic_int_get (&self->stopped) ||
       gst_element_set_state (pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
     self->failure = "Cannot start file decoder";
 
@@ -207,7 +210,11 @@ worker (gpointer data)
         {
           paused = requested;
           if (paused)
-            pause_at = now;
+            {
+              pause_at = now;
+              for (guint i = 0; i < N_TRACKS; i++)
+                self->tracks[i].frozen = now;
+            }
           else
             offset += now - pause_at;
           if (gst_element_set_state (pipeline, paused ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
@@ -231,8 +238,9 @@ worker (gpointer data)
         gst_app_src_end_of_stream (t->src);
     }
   g_autoptr(GSource) idle = g_idle_source_new ();
-  g_source_set_callback (idle, notify_end, self, g_object_unref);
+  g_source_set_callback (idle, notify_end, g_object_ref (self), g_object_unref);
   g_source_attach (idle, self->context);
+  g_object_unref (self);
   return NULL;
 }
 
