@@ -39,12 +39,12 @@ func DesktopFilter(base string) string {
 	defer binding.Unlock()
 	if binding.current != nil && binding.current.economy {
 		// Replace the pinned pipeline cap, preserving its fps and even rounding.
-		const normal = "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease"
-		const low = "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease"
+		const normal = "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
+		const low = "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear:threads=2"
 		if strings.Contains(base, normal) {
 			base = strings.Replace(base, normal, low, 1)
 		} else {
-			base = low + ":force_divisible_by=2," + base
+			base = low + "," + base
 		}
 	}
 	if binding.current == nil || !binding.current.fill {

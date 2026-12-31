@@ -298,7 +298,7 @@ func TestDesktopEconomy(t *testing.T) {
 			}
 			filter := DesktopFilter(base)
 			release()
-			if DesktopFilter(base) != base || !strings.Contains(filter, "fps=25,scale='min(1280,iw)':'min(720,ih)'") {
+			if strings.Count(filter, "scale=") != 1 || !strings.Contains(filter, "force_divisible_by=2:flags=bilinear:threads=2") || DesktopFilter(base) != base || !strings.Contains(filter, "fps=25,scale='min(1280,iw)':'min(720,ih)'") {
 				t.Fatal(filter)
 			}
 			ffmpeg, err := exec.LookPath("ffmpeg")
