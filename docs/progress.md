@@ -93,3 +93,9 @@ Sur Ultramarine 44, mires 1920×1080 à 30 images/s, deux secondes, six fichiers
 Le RPM local non signé fc44 issu de 146f74b a passé 14 tests Meson, six simulations DLNA, puis l’installation, le lancement, la suppression, la mise à jour depuis preview5 et le retour à cette version dans Fedora 44. La transaction à blanc sur l’hôte a réussi. Ces essais ne couvrent pas la confidentialité du flux Google Cast natif.
 
 Dans preview5 et preview7, éviter Google Cast natif. Le serveur HTTP de ce trajet écoute sur toutes les interfaces et le contrôle du lecteur est désactivé dans le code hérité. Un tiers joignant le port pendant la session pourrait recevoir le média. À vérifier après correction avec un lecteur autorisé, une autre adresse, un mauvais chemin et un arrêt de session.
+
+## Diagnostic de session et réutilisation du moteur
+
+Révision bd4db68. Fedora 45, 14 tests Meson réussis, deux fermetures RTSP, trois passages Go -race. Xvfb et les doublures du portail et de l’auxiliaire distinguent l’attente du lecteur de la demande et du début d’envoi. Ni URL ni jeton dans le diagnostic. Les statuts indiquent les opérations observées par l’émetteur. Le décodage sur le téléviseur reste à constater.
+
+Dans Fedora 44 isolé, tests/check-reuse.py a enchaîné 30 démarrages et arrêts ou annulations DLNA sur fichier synthétique. Après chaque fin, six descripteurs, 10 à 15 threads Go, aucune socket ni enfant, refus de connexion au port précédent, chemins de média distincts. Aucun test du cycle de vie de PipeWire ou de FFmpeg dans ce scénario.
