@@ -81,3 +81,9 @@ La variante fc45 au commit 20dd3ec (SHA-256 edebd473721ebbab83f7b8ec3f24850c7d4b
 Fedora 45, 14/14 tests Meson avec le moteur, 13/13 sans celui-ci. Six essais DLNA simulés, tests Go sous -race, HTTP TS et HLS en boucle locale et refus puis révocation du portail simulé sous Xvfb. Vérification du passage du socket sur FD 3. Encodage OpenH264 d'une mire synthétique sous Fedora 45 réussi. Il reste à vérifier les trames Wayland, le son système et la restitution physique.
 
 La préversion 5 répond positivement à discover mais ferme immédiatement les deux sockets sur le Wi-Fi testé. Des requêtes indépendantes vers les deux groupes multicast ont reçu EPERM. Un pair Fire annonce WFD via NetworkManager. Ne pas confondre les deux chemins de découverte. Aucun réglage du réseau modifié.
+
+## Découverte et encodage du bureau
+
+Les corrections de découverte intégrées dans la révision 146f74b passent 14 tests Meson sur Fedora 45 avec moteur, les tests Go sous -race et trois parcours GTK sous Xvfb. Le scénario scripts/check-discovery-ui.sh injecte un refus, un rétablissement partiel puis complet. La présence d’un pair Fire avec informations WFD dans NetworkManager ne prouve pas l’établissement d’une session. La règle OpenSnitch d’autorisation du moteur apparaît dans le journal du poste. Origine du refus réseau non établie.
+
+Sur Ultramarine 44, mires 1920×1080 à 30 images/s, deux secondes, six fichiers H.264. FFmpeg testsrc2 avec h264_vaapi (renderD128, nv12 puis hwupload), libx264 et libopenh264. GStreamer videotestsrc avec videoconvert, vah264enc, x264enc ou openh264enc puis h264parse au format byte-stream. ffprobe -count_frames relève 60 images décodées dans chaque fichier. Pas de mesure de latence ni de débit soutenu, vainfo absent.
