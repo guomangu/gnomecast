@@ -136,13 +136,20 @@ test_http (void)
   g_assert_cmpuint (count, ==, 0);
   g_autoptr(GSocket) stream = request (port, LOCAL, "GET", path, 200);
   g_assert_cmpuint (count, ==, 1);
+  /* Leave another socket in the header parser across shutdown. */
+  g_autoptr(GSocket) pending = dial (port, LOCAL, NULL);
+  g_assert_nonnull (pending);
+  g_assert_cmpint (g_socket_send (pending, "GET /", 5, NULL, NULL), ==, 5);
+  g_socket_set_blocking (pending, FALSE);
   request (port, LOCAL, "GET", path, 409);
   g_assert_cmpuint (count, ==, 1);
+  cc_http_server_stop (server);
   cc_http_server_stop (server);
   g_assert_null (cc_http_server_dup_url (server));
   g_assert_cmpuint (cc_http_server_listening_port (server), ==, 0);
   char buf[4096];
   gint64 deadline = g_get_monotonic_time () + 3 * G_USEC_PER_SEC;
+  g_assert_cmpint (receive (pending, buf, sizeof buf, deadline), ==, 0);
   while (receive (stream, buf, sizeof buf, deadline) > 0)
     ;
   g_assert_null (dial (port, LOCAL, &error));
