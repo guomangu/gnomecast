@@ -37,7 +37,9 @@ func DesktopFilter(base string) string {
 	if binding.current == nil || !binding.current.fill {
 		return base
 	}
-	return "crop='if(lt(min(iw/32,ih/18),1),iw,trunc(min(iw/32,ih/18))*32)':'if(lt(min(iw/32,ih/18),1),ih,trunc(min(iw/32,ih/18))*18)':exact=1,setsar=1," + base
+	// ResizeWindow anchors the filled area at floor((canvas - region)/2).
+	// FFmpeg's implicit centring can round an odd remainder up by one pixel.
+	return "crop='if(lt(min(iw/32,ih/18),1),iw,trunc(min(iw/32,ih/18))*32)':'if(lt(min(iw/32,ih/18),1),ih,trunc(min(iw/32,ih/18))*18)':x=trunc((iw-ow)/2):y=trunc((ih-oh)/2):exact=1,setsar=1," + base
 }
 
 // BindPortalWithFit scopes the requested framing to this grant.
