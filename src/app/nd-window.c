@@ -17,13 +17,14 @@
  */
 
 #include <glib/gi18n.h>
-#include <gst/base/base.h>
+#include <unistd.h>
 #include <gst/gst.h>
 #include <libportal-gtk4/portal-gtk4.h>
 #include "gnome-network-displays-config.h"
 #include "nd-codec-install.h"
 #include "nd-cast-session.h"
 #include "nd-capture-policy.h"
+#include "nd-capture-source.h"
 #include "nd-source-spec.h"
 #include "nd-dummy-provider.h"
 #include "nd-meta-provider.h"
@@ -61,8 +62,8 @@ struct _NdWindow
 
   XdpPortal             *portal;
   XdpSession            *session;
-  NdScreenCastSourceType screencast_type;
-  gboolean               use_x11;
+  NdCaptureSource       *capture;
+  gboolean               video_only;
   gboolean               test_pattern;
   gboolean               test_file;
   NdFileStream          *file_stream;
@@ -77,6 +78,7 @@ struct _NdWindow
   NdCastSession         *cast;
 
   NdSink                *stream_sink;
+  gulong                 state_handler;
 
   GPtrArray             *sink_property_bindings;
 
@@ -139,137 +141,18 @@ struct _NdWindow
 
 G_DEFINE_TYPE (NdWindow, gnome_nd_window, ADW_TYPE_APPLICATION_WINDOW)
 
+/* These factories run in the transport context. The prepared source is
+ * independent of GTK, the portal, and the window's current generation. */
 static GstElement *
-nd_window_screencast_get_source (NdWindow * self)
+capture_video (NdCaptureSource *source, NdSink *sink)
 {
-  g_autoptr(GVariant) stream_properties = NULL;
-  g_autoptr(GError) error = NULL;
-  GstElement *src = NULL;
-  GVariant *streams = NULL;
-  GVariantIter iter;
-  guint32 node_id;
-  guint32 screencast_type = ND_SCREEN_CAST_SOURCE_TYPE_MONITOR;
-
-  if (!self->session)
-    g_error ("XDP session not found!");
-
-  streams = xdp_session_get_streams (self->session);
-  if (streams == NULL)
-    g_error ("XDP session streams not found!");
-
-  g_variant_iter_init (&iter, streams);
-  g_variant_iter_loop (&iter, "(u@a{sv})", &node_id, &stream_properties);
-  g_variant_lookup (stream_properties, "source_type", "u", &screencast_type);
-
-  g_debug ("Got a stream with node ID: %d", node_id);
-  g_debug ("Got a stream of type: %d", screencast_type);
-
-  switch (screencast_type)
-    {
-    case ND_SCREEN_CAST_SOURCE_TYPE_MONITOR:
-    case ND_SCREEN_CAST_SOURCE_TYPE_WINDOW:
-    case ND_SCREEN_CAST_SOURCE_TYPE_VIRTUAL:
-      self->screencast_type = screencast_type;
-      break;
-
-    default:
-      g_assert_not_reached ();
-    }
-
-  src = gst_element_factory_make ("pipewiresrc", "portal-pipewire-source");
-  if (src == NULL)
-    g_error ("GStreamer element \"pipewiresrc\" could not be created!");
-
-  g_autofree gchar *path_str = g_strdup_printf ("%u", node_id);
-  g_object_set (src,
-                "fd", xdp_session_open_pipewire_remote (self->session),
-                "path", path_str,
-                "do-timestamp", TRUE,
-                NULL);
-
-  gst_base_src_set_live (GST_BASE_SRC (src), TRUE);
-
-  return g_steal_pointer (&src);
+  return nd_capture_source_take_video (source);
 }
 
 static GstElement *
-sink_create_source_cb (NdWindow * self, NdSink * sink)
+capture_audio (NdCaptureSource *source, NdSink *sink)
 {
-  g_autoptr(GstCaps) caps = NULL;
-  GstBin *bin;
-  GstElement *src, *filter, *dst, *res;
-
-  bin = GST_BIN (gst_bin_new ("screencast source bin"));
-  g_debug ("use x11: %d", self->use_x11);
-  if (self->use_x11)
-    src = gst_element_factory_make ("ximagesrc", "X11 screencast source");
-  else
-    src = nd_window_screencast_get_source (self);
-
-  if (!src)
-    g_error ("Error creating video source element, likely a missing dependency!");
-
-  gst_bin_add (bin, src);
-
-  dst = gst_element_factory_make ("intervideosink", "inter video sink");
-  if (!dst)
-    g_error ("Error creating intervideosink, missing dependency!");
-  g_object_set (dst,
-                "channel", "nd-inter-video",
-                "max-lateness", (gint64) - 1,
-                "sync", FALSE,
-                NULL);
-  gst_bin_add (bin, dst);
-
-  if (self->screencast_type == ND_SCREEN_CAST_SOURCE_TYPE_VIRTUAL)
-    {
-      /* Initial caps for virtual display */
-      caps = gst_caps_new_simple ("video/x-raw",
-                                  "max-framerate", GST_TYPE_FRACTION, 30, 1,
-                                  "width", G_TYPE_INT, 1920,
-                                  "height", G_TYPE_INT, 1080,
-                                  NULL);
-      filter = gst_element_factory_make ("capsfilter", "srcfilter");
-      gst_bin_add (bin, filter);
-      g_object_set (filter,
-                    "caps", caps,
-                    NULL);
-      g_clear_pointer (&caps, gst_caps_unref);
-
-      gst_element_link_many (src, filter, dst, NULL);
-    }
-  else
-    gst_element_link_many (src, dst, NULL);
-
-  res = gst_element_factory_make ("intervideosrc", "screencastsrc");
-  g_object_set (res,
-                "do-timestamp", FALSE,
-                "timeout", (guint64) G_MAXUINT64,
-                "channel", "nd-inter-video",
-                NULL);
-
-  gst_bin_add (bin, res);
-
-  gst_element_add_pad (GST_ELEMENT (bin),
-                       gst_ghost_pad_new ("src",
-                                          gst_element_get_static_pad (res,
-                                                                      "src")));
-
-  g_object_ref_sink (bin);
-  return GST_ELEMENT (bin);
-}
-
-static GstElement *
-sink_create_audio_source_cb (NdWindow * self, NdSink * sink)
-{
-  GstElement *res;
-
-  if (!self->pulse)
-    return NULL;
-
-  res = nd_pulseaudio_get_source (self->pulse);
-
-  return res ? g_object_ref_sink (res) : NULL;
+  return nd_capture_source_take_audio (source);
 }
 
 static void
@@ -377,13 +260,31 @@ player_transport (NdFilePlayer *player, guint port, const gchar *phase, NdWindow
 }
 
 static void
+release_capture (NdWindow *self)
+{
+  g_clear_object (&self->capture);
+  self->video_only = FALSE;
+  if (self->session)
+    {
+      g_signal_handlers_disconnect_by_data (self->session, self);
+      xdp_session_close (self->session);
+      g_clear_object (&self->session);
+    }
+  if (self->pulse)
+    {
+      nd_pulseaudio_unload (self->pulse);
+      g_clear_object (&self->pulse);
+    }
+}
+
+static void
 stop_cast (NdWindow *self)
 {
   clear_diagnostics_timer (self);
   g_clear_pointer (&self->desktop_route, nd_route_free);
   g_clear_handle_id (&self->file_drain, g_source_remove);
   if (self->stream_sink)
-    g_signal_handlers_disconnect_by_data (self->stream_sink, self);
+    g_clear_signal_handler (&self->state_handler, self->stream_sink);
   if (self->file_stream)
     {
       g_signal_handlers_disconnect_by_data (self->file_stream, self);
@@ -398,19 +299,7 @@ stop_cast (NdWindow *self)
   nd_cast_session_stop (self->cast);
   g_clear_object (&self->file_stream);
   g_clear_object (&self->stream_sink);
-  if (self->session)
-    {
-      g_signal_handlers_disconnect_by_data (self->session, self);
-      xdp_session_close (self->session);
-      g_clear_object (&self->session);
-    }
-  if (self->pulse)
-    {
-      nd_pulseaudio_unload (self->pulse);
-      g_clear_object (&self->pulse);
-    }
-  self->use_x11 = FALSE;
-  self->screencast_type = ND_SCREEN_CAST_SOURCE_TYPE_MONITOR;
+  release_capture (self);
   g_list_store_remove_all (self->connect_sink_list_model);
   g_list_store_remove_all (self->stream_sink_list_model);
   g_list_store_remove_all (self->error_sink_list_model);
@@ -419,15 +308,14 @@ stop_cast (NdWindow *self)
 }
 
 static void
-sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
+sync_sink_state (NdWindow *self, NdSink *sink)
 {
   NdSinkState state;
 
   if (self->diagnostic_timer)
     update_diagnostics (self);
   g_object_get (sink, "state", &state, NULL);
-  g_debug ("Got state change notification from streaming sink to state %s",
-           g_enum_to_string (ND_TYPE_SINK_STATE, state));
+  g_debug ("Streaming sink state %d", state);
 
   switch (state)
     {
@@ -460,6 +348,8 @@ sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
       break;
 
     case ND_SINK_STATE_STREAMING:
+      if (self->video_only)
+        gtk_label_set_text (self->stream_state_label, _("Live · No system audio"));
       if (self->file_stream)
         {
           gtk_widget_set_visible (GTK_WIDGET (self->file_pause), TRUE);
@@ -476,6 +366,7 @@ sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
 
     case ND_SINK_STATE_ERROR:
       clear_diagnostics_timer (self);
+      release_capture (self);
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
       g_list_store_remove_all (self->error_sink_list_model);
@@ -506,22 +397,31 @@ typedef struct
 {
   GWeakRef window;
   guint64 generation;
+  guint32 node;
+  guint32 source_type;
+  gboolean x11;
 } CastRequest;
 
 static CastRequest *
 cast_request_new (NdWindow *self, guint64 generation)
 {
-  CastRequest *request = g_new0 (CastRequest, 1);
+  CastRequest *request = g_atomic_rc_box_new0 (CastRequest);
   g_weak_ref_init (&request->window, self);
   request->generation = generation;
   return request;
 }
 
 static void
+clear_request (gpointer data)
+{
+  CastRequest *request = data;
+  g_weak_ref_clear (&request->window);
+}
+
+static void
 cast_request_free (CastRequest *request)
 {
-  g_weak_ref_clear (&request->window);
-  g_free (request);
+  g_atomic_rc_box_release_full (request, clear_request);
 }
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (CastRequest, cast_request_free)
@@ -533,6 +433,32 @@ cast_request_window (CastRequest *request)
   if (self && (!self->cast || !nd_cast_session_is_current (self->cast, request->generation)))
     g_clear_object (&self);
   return self;
+}
+
+static void
+release_state_request (gpointer data, GClosure *closure)
+{
+  cast_request_free (data);
+}
+
+static gboolean
+dispatch_sink_state (gpointer data)
+{
+  g_autoptr(NdWindow) self = cast_request_window (data);
+  if (self && self->stream_sink)
+    sync_sink_state (self, self->stream_sink);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+sink_state_changed (NdSink *sink, GParamSpec *pspec, CastRequest *request)
+{
+  /* Do not dereference the weak GTK owner on a transport thread. */
+  if (g_main_context_is_owner (g_main_context_default ()))
+    dispatch_sink_state (request);
+  else
+    g_idle_add_full (G_PRIORITY_DEFAULT, dispatch_sink_state,
+                     g_atomic_rc_box_acquire (request), (GDestroyNotify) cast_request_free);
 }
 
 /* The RTSP thread only sees its own generation's stream, never GTK. */
@@ -596,6 +522,8 @@ toggle_pause (NdWindow *self)
   gtk_label_set_text (self->stream_state_label, self->paused ? _("Paused") : _("Miracast · File"));
 }
 
+static void capture_failed (NdWindow *self, const gchar *detail);
+
 static void
 start_transport (NdWindow *self, guint64 generation)
 {
@@ -611,29 +539,37 @@ start_transport (NdWindow *self, guint64 generation)
                                     G_CALLBACK (file_video), G_CALLBACK (file_audio),
                                     G_OBJECT (self->file_stream));
     }
+  else if (nd_source_spec_get_kind (source) == ND_SOURCE_PATTERN)
+    sink = nd_cast_session_start (self->cast, generation, NULL, NULL, NULL);
   else
-    sink = nd_cast_session_start (self->cast, generation,
-                                  self->test_pattern ? NULL : G_CALLBACK (sink_create_source_cb),
-                                  self->test_pattern ? NULL : G_CALLBACK (sink_create_audio_source_cb),
-                                  G_OBJECT (self));
+    {
+      if (!self->capture)
+        return;
+      sink = nd_cast_session_start (self->cast, generation,
+                                    G_CALLBACK (capture_video), G_CALLBACK (capture_audio),
+                                    G_OBJECT (self->capture));
+    }
   if (!sink)
     {
       if (self->cast && !nd_cast_session_get_source (self->cast))
         {
+          gboolean desktop = self->capture != NULL;
           if (self->file_stream)
             file_failure (self, _("The receiver is no longer available."));
           else
-            stop_cast (self);
+            {
+              stop_cast (self);
+              if (desktop)
+                capture_failed (self, _("The receiver is no longer available."));
+            }
         }
       return;
     }
   self->stream_sink = g_object_ref (sink);
 
-  g_signal_connect_object (self->stream_sink,
-                           "notify::state",
-                           (GCallback) sink_notify_state_cb,
-                           self,
-                           G_CONNECT_SWAPPED);
+  self->state_handler =
+    g_signal_connect_data (self->stream_sink, "notify::state", G_CALLBACK (sink_state_changed),
+                           cast_request_new (self, generation), release_state_request, 0);
 
   g_ptr_array_add (self->sink_property_bindings,
                    g_object_ref (g_object_bind_property (self->stream_sink,
@@ -662,7 +598,7 @@ start_transport (NdWindow *self, guint64 generation)
 
   g_object_set (self->meta_provider, "discover", FALSE, NULL);
   g_list_store_append (self->connect_sink_list_model, self->stream_sink);
-  sink_notify_state_cb (self, NULL, self->stream_sink);
+  sync_sink_state (self, self->stream_sink);
 }
 
 static void
@@ -687,6 +623,16 @@ media_discovered (GObject *object, GAsyncResult *result, gpointer data)
 }
 
 static void
+capture_failed (NdWindow *self, const gchar *detail)
+{
+  if (nd_cast_session_get_source (self->cast))
+    stop_cast (self);
+  AdwDialog *dialog = adw_alert_dialog_new (_("Screen sharing stopped"), detail);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static void
 pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
 {
   g_autoptr(CastRequest) request = data;
@@ -702,31 +648,62 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
         }
       self->pulse = g_object_ref (ND_PULSEAUDIO (object));
     }
-  else if (self)
-    g_warning ("System audio unavailable: %s", error->message);
-  if (self)
-    start_transport (self, request->generation);
+  if (!self)
+    return;
+
+  int fd = -1;
+  if (!request->x11)
+    {
+      if (!self->session)
+        return;
+      g_autoptr(XdpSession) session = g_object_ref (self->session);
+      fd = xdp_session_open_pipewire_remote (session);
+      if (!self->cast || self->session != session ||
+          !nd_cast_session_is_current (self->cast, request->generation))
+        {
+          if (fd >= 0)
+            close (fd);
+          return;
+        }
+      if (fd < 0)
+        {
+          capture_failed (self, _("The PipeWire connection could not be opened."));
+          return;
+        }
+    }
+
+  /* Both constructors consume the optional audio element, even on failure.
+   * The PipeWire constructor also takes ownership of the remote descriptor. */
+  GstElement *audio = self->pulse ? nd_pulseaudio_get_source (self->pulse) : NULL;
+  self->video_only = audio == NULL;
+  g_autoptr(GError) capture_error = NULL;
+  self->capture = request->x11 ?
+    nd_capture_source_new_x11 (audio, &capture_error) :
+    nd_capture_source_new_pipewire (fd, request->node, request->source_type,
+                                    audio, &capture_error);
+  if (!self->capture)
+    {
+      capture_failed (self, request->x11 ?
+                      _("Cannot prepare X11 capture. Check the GStreamer ximagesrc and inter plugins, then try again.") :
+                      _("Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."));
+      return;
+    }
+  start_transport (self, request->generation);
 }
 
 static void
-prepare_audio (NdWindow *self, guint64 generation)
+prepare_audio (NdWindow *self, guint64 generation, gboolean x11, guint32 node, guint32 type)
 {
+  CastRequest *request = cast_request_new (self, generation);
+  request->x11 = x11;
+  request->node = node;
+  request->source_type = type;
   g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new (ND_APPLICATION_NAME,
                                                     (gchar *) nd_cast_session_get_uuid (self->cast));
   /* PulseAudio does not implement cancellation. Finish even obsolete requests
    * so their private module can be unloaded. */
   g_async_initable_init_async (G_ASYNC_INITABLE (pulse), G_PRIORITY_DEFAULT, NULL,
-                               pulse_ready, cast_request_new (self, generation));
-}
-
-static void
-capture_failed (NdWindow *self, const gchar *detail)
-{
-  if (nd_cast_session_get_source (self->cast))
-    stop_cast (self);
-  AdwDialog *dialog = adw_alert_dialog_new (_("Screen sharing stopped"), detail);
-  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
-  adw_dialog_present (dialog, GTK_WIDGET (self));
+                               pulse_ready, request);
 }
 
 static void
@@ -769,46 +746,50 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
   g_autoptr(GError) error = NULL;
   gboolean ok = xdp_session_start_finish (XDP_SESSION (object), result, &error);
 
+  /* portal_created either transferred ownership to the window or closed
+   * the stale session. stop_cast closes a transferred session on cancellation. */
   if (!self || self->session != XDP_SESSION (object))
     return;
-  GVariant *streams = ok ? xdp_session_get_streams (self->session) : NULL;
-  if (!streams || !g_variant_n_children (streams))
+  if (!ok)
     {
-      capture_failed (self, _("No screen or window was shared."));
+      capture_failed (self, _("Screen sharing was cancelled or denied. Select the receiver to try again."));
       return;
     }
-  if (self->desktop_route)
+  guint32 node = 0, type = 0;
+  GVariant *streams = xdp_session_get_streams (self->session);
+  if (!streams || !nd_capture_source_parse_streams (streams, &node, &type, &error) ||
+      (self->desktop_route && type == ND_SCREEN_CAST_SOURCE_TYPE_VIRTUAL))
     {
-      if (!desktop_route_present (self))
-        {
-          capture_failed (self, _("The receiver changed or disappeared. Select it again."));
-          return;
-        }
-      guint32 node = 0;
-      if (g_variant_is_of_type (streams, G_VARIANT_TYPE ("a(ua{sv})")) &&
-          g_variant_n_children (streams) == 1)
-        {
-          g_autoptr(GVariant) stream = g_variant_get_child_value (streams, 0);
-          g_variant_get_child (stream, 0, "u", &node);
-        }
-      if (!node || node == G_MAXUINT32)
-        {
-          capture_failed (self, _("The portal did not return a usable PipeWire stream."));
-          return;
-        }
-      int fd = xdp_session_open_pipewire_remote (self->session);
-      if (fd < 0)
-        {
-          capture_failed (self, _("The PipeWire connection could not be opened."));
-          return;
-        }
-      self->diagnostic_phase = _("Connecting to receiver");
-      update_diagnostics (self);
-      nd_file_player_start_desktop (self->player, self->desktop_route, fd, node);
+      capture_failed (self, _("The portal did not return a usable PipeWire stream."));
       return;
     }
   self->diagnostic_phase = _("Connecting to receiver");
-  prepare_audio (self, request->generation);
+  update_diagnostics (self);
+  if (!self->desktop_route)
+    {
+      prepare_audio (self, request->generation, FALSE, node, type);
+      return;
+    }
+  if (!desktop_route_present (self))
+    {
+      capture_failed (self, _("The receiver changed or disappeared. Select it again."));
+      return;
+    }
+
+  int fd = xdp_session_open_pipewire_remote (XDP_SESSION (object));
+  if (!self->cast || self->session != XDP_SESSION (object) ||
+      !nd_cast_session_is_current (self->cast, request->generation))
+    {
+      if (fd >= 0)
+        close (fd);
+      return;
+    }
+  if (fd < 0)
+    {
+      capture_failed (self, _("The PipeWire connection could not be opened."));
+      return;
+    }
+  nd_file_player_start_desktop (self->player, self->desktop_route, fd, node);
 }
 
 static void
@@ -818,9 +799,8 @@ portal_unavailable (NdWindow *self, guint64 generation, GError *error)
   if (!self->desktop_route && g_strcmp0 (G_OBJECT_TYPE_NAME (display), "GdkX11Display") == 0 &&
       nd_capture_can_fallback_x11 (g_getenv ("XDG_SESSION_TYPE"), error))
     {
-      self->use_x11 = TRUE;
       self->diagnostic_phase = _("Connecting to receiver");
-      prepare_audio (self, generation);
+      prepare_audio (self, generation, TRUE, 0, 0);
       return;
     }
   capture_failed (self, _("The screen sharing portal could not create a session."));
