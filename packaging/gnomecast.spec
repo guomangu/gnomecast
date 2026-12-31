@@ -14,6 +14,7 @@ Requires: /usr/bin/ffmpeg
 Requires: /usr/bin/ffprobe
 Recommends: gstreamer1-plugin-openh264
 Recommends: gstreamer1-plugin-libav
+Recommends: google-noto-sans-arabic-vf-fonts
 Recommends: xdg-desktop-portal-gnome
 Recommends: avahi
 

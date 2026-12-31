@@ -52,3 +52,5 @@ La construction produit aussi `gnomecast-<révision>-sources.tar.xz` dans un dos
 Depuis la racine extraite, avec la même chaîne Go, les en-têtes PipeWire et les dépendances natives du [guide Fedora](../build-aux/README.md), exécuter `meson setup build -Dgnomecast_preview=true -Dgo2tv_module="$PWD/go-module"`, puis `meson compile -C build` et `meson test -C build --print-errorlogs`. Le sous-ensemble ne permet pas de régénérer vendor pour toutes les commandes Go2TV. Pour changer la cible, repartir de la révision amont verrouillée.
 
 La preview9 ajoute le cadrage des fenêtres, la gestion AirPlay 1 HLS et les délais de connexion révisés. Vérifier la mise à jour depuis la preview8 et les modes fill, suspend et airplay1 du moteur extrait.
+
+La recommandation google-noto-sans-arabic-vf-fonts fournit les glyphes arabes pour les sous-titres. Vérifier la couverture installée avec `fc-list :lang=ar family`.

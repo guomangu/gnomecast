@@ -5,4 +5,4 @@ RUN dnf -y --setopt=install_weak_deps=False --setopt=max_parallel_downloads=8 in
     pipewire-devel xorg-x11-server-Xvfb xdotool dbus-daemon python3-pillow python3-gobject \
     at-spi2-core procps-ng gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good-gtk \
     gstreamer1-plugin-openh264 gstreamer1-plugins-bad-free-extras gstreamer1-plugin-libav \
-    ffmpeg-free iproute && dnf clean all
+    google-noto-sans-arabic-vf-fonts ffmpeg-free iproute && dnf clean all

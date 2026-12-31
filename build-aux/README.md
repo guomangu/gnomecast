@@ -12,3 +12,5 @@ Pour le test RTSP, construire `podman build -t localhost/gnomecast-media:45 -f b
 Le travail GitLab facultatif `gnomecast-offline` attend une image de compilation locale définie par GNOMECAST_BUILD_IMAGE et un module déjà préparé, monté en lecture seule au chemin GNOMECAST_GO_MODULE dans le runner. Le travail natif lance également les tests Meson. Voir [la matrice](../scripts/README.md).
 
 Pour la qualification Fedora 44, construire la base 44 puis lancer `podman build -t localhost/gnomecast-media:44 -f build-aux/Containerfile.integration build-aux`. Cette image réunit les dépendances GTK, PipeWire et multimédias sans les dépendances de développement Fyne. Pour une autre base locale, préciser `--build-arg BASE=localhost/gnomecast:45` et adapter le nom de sortie. Employer `GNOMECAST_TEST_IMAGE=localhost/gnomecast-media:44` avec les scripts GTK et RTSP. Le moteur Go et les fixtures restent externes.
+
+Pour contrôler les sous-titres en arabe, la cible intégration inclut Noto Sans Arabic. Vérifier avec `fc-list :lang=ar family` avant la revue des glyphes.
