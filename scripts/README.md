@@ -85,3 +85,5 @@ Le mode cast de check-pipewire.sh utilise Python protobuf et la commande openssl
 Pour qualifier la mire du binaire installé ou extrait du RPM, fournir le chemin absolu en second argument de check-rtsp.sh, après la révision. Le script attend le port RTSP en boucle locale. Il ne négocie pas le Wi-Fi Direct.
 
 Le second argument rpm de check-desktop-ui.sh cible le titre et le préfixe du binaire extrait de la préversion. Seule la doublure du moteur est montée dans le conteneur pour ce scénario.
+
+Le contrôle check-rtsp.sh requiert Python GI, un décodeur H.264 et un décodeur AAC dans le conteneur. RTSP_START donne les temps de démarrage locaux en millisecondes et les paquets reçus, perdus ou tardifs.

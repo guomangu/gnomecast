@@ -45,9 +45,7 @@ dbus-run-session -- bash -ec '
     sleep .1
   done
   ss -H -ltn "sport = :7236" | grep -q . || { echo "No RTSP listener" >&2; exit 1; }
-  # Save the original transport stream without rewriting its timestamps.
-  timeout -s INT 9 gst-launch-1.0 -e -q rtspsrc location=rtsp://127.0.0.1:7236/wfd1.0 \
-    protocols=udp latency=150 ! rtpmp2tdepay ! filesink location=/out/pattern.ts || test $? = 124
+  timeout -k 2 18 python3 tests/rtsp-start.py
   kill -0 "$app"
   sleep 1
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")

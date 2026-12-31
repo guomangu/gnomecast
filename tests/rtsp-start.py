@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Measure an isolated WFD pattern stream from receiver startup to decoded A/V."""
+import json
+import time
+import gi
+
+gi.require_version("Gst", "1.0")
+from gi.repository import Gst
+
+Gst.init(None)
+pipeline = Gst.parse_launch(
+    "rtspsrc name=receiver location=rtsp://127.0.0.1:7236/wfd1.0 "
+    "protocols=udp latency=150 ! rtpmp2tdepay ! tee name=raw "
+    "raw. ! queue ! filesink location=/out/pattern.ts sync=false async=false "
+    "raw. ! queue ! tsdemux name=demux "
+    "demux. ! queue ! h264parse ! decodebin ! video/x-raw ! "
+    "fakesink name=video signal-handoffs=true sync=false async=false "
+    "demux. ! queue ! aacparse ! decodebin ! audio/x-raw ! "
+    "fakesink name=audio signal-handoffs=true sync=false async=false"
+)
+clocks = {}
+jitter = []
+
+
+def sample(sink, buffer, pad):
+    if buffer.get_size() and not buffer.has_flags(Gst.BufferFlags.CORRUPTED):
+        clocks.setdefault(sink.get_name(), time.monotonic_ns())
+
+
+def manager_ready(source, manager):
+    manager.connect("new-jitterbuffer", lambda _rtp, buf, *_: jitter.append(buf))
+
+
+def arrival(pad, info):
+    clocks.setdefault("transport", time.monotonic_ns())
+    return Gst.PadProbeReturn.REMOVE
+
+
+for name in ("audio", "video"):
+    pipeline.get_by_name(name).connect("handoff", sample)
+pipeline.get_by_name("raw").get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, arrival)
+pipeline.get_by_name("receiver").connect("new-manager", manager_ready)
+try:
+    start = time.monotonic_ns()
+    if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+        raise SystemExit("RTSP start failed")
+    event = pipeline.get_bus().timed_pop_filtered(
+        9 * Gst.SECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
+    if event:
+        raise SystemExit(str(event.parse_error()) if event.type == Gst.MessageType.ERROR
+                         else "Unexpected end of live stream")
+    if not jitter or set(clocks) != {"audio", "video", "transport"}:
+        raise SystemExit(f"Incomplete live stream: {list(clocks)}")
+    result = {name + "_ms": round((t - start) / 1e6) for name, t in clocks.items()}
+    for key in ("num-pushed", "num-lost", "num-late"):
+        result[key] = sum(b.get_property("stats").get_value(key) for b in jitter)
+    print("RTSP_START", json.dumps(result, sort_keys=True), flush=True)
+    if result["num-lost"] or result["num-late"] or not result["num-pushed"]:
+        raise SystemExit("Incomplete RTP delivery")
+finally:
+    pipeline.set_state(Gst.State.NULL)
