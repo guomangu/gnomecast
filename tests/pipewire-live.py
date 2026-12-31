@@ -32,7 +32,27 @@ def node(name):
                  and x["info"]["props"].get("node.name") == name), None)
 
 
+def complete_sample(data):
+    # The reader stops mid-broadcast. Keep only PES packets whose successor
+    # has started on the same PID, without touching the encoded payload.
+    assert len(data) % 188 == 0
+    packets = [data[i:i+188] for i in range(0, len(data), 188)]
+    def pid(packet):
+        assert packet[0] == 0x47
+        return ((packet[1] & 31) << 8) | packet[2]
+    ends = {}
+    for i, packet in enumerate(packets):
+        if packet[1] & 0x40 and packet[3] & 0x10:
+            offset = 5 + packet[4] if packet[3] & 0x20 else 4
+            if packet[offset:offset+3] == bytes((0, 0, 1)):
+                ends[pid(packet)] = i
+    assert len(ends) >= 2
+    return b"".join(p for i, p in enumerate(packets) if i < ends.get(pid(p), len(packets)))
+
+
 def verify(data):
+    sp.run(FF + ["-xerror", "-i", "pipe:0", "-f", "null", "-"],
+           input=data, check=True, timeout=15)
     streams = json.loads(sp.check_output([
         "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
         "-of", "json", "pipe:0"], input=data, timeout=10))["streams"]
@@ -199,6 +219,8 @@ def run():
     with socket.socket() as probe:
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
+    if not air:
+        data = complete_sample(data)
     verify(data)
     if mode in ("fill", "suspend"):
         pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
