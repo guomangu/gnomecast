@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -30,9 +31,23 @@ for line in sys.stdin:
     elif req["op"] == "start":
         assert desktop and req["source"] == dict(kind="desktop", node=42)
         assert req["route"]["device"] == "synthetic"
-        emit(event="state", state="playing", detail="live", seq=1,
-             session=req["session"], generation=req["generation"])
-        record("playing")
+        session = dict(session=req["session"], generation=req["generation"])
+        emit(event="state", state="connecting", seq=1, **session)
+        for seq, phase in enumerate(("listening", "playing", "requested", "sending"), 2):
+            record(phase)
+            if phase == "playing":
+                emit(event="state", state="playing", detail="live", seq=seq, **session)
+            else:
+                if phase == "sending":
+                    Path("/tmp/sending-issued").touch()
+                emit(event="transport", port=45678, phase=phase, seq=seq,
+                     url="http://192.0.2.1:45678/test-secret", token="test-secret", **session)
+            # Advance only after the mapped GTK label actually showed this phase.
+            until = time.monotonic() + 5
+            while not Path("/tmp/seen-" + phase).exists():
+                if time.monotonic() >= until:
+                    sys.exit("GTK did not confirm " + phase)
+                time.sleep(0.05)
         Path("/tmp/playing").touch()
 if desktop:
     record("eof")
