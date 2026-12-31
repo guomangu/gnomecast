@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package castprotocol
+
+// SeekSession never redirects a stale request to a newly loaded item.
+func (c *CastClient) SeekSession(session int, positionMS int64, paused bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.app.SeekSession(session, positionMS, paused)
+}
