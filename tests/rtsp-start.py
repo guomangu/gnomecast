@@ -14,7 +14,7 @@ pipeline = Gst.parse_launch(
     "protocols=udp latency=150 ! rtpmp2tdepay ! tee name=raw "
     "raw. ! queue ! filesink location=/out/pattern.ts sync=false async=false "
     "raw. ! queue ! tsdemux name=demux "
-    "demux. ! queue ! h264parse ! decodebin ! video/x-raw ! "
+    "demux. ! queue ! h264parse name=parser ! video/x-h264,alignment=au ! decodebin ! video/x-raw ! "
     "fakesink name=video signal-handoffs=true sync=false async=false "
     "demux. ! queue ! aacparse ! decodebin ! audio/x-raw ! "
     "fakesink name=audio signal-handoffs=true sync=false async=false"
@@ -28,6 +28,17 @@ def sample(sink, buffer, pad):
         clocks.setdefault(sink.get_name(), time.monotonic_ns())
 
 
+def access_unit(pad, info):
+    buffer = info.get_buffer()
+    if buffer and buffer.get_size():
+        now = time.monotonic_ns()
+        clocks.setdefault("h264", now)
+        if not buffer.has_flags(Gst.BufferFlags.DELTA_UNIT):
+            clocks.setdefault("keyframe", now)
+            return Gst.PadProbeReturn.REMOVE
+    return Gst.PadProbeReturn.OK
+
+
 def manager_ready(source, manager):
     manager.connect("new-jitterbuffer", lambda _rtp, buf, *_: jitter.append(buf))
 
@@ -39,6 +50,7 @@ def arrival(pad, info):
 
 for name in ("audio", "video"):
     pipeline.get_by_name(name).connect("handoff", sample)
+pipeline.get_by_name("parser").get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, access_unit)
 pipeline.get_by_name("raw").get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, arrival)
 pipeline.get_by_name("receiver").connect("new-manager", manager_ready)
 try:
@@ -50,7 +62,7 @@ try:
     if event:
         raise SystemExit(str(event.parse_error()) if event.type == Gst.MessageType.ERROR
                          else "Unexpected end of live stream")
-    if not jitter or set(clocks) != {"audio", "video", "transport"}:
+    if not jitter or set(clocks) != {"audio", "video", "transport", "h264", "keyframe"}:
         raise SystemExit(f"Incomplete live stream: {list(clocks)}")
     result = {name + "_ms": round((t - start) / 1e6) for name, t in clocks.items()}
     for key in ("num-pushed", "num-lost", "num-late"):
