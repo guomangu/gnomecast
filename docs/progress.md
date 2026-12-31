@@ -145,3 +145,7 @@ Préversion 9, code f1006da. Le dialogue de fenêtre a été testé sous Xvfb po
 ### Contrôle du RPM interne
 
 Révision f1006da avant la file de médias. Images de construction avec dbus-daemon et encodeurs GStreamer. Préversion 9, Fedora 44 et 45, installation et retrait en conteneur, mise à jour et retour arrière depuis les préversions 5 et 8, également 7 sur Fedora 44. Sur le poste Ultramarine 44, rpm -U --test uniquement. Les archives sources ont la même empreinte. Le contrôle à 24d30d9 élimine le dernier paquet PES incomplet de chaque piste de l’extrait DLNA et impose le décodage strict. Les quatre modes stop, fill, suspend et airplay1 passent avec le moteur extrait du RPM fc44. Aucun essai de la préversion 9 sur un téléviseur. Livraison demandée après intégration et fiabilisation, Fedora 44 prioritaire.
+
+## Pistes de la file locale
+
+File locale et enchaînement sur fin confirmée à 50e9c13, conservation sur arrêt ou fin distante ambiguë. Choix audio par élément, tests Fedora 45 avec et sans moteur (20 et 19), 20 tests natifs Fedora 44 à 4e05884. Le test check-audio-selection.py décode les réponses HTTP de DLNA et AirPlay 1 sur la boucle locale. Les 12 cas couvrent MKV et MP4, 440 et 660 Hz et refus de la piste 3 absente. Les essais automatisés du sélecteur GTK ont révélé des délais intermittents sous Xvfb. Aucune preuve de lecture sur récepteur physique.
