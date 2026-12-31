@@ -76,3 +76,25 @@ func TestDesktopSource(t *testing.T) {
 		t.Fatal("ambiguous source")
 	}
 }
+
+func TestLegacyDesktopRequiresAdvertisedHLS(t *testing.T) {
+	r := request{Session: "s", Generation: 1, Route: route{Protocol: "airplay", Device: "test", Location: "127.0.0.1:7000", Interface: "lo", AirPlay1: true}}
+	r.Source.Kind = "desktop"
+	r.Source.Node = 42
+	if validDesktop(r) {
+		t.Fatal("accepted legacy route without HLS")
+	}
+	r.Route.AirPlay1HLS = true
+	if !validDesktop(r) {
+		t.Fatal("refused advertised HLS")
+	}
+	r.Route.AirPlay1 = false
+	if validDesktop(r) {
+		t.Fatal("accepted unclassified HLS")
+	}
+	r.Route.AirPlay1 = true
+	r.Route.Protocol = "cast"
+	if validDesktop(r) {
+		t.Fatal("accepted mixed route")
+	}
+}

@@ -131,3 +131,39 @@ func TestLivePeer(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyPlaylistBeforeAcceptance(t *testing.T) {
+	gate := &legacyGate{ready: make(chan struct{})}
+	trace := newTransportTrace()
+	url, stop, _, err := serveGatedLive(t.Context(), "127.0.0.1", "127.0.0.1", nil, "", trace, gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	body, _ := requestLive(t, "GET", url, "", 200)
+	if !strings.HasPrefix(body, "#EXTM3U") || strings.Contains(body, ".ts") {
+		t.Fatal("unexpected bootstrap playlist")
+	}
+	segment := strings.TrimSuffix(url, "playlist.m3u8") + "segment_000.ts"
+	requestLive(t, "GET", segment, "", 404)
+	select {
+	case <-trace.firstMedia:
+		t.Fatal("preflight counted as media")
+	default:
+	}
+	gate.accepted.Store(true)
+	gate.dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(gate.dir, "segment_000.ts"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	close(gate.ready)
+	body, _ = requestLive(t, "GET", segment, "", 200)
+	if body != "synthetic" {
+		t.Fatal("wrong segment")
+	}
+	select {
+	case <-trace.firstMedia:
+	case <-time.After(time.Second):
+		t.Fatal("media unconfirmed")
+	}
+}
