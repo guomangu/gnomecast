@@ -22,16 +22,23 @@ static void
 check_report (GtkLabel *label, const char *mode)
 {
   const char *text = gtk_label_get_text (label);
-  const char *reason = g_str_equal (mode, "timeout") ? "Wi-Fi Direct connection timed out." :
+  const char *phase = g_str_equal (mode, "ip") ? "Waiting for an IP address…" :
+                      g_str_equal (mode, "rtsp") ? "Waiting for the RTSP connection…" :
+                      "Pairing via Wi-Fi Direct…";
+  const char *reason = g_str_equal (mode, "timeout") ? "Wi-Fi Direct connection timed out. Local pairing deadline reached." :
+                       g_str_equal (mode, "ip") ? "Local IP configuration deadline reached." :
+                       g_str_equal (mode, "rtsp") ? "Local RTSP deadline reached." :
+                       g_str_equal (mode, "supplicant-timeout") ? "NetworkManager reported a Wi-Fi Direct supplicant timeout." :
                        g_str_equal (mode, "disconnect") ? "Miracast disconnected before playback started." :
                        g_str_equal (mode, "error") ? "Wi-Fi Direct setup stopped before IP configuration." :
                        "Connection cancelled.";
   g_assert_true (gtk_label_get_selectable (label));
-  g_assert_true (g_regex_match_simple ("^Miracast · [0-9]{2}:[0-9]{2} · Pairing via Wi-Fi Direct…\n", text, 0, 0));
+  g_autofree char *pattern = g_strdup_printf ("^Miracast · [0-9]{2}:[0-9]{2} · %s\n", phase);
+  g_assert_true (g_regex_match_simple (pattern, text, 0, 0));
   if (g_str_equal (mode, "timeout"))
     g_assert_false (g_str_has_prefix (text, "Miracast · 00:00"));
   g_assert_true (g_str_has_prefix (strchr (text, '\n') + 1, reason));
-  g_assert_null (strstr (text, "Dummy"));
+  g_assert_false (g_regex_match_simple ("Dummy|token|password|secret|([0-9a-f]{2}:){5}[0-9a-f]{2}|([0-9]{1,3}\\.){3}[0-9]{1,3}", text, G_REGEX_CASELESS, 0));
   g_assert_null (strstr (text, "://"));
 }
 
@@ -40,7 +47,7 @@ exercise (gpointer unused)
 {
   static enum { START, CONNECT, RESULT, REPORT, RETRY } step;
   static char *saved;
-  static gint64 retry_at;
+  static gint64 retry_at, started;
   const char *mode = g_getenv ("GND_TEST_P2P");
   if (!gtk_is_initialized ())
     return G_SOURCE_CONTINUE;
@@ -74,7 +81,7 @@ exercise (gpointer unused)
             g_signal_emit_by_name (cancel, "clicked");
           break;
         }
-      if (step == RESULT && g_str_equal (mode, "error"))
+      if (step == RESULT && (g_str_equal (mode, "error") || g_str_equal (mode, "supplicant-timeout")))
         {
           GtkWidget *diagnostic = find_widget (window, "error_diagnostics");
           GtkWidget *back = find_widget (window, "error_return");
@@ -97,13 +104,23 @@ exercise (gpointer unused)
             break;
           check_report (GTK_LABEL (report), mode);
           if (!saved)
-            saved = g_strdup (gtk_label_get_text (GTK_LABEL (report)));
+            {
+              gint64 elapsed = (g_get_monotonic_time () - started) / G_TIME_SPAN_MILLISECOND;
+              if (g_str_equal (mode, "ip") || g_str_equal (mode, "rtsp"))
+                {
+                  gboolean ip = g_str_equal (mode, "ip");
+                  g_assert_cmpint (elapsed, >, ip ? 1500 : 2200);
+                  g_assert_cmpint (elapsed, <, ip ? 3000 : 3700);
+                }
+              saved = g_strdup (gtk_label_get_text (GTK_LABEL (report)));
+            }
           g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (report)), ==, saved);
           if (!retry_at)
             retry_at = g_get_monotonic_time () + 500 * G_TIME_SPAN_MILLISECOND;
           if (g_get_monotonic_time () < retry_at)
             break;
         }
+      started = g_get_monotonic_time ();
       step = step == START ? CONNECT : RETRY;
       g_signal_emit_by_name (list, "row-activated", row);
       break;
