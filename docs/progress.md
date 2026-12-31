@@ -191,3 +191,7 @@ Fedora 44 et 45 passent chacune 22 tests Meson et 10 scénarios GTK simulés. Ad
 Deux tentatives avant la correction ont quitté la phase de configuration après 32,6 s et 28,7 s avec le motif NetworkManager user-requested, sans attribution IP observée. Ce motif ne permet pas de distinguer un arrêt de l’application d’une action humaine. Les rejets de balayage apparaissent à la fin des essais et entre les tentatives. Aucune cause unique établie.
 
 À cfbcf4b, trois exécutions du contrôle C sur le service local ont identifié la zone en 37 à 50 ms sans dialogue. La méthode et la politique dépendent du système, voir les [références](upstream.md). Les tests de profil et d’activation utilisent des objets simulés. Fedora 44 et 45 passent chacune 24 tests Meson et 10 parcours GTK. Le mot de passe, la négociation radio et le rendu sur le Fire Stick restent hors simulation.
+
+## RPM Fedora 44 préversion 12
+
+Paquet local non signé cfbcf4b. Installation, retrait et aller-retour DNF isolés depuis les préversions 5, 7, 8, 10 et 11. Empreintes vérifiées. Sur les exécutables extraits, 24 scénarios PipeWire, 10 parcours GTK, 12 essais de pistes et 5 de sous-titres réussis. RTSP 1080p local avec 149 images et 234 blocs audio après reprise, sans perte RTP. Reste à confirmer sur le Fire TV Stick et en changeant directement de bureau GNOME.
