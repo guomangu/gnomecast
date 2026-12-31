@@ -8,3 +8,5 @@
 À chaque mise à jour des sources, vérifier les chemins avec `git cat-file -e <révision>:<chemin>` dans le dépôt concerné. Documenter séparément essais simulés et mesures sur appareils.
 
 [Recette](validation.csv) sépare les huit parcours matériels des essais SIM. Une cellule vide indique une mesure absente. Ajouter une ligne par essai avec révision, environnement, durée, résultat et preuve sans identifiant sensible.
+
+[Encodage synthétique](encoders.csv) contient les mesures de `scripts/check-encoders.py` et de sa variante `--uhd` sur Ultramarine 44, FFmpeg 8.1.4 et GStreamer 1.28.10. Temps écoulé et CPU en secondes, pic de mémoire résidente en Mio et taille du flux en octets. Chaque ligne inclut le démarrage de l’encodeur et la conversion BGRA, exclut la génération et la vérification par décodage. Les préréglages diffèrent. Les tests courts ne mesurent ni la qualité équivalente ni la cadence soutenue.

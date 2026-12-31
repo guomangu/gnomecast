@@ -10,3 +10,15 @@ F4,,,,,,,,,Fichier,AirPlay,Go2TV,,,,,,,,,,non vérifié,,
 SIM-WFD,30bf06b,,,,,,,,Mire,Miracast,,,,,,,,,,,simulé,tests/test-wfd-pattern.c,Sans encodage ni client RTSP
 SIM-DLNA,f10948c,d0fcfc5,,,,,,,Fichier synthétique,DLNA,,,,,,,,,,,simulé,tests/test-dlna.py,HTTP local et SOAP sans décodage
 SIM-RTSP,6e2a9d9,,,Fedora 45,Xvfb,GStreamer rtspsrc,,lo,Mire,RTSP UDP,GND,H.264/AAC,1920x1080,,,,,,,,simulé,scripts/check-rtsp.sh,Sans négociation WFD
+SIM-h264_vaapi-1080,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,h264_vaapi,H.264,1920x1080,30,,,,,,194.5,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-libx264-1080,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,libx264,H.264,1920x1080,30,,,,,,942.0,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-libopenh264-1080,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,libopenh264,H.264,1920x1080,30,,,,,,254.5,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-vah264enc-1080,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,vah264enc,H.264,1920x1080,30,,,,,,54.5,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-x264enc-1080,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,x264enc,H.264,1920x1080,30,,,,,,1773.7,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-openh264enc-1080,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,openh264enc,H.264,1920x1080,30,,,,,,58.7,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-h264_vaapi-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,h264_vaapi,H.264,3840x2160,30,,,,,,314.7,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-libx264-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,libx264,H.264,3840x2160,30,,,,,,1203.3,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-libopenh264-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,libopenh264,H.264,3840x2160,30,,,,,,486.6,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-vah264enc-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,vah264enc,H.264,3840x2160,30,,,,,,109.8,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-x264enc-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,x264enc,H.264,3840x2160,30,,,,,,2135.2,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"
+SIM-openh264enc-2160,c855e46,,,Ultramarine 44,hors ligne,,,,BGRA synthétique,,openh264enc,H.264,3840x2160,30,,,,,,201.8,ok,docs/encoders.csv,"Cadence source uniquement, sans récepteur"

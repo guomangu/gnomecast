@@ -1,23 +1,23 @@
-# Matrice fonctionnelle du lot 0
+# Matrice fonctionnelle de Gnomecast
 
 Inspection de [Go2TV v3.0.0](https://github.com/alexballas/go2tv/tree/d0fcfc5cf8a4f8c30806a7ec9cc695b794f030bc) et [GND](https://github.com/GNOME/gnome-network-displays/tree/2b26c9093e8a58e71bce024ca9f98ece5c81bea1). Les chemins sous `src/` relèvent de GND, les autres de Go2TV. Les références à Fyne indiquent où étudier la logique à extraire. La fenêtre reste en GTK.
 
-**Résultat commun à toutes les lignes au lot 0** — recette fonctionnelle non exécutée, matériel non vérifié. « Natif » signale du code GND existant. Les composants proposés restent à intégrer sauf mention native. Chaque validation ultérieure doit préciser le protocole, la révision, la preuve et le caractère simulé ou matériel.
+Les huit parcours sont présents dans les sources. Aucun n’est qualifié sur téléviseur. Les [résultats locaux](progress.md) distinguent simulations, essais de codecs et mesures de bout en bout. Le [tableau de recette](validation.csv) reste ouvert pour chaque appareil. Pour les fonctions P1 à P3, les colonnes décrivent le travail cible sauf mention explicite de validation.
 
 ## P0
 
 | Parcours | Entrée amont | Composant et état | Test attendu |
 |---|---|---|---|
 | B1 | `src/nd-wfd-p2p-sink.c`, `src/nd-wfd-mice-sink.c` | WFD natif | Changer d’écran, vérifier son et arrêt sur Fire TV compatible |
-| B2 | `src/nd-cc-sink.c`, `internal/gui/actions.go` | CC natif, secours HLS à extraire | Une capture unique, aucun secours après refus |
-| B3 | `internal/gui/dlna_screencast.go` startDLNAScreencast | Flux TS et FFmpeg à extraire | Lecture continue, arrêt du processus |
-| B4 | `internal/gui/airplay_screencast.go` newAirPlayScreencastJob | HLS vidéo à adapter | Mesurer retard A/V, exclure les enceintes |
-| F1 | `src/app/nd-window.c` | Source GStreamer à créer | Changer de bureau sans fuite, image neutre en audio, photo fixe |
-| F2 | `cmd/go2tv/go2tv.go` runChromecastCLI | `castprotocol` à intégrer | Lecture directe puis adaptée, pause et reprise |
-| F3 | `cmd/go2tv/go2tv.go` run | `soapcalls` et `httphandlers` à intégrer | Plages HTTP, fin de piste et accès refusé après arrêt |
-| F4 | `cmd/go2tv/go2tv.go` airplayConfig | `internal/airplaycli` à adapter | Reconnexion après appairage |
-| Écran, fenêtre, son | `src/app/nd-window.c`, `src/nd-pulseaudio.c` | Portail et audio natifs à isoler par session | Refuser puis accepter, restaurer le routage initial |
-| Fichier | `internal/gui/file_picker_desktop.go` | Sélecteur GTK à créer | Vidéo, audio et photo par protocole, y compris via portail |
+| B2 | `src/nd-cc-sink.c`, `internal/gui/actions.go` | CC natif, option Go2TV HLS simulée | Une capture unique, aucun secours après refus |
+| B3 | `internal/gui/dlna_screencast.go` startDLNAScreencast | TS Go2TV et FFmpeg, contrôle DLNA simulé | Lecture continue, arrêt du processus |
+| B4 | `internal/gui/airplay_screencast.go` newAirPlayScreencastJob | HLS, contrôle AirPlay simulé | Mesurer retard A/V, exclure les enceintes |
+| F1 | `src/app/nd-window.c` | Pont GStreamer testé en boucle RTSP | Changer de bureau sans fuite, image neutre en audio, photo fixe |
+| F2 | `cmd/go2tv/go2tv.go` runChromecastCLI | `castprotocol` intégré, contrôle simulé | Lecture directe puis adaptée, pause et reprise |
+| F3 | `cmd/go2tv/go2tv.go` run | `soapcalls` et serveur HTTP privé, essai local | Plages HTTP, fin de piste et accès refusé après arrêt |
+| F4 | `cmd/go2tv/go2tv.go` airplayConfig | `airplaycast` intégré, contrôle simulé | Reconnexion après appairage |
+| Écran, fenêtre, son | `src/app/nd-window.c`, `src/nd-pulseaudio.c` | Portail GTK unique, socket PipeWire privé testé avec doublure | Refuser puis accepter, restaurer le routage initial |
+| Fichier | `internal/gui/file_picker_desktop.go` | Sélecteur GTK testé sous Xvfb | Vidéo, audio et photo par protocole, y compris via portail |
 | Découverte et choix manuel | `internal/gui/device_discovery.go`, `devices` | Routes à réunir dans `src/nd-meta-provider.c` | Distinguer homonymes et respecter interface et protocole imposés |
 | Appairage | `internal/gui/airplay_pairing.go`, `airplaycreds` | Dialogue GTK et libsecret à intégrer | Code erroné, annulation, aucun secret journalisé |
 | Annulation et arrêt | `internal/gui/shutdown.go`, `src/nd-sink.c` | Arrêt natif à étendre au moteur | Double arrêt, relance, 30 cycles sans fuite |

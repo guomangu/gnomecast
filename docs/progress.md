@@ -87,3 +87,9 @@ La préversion 5 répond positivement à discover mais ferme immédiatement les 
 Les corrections de découverte intégrées dans la révision 146f74b passent 14 tests Meson sur Fedora 45 avec moteur, les tests Go sous -race et trois parcours GTK sous Xvfb. Le scénario scripts/check-discovery-ui.sh injecte un refus, un rétablissement partiel puis complet. La présence d’un pair Fire avec informations WFD dans NetworkManager ne prouve pas l’établissement d’une session. La règle OpenSnitch d’autorisation du moteur apparaît dans le journal du poste. Origine du refus réseau non établie.
 
 Sur Ultramarine 44, mires 1920×1080 à 30 images/s, deux secondes, six fichiers H.264. FFmpeg testsrc2 avec h264_vaapi (renderD128, nv12 puis hwupload), libx264 et libopenh264. GStreamer videotestsrc avec videoconvert, vah264enc, x264enc ou openh264enc puis h264parse au format byte-stream. ffprobe -count_frames relève 60 images décodées dans chaque fichier. Pas de mesure de latence ni de débit soutenu, vainfo absent.
+
+## Préversion 7 et limites de la diffusion native
+
+Le RPM local non signé fc44 issu de 146f74b a passé 14 tests Meson, six simulations DLNA, puis l’installation, le lancement, la suppression, la mise à jour depuis preview5 et le retour à cette version dans Fedora 44. La transaction à blanc sur l’hôte a réussi. Ces essais ne couvrent pas la confidentialité du flux Google Cast natif.
+
+Dans preview5 et preview7, éviter Google Cast natif. Le serveur HTTP de ce trajet écoute sur toutes les interfaces et le contrôle du lecteur est désactivé dans le code hérité. Un tiers joignant le port pendant la session pourrait recevoir le média. À vérifier après correction avec un lecteur autorisé, une autre adresse, un mauvais chemin et un arrêt de session.
