@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"golang.org/x/net/netutil"
 	"io"
 	"mime"
 	"net"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"go2tv.app/go2tv/v3/soapcalls"
+	"golang.org/x/net/netutil"
 )
 
 func main() {
@@ -39,7 +39,7 @@ func main() {
 		if dst, e := destination(r.Route); e != nil || !dst.Addr().IsLoopback() {
 			err = errRoute
 		} else {
-			err = run(ctx, r, nil, nil, nil)
+			err = run(ctx, r, nil, nil, nil, nil)
 		}
 	}
 	cancel()
@@ -110,7 +110,7 @@ func mediaHandler(file *os.File, info os.FileInfo, path, mediaType, peer string)
 	}
 }
 
-func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache) (result error) {
+func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache, preparing chan<- bool) (result error) {
 
 	dst, err := destination(r.Route)
 	if err != nil {
@@ -121,11 +121,29 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 	if err != nil {
 		return err
 	}
+	if preparing != nil {
+		select {
+		case preparing <- true:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	filename, cleanup, err := prepareFile(ctx, r)
 	if err != nil {
-		return err
+		return errors.Join(errAdapt, err)
 	}
 	defer cleanup()
+	if preparing != nil {
+		select {
+		case preparing <- false:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		// A long remux may outlive the original network connection.
+		if current, e := sourceAddress(r.Route, dst); e != nil || current != local {
+			return errRoute
+		}
+	}
 	r.Source.Path = filename
 	file, err := os.OpenFile(filename, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {

@@ -195,6 +195,17 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       g_clear_handle_id (&self->timer, g_source_remove);
       g_signal_emit (self, state_signal, 0, "pairing", self->route->name);
     }
+  else if (g_str_equal (event, "state") && g_str_equal (text_field (obj, "state"), "preparing"))
+    {
+      g_clear_handle_id (&self->timer, g_source_remove);
+      g_signal_emit (self, state_signal, 0, "preparing", self->route->name);
+    }
+  else if (g_str_equal (event, "state") && g_str_equal (text_field (obj, "state"), "connecting"))
+    {
+      g_clear_handle_id (&self->timer, g_source_remove);
+      self->timer = g_timeout_add_seconds (125, expired, self);
+      g_signal_emit (self, state_signal, 0, "connecting", self->route->name);
+    }
   else if (g_str_equal (event, "state") && g_str_equal (text_field (obj, "state"), "playing"))
     {
       self->pairing = FALSE;

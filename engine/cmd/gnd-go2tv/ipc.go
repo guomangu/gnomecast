@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
-
 	"path/filepath"
 	"time"
 	"unicode/utf8"
 )
+
+var errAdapt = errors.New("conversion failed")
+var errPair = errors.New("pairing failed")
 
 const maxLine = 256 * 1024
 
@@ -68,6 +71,8 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 	var stop context.CancelFunc
 	var done chan error
 	var playing chan struct{}
+	var preparing chan bool
+	failureCode := "PLAYBACK_FAILED"
 	state := "idle"
 	hello := false
 	var incoming <-chan announcement
@@ -96,7 +101,7 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 		seq++
 		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": kind, "state": state}
 		if kind == "error" {
-			m["code"] = "PLAYBACK_FAILED"
+			m["code"] = failureCode
 		}
 		return enc.Encode(m)
 	}
@@ -123,6 +128,16 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 					return err
 				}
 			}
+		case activePreparation := <-preparing:
+			if state != "stopping" {
+				state = "connecting"
+				if activePreparation {
+					state = "preparing"
+				}
+				if err := event("state"); err != nil {
+					return err
+				}
+			}
 		case <-playing:
 			playing = nil
 			state = "playing"
@@ -130,6 +145,7 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				return err
 			}
 		case err := <-done:
+			preparing = nil
 			pending = nil
 			stop()
 			done = nil
@@ -137,6 +153,16 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 			stateBefore := state
 			state = "idle"
 			if err != nil && stateBefore != "stopping" {
+				switch {
+				case errors.Is(err, errAdapt):
+					failureCode = "TRANSCODER_FAILED"
+				case errors.Is(err, errRoute):
+					failureCode = "UNSUPPORTED_ROUTE"
+				case errors.Is(err, errPair):
+					failureCode = "PAIRING_REJECTED"
+				default:
+					failureCode = "PLAYBACK_FAILED"
+				}
 				if err := event("error"); err != nil {
 					return err
 				}
@@ -240,9 +266,12 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				session, stop = context.WithCancel(ctx)
 				done = make(chan error, 1)
 				playing = make(chan struct{})
-				go func(result chan<- error, ready chan<- struct{}) {
-					result <- run(session, r, ready, func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }, &keys)
-				}(done, playing)
+				if r.Route.Protocol != "dlna" && !r.Route.AudioOnly {
+					preparing = make(chan bool)
+				}
+				go func(result chan<- error, ready chan<- struct{}, phase chan<- bool) {
+					result <- run(session, r, ready, func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }, &keys, phase)
+				}(done, playing, preparing)
 			}
 		}
 	}

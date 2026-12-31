@@ -683,7 +683,14 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       adw_alert_dialog_set_response_enabled (dialog, "pair", FALSE);
       g_signal_connect_object (entry, "changed", G_CALLBACK (validate_pin), dialog, 0);
       g_signal_connect_object (dialog, "response", G_CALLBACK (pair_response), self, 0);
+      adw_dialog_set_focus (self->pair_dialog, entry);
       adw_dialog_present (self->pair_dialog, GTK_WIDGET (self));
+      return;
+    }
+  if (g_str_equal (state, "preparing"))
+    {
+      gtk_label_set_text (self->connect_state_label, _("Checking and preparing media…"));
+      gtk_stack_set_visible_child_name (self->step_stack, "connect");
       return;
     }
   if (g_str_equal (state, "connecting") || g_str_equal (state, "playing"))

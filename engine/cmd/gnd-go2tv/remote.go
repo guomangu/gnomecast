@@ -167,14 +167,15 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		err = c.Connect(setup)
 		if errors.Is(err, airplaycast.ErrPairingRequired) && !errors.Is(err, airplay.ErrPasswordRequired) && askPIN != nil {
 			_, err = a.pair(setup, airplaycast.PairConfig{Addr: rt.Location, DeviceID: rt.Device, Store: store, PIN: askPIN, Logger: log, SenderName: "Gnomecast"})
-			if err == nil {
-				err = c.Connect(setup)
+			if err != nil {
+				return errors.Join(errPair, err)
 			}
+			err = c.Connect(setup)
 		}
 		if err != nil {
 			return err
 		}
-		req := airplaycast.LoadRequest{URL: mediaURL, Image: strings.HasPrefix(mime, "image/")}
+		req := airplaycast.LoadRequest{URL: mediaURL, SubtitleTrack: -1, Image: strings.HasPrefix(mime, "image/")}
 		if rt.AudioOnly {
 			req.PCM = func(p context.Context, start time.Duration) (io.ReadCloser, error) {
 				if p.Err() != nil {
