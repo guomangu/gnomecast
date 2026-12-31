@@ -203,8 +203,12 @@ def run():
         else:
             data = reply.read(188 * 600)
     assert encoders()
-    send(op="stop", id="3", **session)
     events = []
+    for _ in range(8):
+        events.append(receive())
+        if events[-1].get("detail") == "live":
+            break
+    send(op="stop", id="3", **session)
     for _ in range(12):
         event = receive()
         events.append(event)
