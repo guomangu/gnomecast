@@ -73,6 +73,9 @@ test_cast (void)
   g_autoptr(GSocketClient) client = g_socket_client_new ();
   g_autoptr(NdCCSink) cc = nd_cc_sink_new (client, "Salon", "127.0.0.1", "Salon", index);
   g_autoptr(NdMetaSink) meta = nd_meta_sink_new (ND_SINK (cc));
+  g_autofree gchar *iface = nd_route_sink_interface_name (ND_SINK (meta));
+  g_assert_cmpstr (iface, ==, "lo");
+  g_assert_cmpuint (nd_route_sink_listening_port (ND_SINK (meta)), ==, 0);
   NdRoute route = { "cast", CAST_ID, "lo", "127.0.0.1", "Salon", FALSE };
   g_autofree gchar *id = nd_cc_normalize_id ("01234567-89AB-CDEF-0123-456789ABCDEF");
 
@@ -141,11 +144,34 @@ test_sink_model (void)
   g_assert_cmpuint (g_list_model_get_n_items (list), ==, 0);
 }
 
+static void
+test_wfd_port (void)
+{
+  g_autoptr(NdDummyProvider) provider = nd_dummy_provider_new_pattern ();
+  g_autoptr(GList) sinks = nd_provider_get_sinks (ND_PROVIDER (provider));
+  NdSink *sink = sinks->data;
+  g_assert_cmpuint (nd_route_sink_listening_port (sink), ==, 0);
+  if (g_strcmp0 (g_getenv ("GND_TEST_WFD_PORT"), "1") != 0)
+    {
+      g_test_skip ("Requires isolated loopback with WFD encoders and port 7236 free");
+      return;
+    }
+  for (guint i = 0; i < 2; i++)
+    {
+      g_autoptr(NdSink) active = nd_sink_start_stream (sink);
+      g_assert_nonnull (active);
+      g_assert_cmpuint (nd_route_sink_listening_port (active), ==, 7236);
+      nd_sink_stop_stream (active);
+      g_assert_cmpuint (nd_route_sink_listening_port (active), ==, 0);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
+  g_test_add_func ("/route/wfd-port", test_wfd_port);
   g_test_add_func ("/route/identity", test_identity);
   g_test_add_func ("/route/invalid", test_invalid);
   g_test_add_func ("/route/cast", test_cast);
