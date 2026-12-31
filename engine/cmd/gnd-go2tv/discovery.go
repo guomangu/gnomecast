@@ -27,12 +27,14 @@ const castService = "_googlecast._tcp.local."
 const airService = "_airplay._tcp.local."
 
 type route struct {
-	Protocol  string `json:"protocol"`
-	Device    string `json:"device"`
-	Interface string `json:"interface"`
-	Location  string `json:"location"`
-	Name      string `json:"name"`
-	AudioOnly bool   `json:"audio_only"`
+	Protocol    string `json:"protocol"`
+	Device      string `json:"device"`
+	Interface   string `json:"interface"`
+	Location    string `json:"location"`
+	Name        string `json:"name"`
+	AudioOnly   bool   `json:"audio_only"`
+	AirPlay1    bool   `json:"airplay1,omitempty"`
+	AirPlay1HLS bool   `json:"airplay1_hls,omitempty"`
 }
 type announcement struct {
 	route
@@ -101,7 +103,7 @@ func ssdp(packet []byte, source net.IP, iface string) []announcement {
 			}
 		}
 	}
-	return []announcement{{route{"dlna", id, iface, loc, id, false}, uint32(ttl)}}
+	return []announcement{{route{Protocol: "dlna", Device: id, Interface: iface, Location: loc, Name: id}, uint32(ttl)}}
 }
 
 type fragment struct {
@@ -111,6 +113,30 @@ type fragment struct {
 	conflict, removed bool
 }
 type fragments map[[3]string]*fragment
+
+// Legacy /play does not perform AirPlay 2 pairing. Never use it to retry
+// a rejected session. Treat malformed access-control hints as protected too.
+func legacyProtected(fields map[string]string) bool {
+	const required = airplay.FlagPINRequired | airplay.FlagPasswordRequired | airplay.FlagOneTimePairingRequired
+	for _, key := range []string{"flags", "sf"} {
+		if raw, ok := fields[key]; ok {
+			flags, err := strconv.ParseUint(strings.TrimSpace(raw), 0, 64)
+			if err != nil || flags&required != 0 {
+				return true
+			}
+		}
+	}
+	for _, key := range []string{"pw", "acl", "act", "pin", "passwordrequired"} {
+		if value, ok := fields[key]; ok {
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "false", "no", "0":
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func mdns(packet []byte, source net.IP, iface string) []announcement {
 	return make(fragments).merge(packet, source, iface, time.Now())
@@ -182,13 +208,13 @@ func (cache fragments) merge(packet []byte, source net.IP, iface string, now tim
 			delete(cache, k)
 		}
 		srv, txt, key := f.srv, f.txt, k[2]
-		if f.conflict || srv == nil || txt == nil || srv.Port == 0 || srv.Target == "." {
+		if srv == nil || txt == nil || srv.Port == 0 || srv.Target == "." {
 			continue
 		}
 		fields := map[string]string{}
 		for _, field := range txt.Txt {
 			k, v, _ := strings.Cut(field, "=")
-			k = strings.ToLower(k)
+			k = strings.ToLower(strings.TrimSpace(k))
 			if old, exists := fields[k]; exists && old != v {
 				f.conflict = true
 			}
@@ -207,7 +233,22 @@ func (cache fragments) merge(packet []byte, source net.IP, iface string, now tim
 			r.Device = fields["deviceid"]
 			r.Name = srv.Hdr.Name[:len(key)-len(airService)-1]
 			info, err := airplay.ParseTXT(fields)
-			r.AudioOnly = err == nil && info.Family() == airplay.FamilyV2Audio
+			if err == nil {
+				switch info.Family() {
+				case airplay.FamilyV2Audio, airplay.FamilyLegacyAudio:
+					r.AudioOnly = true
+				case airplay.FamilyLegacyVideo:
+					if legacyProtected(fields) || info.Features.Has(airplay.FeatureSystemPairing) || info.Features.Has(airplay.FeatureHKAccessControl) {
+						// Revoke a previously advertised open route instead of treating it as V2.
+						if safeText(r.Device) {
+							found = append(found, announcement{route: r, ttl: 0})
+						}
+						continue
+					}
+					r.AirPlay1 = true
+					r.AirPlay1HLS = info.Features.Has(4)
+				}
+			}
 		default:
 			continue
 		}
