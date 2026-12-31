@@ -261,7 +261,7 @@ nd_dummy_cc_sink_sink_start_stream (NdSink *sink)
   g_assert (self->http_server == NULL);
   self->http_server = cc_http_server_new ("127.0.0.1");
 
-  have_cc_codecs = cc_http_server_lookup_encoders (self->http_server,
+  have_cc_codecs = cc_media_factory_select_software (CC_MEDIA_FACTORY (self->http_server),
                                                    &missing_video,
                                                    &missing_audio);
   g_clear_object (&self->missing_video_codec);
@@ -303,6 +303,8 @@ nd_dummy_cc_sink_sink_start_stream (NdSink *sink)
                            self,
                            G_CONNECT_SWAPPED);
 
+  g_object_set_data (G_OBJECT (self), "nd-encoder",
+                     (gpointer) cc_media_factory_encoder_name (CC_MEDIA_FACTORY (self->http_server)));
   self->state = ND_SINK_STATE_WAIT_SOCKET;
   g_object_notify (G_OBJECT (self), "state");
 

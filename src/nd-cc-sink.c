@@ -389,6 +389,65 @@ server_create_audio_source_cb (NdCCSink *self, CcHttpServer *server)
   return res;
 }
 
+typedef struct
+{
+  CcHttpServer *server;
+  gint profile;
+  gboolean economy;
+} CastProbe;
+
+static void
+free_probe (gpointer data)
+{
+  CastProbe *probe = data;
+  g_object_unref (probe->server);
+  g_free (probe);
+}
+
+static void
+run_probe (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  CastProbe *probe = data;
+  g_task_return_boolean (task, cc_media_factory_probe (probe->profile, probe->economy));
+}
+
+static void
+start_control (NdCCSink *self)
+{
+  g_object_set_data (G_OBJECT (self), "nd-encoder",
+                     (gpointer) cc_media_factory_encoder_name (CC_MEDIA_FACTORY (self->http_server)));
+  self->ctrl.cancellable = g_cancellable_new ();
+  self->ctrl.comm.cancellable = self->ctrl.cancellable;
+  self->ctrl.comm.interface_index = self->interface;
+  if (!cc_ctrl_connection_init (&self->ctrl, self->ip))
+    {
+      nd_cc_sink_sink_stop_stream_int (self);
+      self->state = ND_SINK_STATE_ERROR;
+      g_object_notify (G_OBJECT (self), "state");
+    }
+}
+
+static void
+probe_finished (GObject *source, GAsyncResult *result, gpointer data)
+{
+  NdCCSink *self = ND_CC_SINK (source);
+  CastProbe *probe = g_task_get_task_data (G_TASK (result));
+  if (probe->server != self->http_server || self->state != ND_SINK_STATE_WAIT_SOCKET)
+    return;
+
+  g_auto(GStrv) video = NULL;
+  g_auto(GStrv) audio = NULL;
+  if (!g_task_propagate_boolean (G_TASK (result), NULL) &&
+      !cc_media_factory_select_software (CC_MEDIA_FACTORY (self->http_server), &video, &audio))
+    {
+      nd_cc_sink_sink_stop_stream_int (self);
+      self->state = ND_SINK_STATE_ERROR;
+      g_object_notify (G_OBJECT (self), "state");
+      return;
+    }
+  start_control (self);
+}
+
 static NdSink *
 nd_cc_sink_sink_start_stream (NdSink *sink)
 {
@@ -404,9 +463,11 @@ nd_cc_sink_sink_start_stream (NdSink *sink)
   g_assert (self->http_server == NULL);
   self->http_server = cc_http_server_new (self->ip);
 
-  have_cc_codecs = cc_http_server_lookup_encoders (self->http_server,
-                                                   &missing_video,
-                                                   &missing_audio);
+  if (g_object_get_data (G_OBJECT (sink), "nd-software"))
+    have_cc_codecs = cc_media_factory_select_software (CC_MEDIA_FACTORY (self->http_server),
+                                                       &missing_video, &missing_audio);
+  else
+    have_cc_codecs = cc_http_server_lookup_encoders (self->http_server, &missing_video, &missing_audio);
 
   g_clear_object (&self->missing_video_codec);
   g_clear_object (&self->missing_audio_codec);
@@ -455,15 +516,19 @@ nd_cc_sink_sink_start_stream (NdSink *sink)
 
   if (self->state != ND_SINK_STATE_WAIT_SOCKET)
     return g_object_ref (sink);
-  self->ctrl.cancellable = g_cancellable_new ();
-  self->ctrl.comm.cancellable = self->ctrl.cancellable;
-  self->ctrl.comm.interface_index = self->interface;
-
-  if (!cc_ctrl_connection_init (&self->ctrl, self->ip))
+  CcMediaFactory *factory = CC_MEDIA_FACTORY (self->http_server);
+  if (cc_media_factory_is_hardware (factory))
     {
-      g_warning ("NdCCSink: Failed to init cc-ctrl");
-      goto error;
+      g_autoptr(GTask) task = g_task_new (self, NULL, probe_finished, NULL);
+      CastProbe *probe = g_new0 (CastProbe, 1);
+      probe->server = g_object_ref (self->http_server);
+      probe->profile = factory->factory_profile;
+      probe->economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
+      g_task_set_task_data (task, probe, free_probe);
+      g_task_run_in_thread (task, run_probe);
     }
+  else
+    start_control (self);
 
   return g_object_ref (sink);
 
