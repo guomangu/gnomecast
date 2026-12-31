@@ -62,87 +62,78 @@ on_peer_wfd_ie_notify_cb (NdWFDP2PProvider *provider,
                           GParamSpec       *pspec,
                           NMWifiP2PPeer    *peer)
 {
-  g_debug ("WFDP2PProvider: WFDIEs for ignored peer \"%s\" (%s) changed, trying to re-add",
-           nm_wifi_p2p_peer_get_name (peer),
-           nm_wifi_p2p_peer_get_hw_address (peer));
-
-  g_signal_handlers_disconnect_by_func (peer, on_peer_wfd_ie_notify_cb, provider);
-
-  peer_added_cb (provider, peer, provider->nm_device);
+  if (provider->discover)
+    peer_added_cb (provider, peer, provider->nm_device);
 }
 
-static gboolean
-compare_sinks (NdWFDP2PSink *a, NdWFDP2PSink *b)
+static void
+publish_peer (NdWFDP2PProvider *provider, NMWifiP2PPeer *peer, gboolean present)
 {
-  return nd_wfd_p2p_sink_get_peer (a) == nd_wfd_p2p_sink_get_peer (b);
+  guint i;
+  for (i = 0; i < provider->sinks->len; i++)
+    if (nd_wfd_p2p_sink_get_peer (g_ptr_array_index (provider->sinks, i)) == peer)
+      break;
+
+  GBytes *ies = present ? nm_wifi_p2p_peer_get_wfd_ies (peer) : NULL;
+  NdPeerAction action = nd_peer_update (provider->discover, i < provider->sinks->len, present, ies);
+  if (action == ND_PEER_REMOVE)
+    {
+      g_autoptr(NdWFDP2PSink) sink = g_ptr_array_steal_index (provider->sinks, i);
+      g_signal_emit_by_name (provider, "sink-removed", sink);
+    }
+  else if (action == ND_PEER_ADD)
+    {
+      NdWFDP2PSink *sink = nd_wfd_p2p_sink_new (provider->nm_client, provider->nm_device, peer);
+      g_ptr_array_add (provider->sinks, sink);
+      g_signal_emit_by_name (provider, "sink-added", sink);
+    }
 }
 
 static void
 peer_added_cb (NdWFDP2PProvider *provider, NMWifiP2PPeer *peer, NMDevice *device)
 {
-  NdWFDP2PSink *sink = NULL;
-  GBytes *wfd_ies;
+  if (device != provider->nm_device || !provider->discover)
+    return;
 
-  wfd_ies = nm_wifi_p2p_peer_get_wfd_ies (peer);
+  const GPtrArray *peers = nm_device_wifi_p2p_get_peers (NM_DEVICE_WIFI_P2P (device));
+  if (!peers || !g_ptr_array_find ((GPtrArray *) peers, peer, NULL))
+    return;
 
-  /* Assume this is not a WFD Peer if there are no WFDIEs set. */
-  if (!wfd_ies || g_bytes_get_size (wfd_ies) == 0)
-    {
-      g_debug ("WFDP2PProvider: Ignoring peer \"%s\" (%s) for now as it has no WFDIEs set",
-               nm_wifi_p2p_peer_get_name (peer),
-               nm_wifi_p2p_peer_get_hw_address (peer));
-
-      g_signal_connect_object (peer, "notify::" NM_WIFI_P2P_PEER_WFD_IES,
-                               G_CALLBACK (on_peer_wfd_ie_notify_cb),
-                               provider,
-                               G_CONNECT_SWAPPED);
-      return;
-    }
-  sink = nd_wfd_p2p_sink_new (provider->nm_client, provider->nm_device, peer);
-  if (g_ptr_array_find_with_equal_func (provider->sinks, sink,
-                                        (GEqualFunc) compare_sinks, NULL))
-    {
-      g_debug ("WFDP2PProvider: Repeat peer \"%s\" (%s)",
-               nm_wifi_p2p_peer_get_name (peer),
-               nm_wifi_p2p_peer_get_hw_address (peer));
-      g_object_unref (sink);
-      return;
-    }
-  g_debug ("WFDP2PProvider: Found a new sink with peer \"%s\" (%s) on device %p",
-           nm_wifi_p2p_peer_get_name (peer),
-           nm_wifi_p2p_peer_get_hw_address (peer),
-           device);
-  g_ptr_array_add (provider->sinks, sink);
-  g_signal_emit_by_name (provider, "sink-added", sink);
+  g_signal_handlers_disconnect_by_func (peer, on_peer_wfd_ie_notify_cb, provider);
+  g_signal_connect_object (peer, "notify::" NM_WIFI_P2P_PEER_WFD_IES,
+                           G_CALLBACK (on_peer_wfd_ie_notify_cb), provider, G_CONNECT_SWAPPED);
+  publish_peer (provider, peer, TRUE);
 }
 
 static void
 peer_removed_cb (NdWFDP2PProvider *provider, NMWifiP2PPeer *peer, NMDevice *device)
 {
-  g_debug ("WFDP2PProvider: Peer removed \"%s\" (%s)",
-           nm_wifi_p2p_peer_get_hw_address (peer),
-           nm_wifi_p2p_peer_get_name (peer));
-
-  /* Otherwise we may see properties changing to NULL before the object is destroyed. */
+  if (device != provider->nm_device)
+    return;
   g_signal_handlers_disconnect_by_func (peer, on_peer_wfd_ie_notify_cb, provider);
+  publish_peer (provider, peer, FALSE);
+}
 
-  for (gint i = 0; i < provider->sinks->len; i++)
+static void
+refresh_peers (NdWFDP2PProvider *provider)
+{
+  const GPtrArray *peers = nm_device_wifi_p2p_get_peers (NM_DEVICE_WIFI_P2P (provider->nm_device));
+  g_autoptr(GPtrArray) old = g_ptr_array_new_with_free_func (g_object_unref);
+  g_autoptr(GPtrArray) current = g_ptr_array_new_with_free_func (g_object_unref);
+
+  /* Emitting a sink signal may synchronously change discovery. */
+  for (guint i = 0; peers && i < peers->len; i++)
+    g_ptr_array_add (current, g_object_ref (g_ptr_array_index (peers, i)));
+  for (guint i = 0; i < provider->sinks->len; i++)
     {
-      g_autoptr(NdWFDP2PSink) sink = g_object_ref (g_ptr_array_index (provider->sinks, i));
-
-      if (nd_wfd_p2p_provider_get_device (provider) != device)
-        continue;
-
-      if (nd_wfd_p2p_sink_get_peer (sink) == peer)
-        {
-          g_debug ("WFDP2PProvider: Removing sink \"%s\" (%s)",
-                   nm_wifi_p2p_peer_get_hw_address (nd_wfd_p2p_sink_get_peer (sink)),
-                   nm_wifi_p2p_peer_get_name (nd_wfd_p2p_sink_get_peer (sink)));
-          g_ptr_array_remove_index (provider->sinks, i);
-          g_signal_emit_by_name (provider, "sink-removed", sink);
-          break;
-        }
+      NMWifiP2PPeer *peer = nd_wfd_p2p_sink_get_peer (g_ptr_array_index (provider->sinks, i));
+      if (!g_ptr_array_find (current, peer, NULL))
+        g_ptr_array_add (old, g_object_ref (peer));
     }
+  for (guint i = 0; i < old->len && provider->discover; i++)
+    peer_removed_cb (provider, g_ptr_array_index (old, i), provider->nm_device);
+  for (guint i = 0; i < current->len && provider->discover; i++)
+    peer_added_cb (provider, g_ptr_array_index (current, i), provider->nm_device);
 }
 
 static void
@@ -156,12 +147,10 @@ nd_wfd_p2p_provider_get_property (GObject    *object,
   switch (prop_id)
     {
     case PROP_CLIENT:
-      g_assert (provider->nm_client == NULL);
       g_value_set_object (value, provider->nm_client);
       break;
 
     case PROP_DEVICE:
-      g_assert (provider->nm_device == NULL);
       g_value_set_object (value, provider->nm_device);
       break;
 
@@ -203,7 +192,7 @@ find_finished (GObject *source, GAsyncResult *res, gpointer user_data)
     g_debug ("WFDP2PProvider: Discovery request failed: %s", error->message);
 
   /* A failed start is retried by the timer, never in a tight loop. */
-  provider->find.pending = ND_FIND_IDLE;
+  nd_find_complete (&provider->find, error == NULL);
   discovery_start_stop (provider, nm_device_get_state (provider->nm_device), FALSE);
 }
 
@@ -257,7 +246,6 @@ nd_wfd_p2p_provider_set_property (GObject      *object,
                                   GParamSpec   *pspec)
 {
   NdWFDP2PProvider *provider = ND_WFD_P2P_PROVIDER (object);
-  const GPtrArray *peers;
   NMDeviceState state = NM_DEVICE_STATE_UNKNOWN;
 
   if (provider->nm_device)
@@ -295,18 +283,19 @@ nd_wfd_p2p_provider_set_property (GObject      *object,
 
       discovery_start_stop (provider, state, FALSE);
 
-      peers = nm_device_wifi_p2p_get_peers (NM_DEVICE_WIFI_P2P (provider->nm_device));
-      for (gint i = 0; i < peers->len; i++)
-        peer_added_cb (provider, g_ptr_array_index (peers, i), provider->nm_device);
-
+      if (provider->discover)
+        refresh_peers (provider);
       break;
 
     case PROP_DISCOVER:
+      if (provider->discover == g_value_get_boolean (value))
+        break;
       provider->discover = g_value_get_boolean (value);
       g_debug ("WFDP2PProvider: Discover is now set to %d", provider->discover);
 
       discovery_start_stop (provider, state, FALSE);
-
+      if (provider->discover && provider->nm_device)
+        refresh_peers (provider);
       break;
 
     default:
