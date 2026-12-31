@@ -6,7 +6,9 @@ struct _NdFileInfo
 {
   GObject parent_instance;
   gchar *uri;
-  gchar *audio_id;
+  const gchar *audio_id;
+  GPtrArray *audio_ids;
+  GPtrArray *languages;
   gchar *video_id;
   gboolean image;
 };
@@ -19,7 +21,8 @@ nd_file_info_finalize (GObject *object)
   NdFileInfo *self = ND_FILE_INFO (object);
 
   g_free (self->uri);
-  g_free (self->audio_id);
+  g_ptr_array_unref (self->audio_ids);
+  g_ptr_array_unref (self->languages);
   g_free (self->video_id);
   G_OBJECT_CLASS (nd_file_info_parent_class)->finalize (object);
 }
@@ -31,8 +34,10 @@ nd_file_info_class_init (NdFileInfoClass *klass)
 }
 
 static void
-nd_file_info_init (NdFileInfo *self G_GNUC_UNUSED)
+nd_file_info_init (NdFileInfo *self)
 {
+  self->audio_ids = g_ptr_array_new_with_free_func (g_free);
+  self->languages = g_ptr_array_new_with_free_func (g_free);
 }
 
 const char *
@@ -59,10 +64,41 @@ nd_file_info_is_image (NdFileInfo *self)
   return self->image;
 }
 
+guint
+nd_file_info_audio_count (NdFileInfo *self)
+{
+  return self->audio_ids->len;
+}
+
+const gchar *
+nd_file_info_audio_language (NdFileInfo *self, guint track)
+{
+  if (track == 0 || track > self->languages->len)
+    return NULL;
+  return g_ptr_array_index (self->languages, track - 1);
+}
+
+gboolean
+nd_file_info_select_audio (NdFileInfo *self, guint track)
+{
+  if (track > self->audio_ids->len)
+    return FALSE;
+  self->audio_id = self->audio_ids->len ? g_ptr_array_index (self->audio_ids, track ? track - 1 : 0) : NULL;
+  return TRUE;
+}
+
+static gint
+stream_order (gconstpointer a, gconstpointer b)
+{
+  gint left = gst_discoverer_stream_info_get_stream_number ((GstDiscovererStreamInfo *) a);
+  gint right = gst_discoverer_stream_info_get_stream_number ((GstDiscovererStreamInfo *) b);
+  return (left > right) - (left < right);
+}
+
 static void
 select_streams (NdFileInfo *self, GstDiscovererInfo *info)
 {
-  GList *streams = gst_discoverer_info_get_stream_list (info);
+  GList *streams = g_list_sort (gst_discoverer_info_get_stream_list (info), stream_order);
 
   for (GList *item = streams; item; item = item->next)
     {
@@ -71,8 +107,13 @@ select_streams (NdFileInfo *self, GstDiscovererInfo *info)
 
       if (!id || !*id)
         continue;
-      if (GST_IS_DISCOVERER_AUDIO_INFO (stream) && !self->audio_id)
-        self->audio_id = g_strdup (id);
+      if (GST_IS_DISCOVERER_AUDIO_INFO (stream) && self->audio_ids->len < 64)
+        {
+          const gchar *lang = gst_discoverer_audio_info_get_language (GST_DISCOVERER_AUDIO_INFO (stream));
+          g_ptr_array_add (self->audio_ids, g_strdup (id));
+          g_ptr_array_add (self->languages, lang && *lang && g_utf8_validate (lang, -1, NULL) ?
+                           g_strdup (lang) : NULL);
+        }
       if (GST_IS_DISCOVERER_VIDEO_INFO (stream) && (!self->video_id || self->image))
         {
           gboolean image = gst_discoverer_video_info_is_image (GST_DISCOVERER_VIDEO_INFO (stream));
@@ -84,6 +125,7 @@ select_streams (NdFileInfo *self, GstDiscovererInfo *info)
         }
     }
   gst_discoverer_stream_info_list_free (streams);
+  nd_file_info_select_audio (self, 0);
   /* An attached album cover must not turn an audio track into a slide. */
   if (self->audio_id && self->image)
     {

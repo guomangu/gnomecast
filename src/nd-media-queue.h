@@ -14,6 +14,9 @@ NdMediaQueue *nd_media_queue_new (void);
 guint nd_media_queue_length (NdMediaQueue *self);
 /* Borrowed until the next mutation, NULL outside the queue. */
 GFile *nd_media_queue_get (NdMediaQueue *self, guint index);
+/* Audio belongs to the queue entry, not the file. 0 = automatic. */
+guint nd_media_queue_get_audio (NdMediaQueue *self, guint index);
+gboolean nd_media_queue_set_audio (NdMediaQueue *self, guint index, guint track);
 gboolean nd_media_queue_remove (NdMediaQueue *self, guint index);
 gboolean nd_media_queue_move (NdMediaQueue *self, guint from, guint to);
 gboolean nd_media_queue_advance (NdMediaQueue *self);
