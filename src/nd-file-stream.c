@@ -124,6 +124,48 @@ read_subtitles (NdFileStream *self)
   return strstr (data, "-->") ? g_steal_pointer (&data) : NULL;
 }
 
+/* Offset the actual cues before rendering. subtitleoverlay's offset property
+ * is not consistently forwarded to the selected renderer. */
+static GstPadProbeReturn
+shift_subtitle (GstPad *pad G_GNUC_UNUSED, GstPadProbeInfo *info, gpointer data)
+{
+  GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER (info);
+  GstClockTime pts = GST_BUFFER_PTS (buffer);
+  GstClockTime duration = GST_BUFFER_DURATION (buffer);
+  gint offset = GPOINTER_TO_INT (data);
+  GstClockTime shift = ABS (offset) * GST_MSECOND;
+
+  if (!GST_CLOCK_TIME_IS_VALID (pts))
+    return GST_PAD_PROBE_OK;
+  if (offset > 0)
+    {
+      if (pts >= GST_CLOCK_TIME_NONE - shift)
+        return GST_PAD_PROBE_DROP;
+      pts += shift;
+    }
+  else if (pts >= shift)
+    pts -= shift;
+  else
+    {
+      /* Clip a cue overlapping time zero, drop one that already ended. */
+      GstClockTime clipped = shift - pts;
+      if (GST_CLOCK_TIME_IS_VALID (duration))
+        {
+          if (duration <= clipped)
+            return GST_PAD_PROBE_DROP;
+          duration -= clipped;
+        }
+      pts = 0;
+    }
+
+  buffer = gst_buffer_make_writable (buffer);
+  GST_PAD_PROBE_INFO_DATA (info) = buffer;
+  GST_BUFFER_PTS (buffer) = pts;
+  GST_BUFFER_DTS (buffer) = GST_CLOCK_TIME_NONE;
+  GST_BUFFER_DURATION (buffer) = duration;
+  return GST_PAD_PROBE_OK;
+}
+
 static gboolean
 add_subtitles (NdFileStream *self, GstElement *pipeline)
 {
@@ -131,7 +173,13 @@ add_subtitles (NdFileStream *self, GstElement *pipeline)
   if (!self->overlay)
     return FALSE;
   gst_bin_add (GST_BIN (pipeline), self->overlay);
-  g_object_set (self->overlay, "subtitle-ts-offset", (gint64) self->offset_ms * G_GINT64_CONSTANT (1000000), NULL);
+  if (self->offset_ms)
+    {
+      g_autoptr (GstPad) pad = gst_element_get_static_pad (self->overlay, "subtitle_sink");
+      if (!pad || !gst_pad_add_probe (pad, GST_PAD_PROBE_TYPE_BUFFER, shift_subtitle,
+                                      GINT_TO_POINTER (self->offset_ms), NULL))
+        return FALSE;
+    }
   if (!gst_element_link (self->overlay, self->tracks[VIDEO].branch))
     return FALSE;
   if (!self->external)
