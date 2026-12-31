@@ -8,7 +8,7 @@
 static NMDeviceState device_state;
 static NMActiveConnectionState ac_state;
 static NMActiveConnection *active_link;
-static GPtrArray *addresses;
+static GPtrArray *mock_addresses;
 static guint attached, removed, requested;
 
 static void
@@ -41,14 +41,14 @@ check_attach (GstRTSPServer *server)
   return 0; /* Simulate a failed bind without opening a socket. */
 }
 
-#define nm_object_get_path(obj) "/synthetic/peer"
+#define nm_object_get_path(obj) ((void) sizeof (obj), "/synthetic/peer")
 #define nm_client_add_and_activate_connection2(client, profile, dev, path, options, cancel, cb, data) \
   G_STMT_START { check_profile (profile, options); attempt_free (data); (void) cb; } G_STMT_END
 #define nm_device_get_active_connection(dev) active_link
 #define nm_device_get_state(dev) device_state
 #define nm_active_connection_get_state(ac) ac_state
 #define nm_active_connection_get_ip4_config(ac) ((NMIPConfig *) (ac))
-#define nm_ip_config_get_addresses(config) addresses
+#define nm_ip_config_get_addresses(config) mock_addresses
 #define nm_client_deactivate_connection_async(client, ac, ...) \
   G_STMT_START { g_assert_true (active_link == (ac)); removed++; } G_STMT_END
 #define gst_rtsp_server_attach(server, context) check_attach (server)
@@ -81,19 +81,19 @@ exercise (void)
   activation_changed (sink, NULL, G_OBJECT (sink->nm_device));
   g_assert_cmpstr (sink->p2p_phase, ==, "ip-config");
   device_state = NM_DEVICE_STATE_ACTIVATED;
-  addresses = g_ptr_array_new_with_free_func ((GDestroyNotify) nm_ip_address_unref);
+  mock_addresses = g_ptr_array_new_with_free_func ((GDestroyNotify) nm_ip_address_unref);
   activation_changed (sink, NULL, G_OBJECT (active_link));
   ac_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
   activation_changed (sink, NULL, G_OBJECT (active_link));
   g_assert_cmpuint (attached, ==, 0);
   g_assert_cmpstr (sink->p2p_phase, ==, "ip-check");
-  g_ptr_array_add (addresses, nm_ip_address_new (AF_INET, "192.0.2.1", 24, NULL));
+  g_ptr_array_add (mock_addresses, nm_ip_address_new (AF_INET, "192.0.2.1", 24, NULL));
   activation_changed (sink, NULL, G_OBJECT (active_link));
   g_assert_cmpuint (attached, ==, 1);
   g_assert_cmpuint (removed, ==, 1);
   g_assert_cmpstr (sink->p2p_error, ==, "server");
   g_assert_null (sink->nm_ac);
-  g_clear_pointer (&addresses, g_ptr_array_unref);
+  g_clear_pointer (&mock_addresses, g_ptr_array_unref);
 }
 
 int
