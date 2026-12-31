@@ -77,3 +77,57 @@ func TestDLNAControls(t *testing.T) {
 		})
 	}
 }
+
+type seekRenderer struct {
+	controlRenderer
+	clocks []string
+	target string
+}
+
+func (r *seekRenderer) GetPositionInfoContext(ctx context.Context) (soapcalls.PositionInfo, error) {
+	p, err := r.controlRenderer.GetPositionInfoContext(ctx)
+	p.TrackDuration = "00:02:00"
+	p.RelTime = r.clocks[0]
+	r.clocks = r.clocks[1:]
+	return p, err
+}
+
+func (r *seekRenderer) SeekSoapCallContext(ctx context.Context, target string) error {
+	r.target = target
+	return nil
+}
+
+func TestDLNASeek(t *testing.T) {
+	const play, pause = "PLAYING", "PAUSED_PLAYBACK"
+	for _, tc := range []struct {
+		name                 string
+		states, uris, clocks []string
+		want                 int64
+		target, action       string
+		changed              bool
+	}{
+		{"playing", []string{play, play}, []string{"a", "a"}, []string{"00:00:01", "00:01:02"}, 62000, "00:01:01.250", "", false},
+		{"restore", []string{pause, play, pause}, []string{"a", "a", "a"}, []string{"00:00:01", "00:01:01", "00:01:01.250"}, 61250, "00:01:01.250", "Pause", false},
+		{"stale", []string{play}, []string{"b"}, []string{"00:00:01"}, -1, "", "", true},
+		{"changed", []string{pause, play}, []string{"a", "b"}, []string{"00:00:01", "00:01:01"}, -1, "00:01:01.250", "", true},
+		{"unknown", []string{play}, []string{"a"}, []string{"NOT_IMPLEMENTED"}, -1, "", "", false},
+		{"unconfirmed", []string{play, play}, []string{"a", "a"}, []string{"00:00:01", "00:00:10"}, -1, "00:01:01.250", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &seekRenderer{controlRenderer: controlRenderer{states: tc.states, uris: tc.uris}, clocks: tc.clocks}
+			pos, total, changed := seekDLNA(t.Context(), r, "a", 61250, tc.states[0] == pause)
+			if pos != tc.want || (pos >= 0 && total != 120000) || changed != tc.changed || r.action != tc.action || r.target != tc.target {
+				t.Fatalf("position=%d duration=%d changed=%v action=%q target=%q", pos, total, changed, r.action, r.target)
+			}
+		})
+	}
+}
+
+func TestDLNASeekActions(t *testing.T) {
+	for actions, want := range map[string]bool{"Play, Seek ,Pause": true, "Play,Stop": false, "X_Seek": false, "": false} {
+		data := []byte("<Envelope><Body><GetCurrentTransportActionsResponse><Actions>" + actions + "</Actions></GetCurrentTransportActionsResponse></Body></Envelope>")
+		if dlnaActionsAllowSeek(data) != want {
+			t.Errorf("actions=%q", actions)
+		}
+	}
+}
