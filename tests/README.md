@@ -51,3 +51,5 @@ Le test `pipewire-live.py` s’exécute exclusivement via [check-pipewire.sh](..
 Les tests Meson route et desktop-timeout couvrent les capacités AirPlay 1 et la transmission du refus d’authentification à GTK. Le faux récepteur de `airplay-loop.py` est réservé au scénario isolé `scripts/check-pipewire.sh /chemin/gnd-go2tv airplay1`. Le profil TXT de la Freebox est une donnée de test, sans preuve de restitution physique.
 
 Les modes fill et suspend vérifient respectivement les bords de la vidéo décodée et une pause de trois secondes du producteur synthétique suivie de sa reprise.
+
+Pour le cadrage, vérifier `meson test -C build capture-source wfd-pattern cc-http desktop-timeout`, puis le [scénario GTK](../scripts/README.md) sous Xvfb. Les tests de fabrique utilisent une mire marquée et une mire témoin. La doublure du portail distingue fenêtre et moniteur et le lecteur vérifie le booléen reçu.

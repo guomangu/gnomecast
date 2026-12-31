@@ -32,3 +32,5 @@ Le [serveur Cast natif](cc/README.md) utilise l’index d’interface jusque dan
 Avant la connexion Wi-Fi Direct, nd-firewalld lit getZoneSettings sur le bus système avec un délai de 25 secondes. L’application ne crée ni ne recharge de zone. Elle conserve le comportement amont si le service est absent. Une zone manquante et un échec de lecture ont des diagnostics distincts. Chaque tentative P2P possède son propre GCancellable. Les réponses tardives sont ignorées et une activation NetworkManager tardive est désactivée uniquement par son propre objet.
 
 NdRoute conserve les capacités AirPlay 1 vidéo et HLS annoncées. Le registre refuse les combinaisons incohérentes et réévalue une route dont les capacités changent. Le test Meson route couvre ce comportement.
+
+Le choix de cadrage d’une fenêtre est transmis une seule fois au transport. Les fabriques natives lisent la marque `nd-fill` sur le bin vidéo préparé par NdCaptureSource. GTK sérialise le même choix pour le [lecteur externe](../protocol/v1/README.md).

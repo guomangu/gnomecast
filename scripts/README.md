@@ -71,3 +71,5 @@ Pour tester deux expirations successives sous Xvfb, créer un build dédié avec
 Le mode `airplay1` de check-pipewire.sh utilise uniquement le récepteur HLS simulé dans la bulle réseau.
 
 Les modes fill et suspend utilisent uniquement le générateur vidéo isolé. Le test suspend ne pilote aucun espace de travail GNOME.
+
+Le scénario check-desktop-ui.sh vérifie aussi les trois réponses du dialogue de cadrage d’une fenêtre simulée. Le remplissage est le choix initial, l’affichage en entier désactive le recadrage et l’annulation interdit toute ouverture de flux.

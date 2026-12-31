@@ -25,3 +25,7 @@ Le diagnostic sous les commandes de connexion et de diffusion du bureau indique 
 Pour le bureau natif, le délai de connexion commence au lancement du transport après la sélection du portail. Il est de 45 s en Wi-Fi Direct et 15 s en LAN. Pour Go2TV, GTK borne séparément la préparation et la connexion à 15 s chacune. Après l’ouverture du port, il faut une confirmation de lecture et un premier envoi de média. La saisie du PIN suspend le budget restant. Un échec rend la main sans reprise automatique de capture.
 
 Pour AirPlay 1 vidéo, GTK vérifie la capacité HLS avant de demander le portail et après la sélection. En cas de refus d’authentification, choisir explicitement une autre route. Aucun repli automatique vers AirPlay 2.
+
+Quand le portail renvoie une fenêtre, le dialogue de cadrage propose « Remplir l’écran » par défaut. « Afficher en entier » garde les bords et peut laisser des bandes noires. Annuler ferme la session avant l’ouverture du descripteur PipeWire. Le choix vaut uniquement pour cette fenêtre. Il n’apparaît ni pour un moniteur, ni pour une source de type inconnu assimilée à un moniteur, ni pour un fichier.
+
+Si une fenêtre devient noire après un changement de bureau GNOME, l’activer et choisir « Toujours sur l’espace de travail visible » dans le menu Alt+Espace, si disponible. L’application ne sélectionne aucune autre source.

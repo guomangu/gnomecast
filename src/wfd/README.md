@@ -5,3 +5,5 @@ wfd-server.c gère le serveur RTSP. wfd-client.c négocie les capacités et wfd-
 Une source vidéo révoquée, un élément indisponible ou un échec de liaison invalident la construction du média RTSP. Le test wfd-pattern inclut un cas sans source vidéo.
 
 La vidéo issue du pont appsrc passe par videorate avant la mise à l’échelle et le filtre négocié. La capture du bureau et la mire gardent leur chemin direct. Le test `scripts/check-file-rtsp.sh HEAD` valide le profil RTSP local, sans négociation P2P ou MICE.
+
+Le remplissage d’une fenêtre ajoute aspectratiocrop avant videoscale. Le recadrage centré démarre en 16:9 puis suit la résolution négociée. Si ce plugin est absent, la fenêtre reste entière. Le test /wfd/fill contrôle le pipeline avec et sans marquage.

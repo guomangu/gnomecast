@@ -47,3 +47,5 @@ live_start.go accorde 15 secondes à la connexion au lecteur après démarrage d
 `airplay1.go` traite uniquement les annonces AirPlay vidéo classiques identifiées par les capacités TXT. Une protection annoncée retire la route classique. Le contrôle suit [la description communautaire du protocole vidéo](https://openairplay.github.io/airplay-spec/video/http_requests.html). Les requêtes /play, /playback-info et /stop utilisent le même identifiant éphémère, sans proxy ni redirection. Une réponse de contrôle est limitée à 64 Kio. Seule une API de statut indisponible permet la lecture de progression par /scrub. Un refus d’authentification termine la tentative.
 
 Le bureau exige le bit HLS. Une sonde précédant l’acceptation de /play reçoit une playlist vide sans segment. Le moteur démarre la capture après acceptation. Vérifier avec `go test -race ./cmd/gnd-go2tv` et le lecteur simulé de check-pipewire.sh en mode airplay1.
+
+Le champ desktop `source.fill` est attaché au seul descripteur autorisé par BindPortalWithFit. Les demandes fichier ne peuvent pas le spécifier. Le test TestSourceFill couvre la validation JSON avant lancement du moteur.

@@ -9,3 +9,5 @@ Un partage du bureau exige une piste vidéo. Si sa création échoue, la fabriqu
 Le serveur écoute seulement sur l’adresse source du contrôle, sur un port attribué par le noyau. Chaque démarrage génère 24 octets aléatoires avec getrandom. Le serveur compare le chemin fourni par libsoup, l’hôte et les deux adresses, refuse les paramètres et limite la lecture à un GET actif. HEAD ne démarre pas la capture. L’arrêt invalide le chemin, ferme les sockets et libère le pipeline.
 
 Le média circule en HTTP clair. Les contrôles de route et le chemin imprévisible ne garantissent ni la confidentialité ni l’identité matérielle du récepteur. La politique de certificat Cast amont reste inchangée. Utiliser un réseau de confiance. Vérifier avec `meson test -C build cc-network cc-http --print-errorlogs` puis valider lecture et arrêt sur un récepteur autorisé.
+
+Le remplissage d’une fenêtre ajoute aspectratiocrop avant videoscale, au format 16:9. Sans ce plugin, la fenêtre reste entière. Le test /cc/fill vérifie la création conditionnelle du filtre sans récepteur.
