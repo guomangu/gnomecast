@@ -327,8 +327,8 @@ msgstr ""
 "Veuillez installer l'un des plugins GStreamer suivants en cliquant ci-dessous"
 
 #: src/app/nd-window.c:233
-msgid "Checking and installing required firewall zones."
-msgstr "Vérification et installation des zones de pare-feu requises."
+msgid "Checking the Wi-Fi Direct firewall zone…"
+msgstr "Vérification de la zone du pare-feu pour Wi-Fi Direct…"
 
 #: src/app/nd-window.c:240
 msgid "Making P2P connection"
@@ -376,15 +376,13 @@ msgstr "Erreur"
 msgid "Return"
 msgstr "Retour"
 
-#: src/nd-window.ui:327
-msgid ""
-"A required firewall zone is not available and could not be installed. Please "
-"try again and enter the password when prompted or contact a system "
-"administrator."
-msgstr ""
-"Une zone de pare-feu requise n'est pas disponible et n'a pas pu être "
-"installée. Veuillez réessayer et saisir le mot de passe lorsque vous y êtes "
-"invité ou contactez un administrateur système."
+#: src/app/nd-window.c
+msgid "The firewall service did not respond in time or denied the check. Try again later. No settings were changed."
+msgstr "Le pare-feu a mis trop de temps à répondre ou a refusé la vérification. Réessayez plus tard. Aucun réglage n’a été modifié."
+
+#: src/app/nd-window.c
+msgid "The P2P-WiFi-Display zone is missing. Ask the administrator to check the Wi-Fi Direct configuration."
+msgstr "La zone P2P-WiFi-Display est absente. Demandez à l’administrateur de vérifier la configuration Wi-Fi Direct."
 
 #~ msgid "Stream the desktop to Wi-Fi Display capable devices"
 #~ msgstr ""

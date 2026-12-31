@@ -136,7 +136,8 @@ struct _NdWindow
 
   GtkListBox      *error_sink_list;
   GListStore      *error_sink_list_model;
-  GtkBox          *error_firewall_zone;
+  GtkRevealer     *error_firewall_zone;
+  GtkLabel        *firewall_detail;
   GtkButton       *error_return;
 };
 
@@ -323,7 +324,7 @@ sync_sink_state (NdWindow *self, NdSink *sink)
     {
     case ND_SINK_STATE_ENSURE_FIREWALL:
       gtk_label_set_text (self->connect_state_label,
-                          _("Checking and installing required firewall zones."));
+                          _("Checking the Wi-Fi Direct firewall zone…"));
 
       gtk_stack_set_visible_child_name (self->step_stack, "connect");
       break;
@@ -370,6 +371,16 @@ sync_sink_state (NdWindow *self, NdSink *sink)
     case ND_SINK_STATE_ERROR:
       clear_diagnostics_timer (self);
       release_capture (self);
+      {
+        g_autofree gchar *zone = NULL;
+        g_object_get (sink, "missing-firewall-zone", &zone, NULL);
+        gtk_revealer_set_reveal_child (self->error_firewall_zone, zone != NULL);
+        if (zone)
+          gtk_label_set_text (self->firewall_detail,
+                              g_str_equal (zone, "firewalld-check-failed") ?
+                              _("The firewall service did not respond in time or denied the check. Try again later. No settings were changed.") :
+                              _("The P2P-WiFi-Display zone is missing. Ask the administrator to check the Wi-Fi Direct configuration."));
+      }
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
       g_list_store_remove_all (self->error_sink_list_model);
@@ -383,17 +394,6 @@ sync_sink_state (NdWindow *self, NdSink *sink)
       stop_cast (self);
       break;
     }
-}
-
-gboolean
-transform_str_is_set_to_bool (GBinding     *binding,
-                              const GValue *from_value,
-                              GValue       *to_value,
-                              gpointer      user_data)
-{
-  g_value_set_boolean (to_value, g_value_get_string (from_value) != NULL);
-
-  return TRUE;
 }
 
 typedef struct
@@ -638,17 +638,6 @@ start_transport (NdWindow *self, guint64 generation)
                                                          self->codec_install_audio,
                                                          "codecs",
                                                          G_BINDING_SYNC_CREATE)));
-
-  g_ptr_array_add (self->sink_property_bindings,
-                   g_object_ref (g_object_bind_property_full (self->stream_sink,
-                                                              "missing-firewall-zone",
-                                                              self->error_firewall_zone,
-                                                              "reveal-child",
-                                                              G_BINDING_SYNC_CREATE,
-                                                              transform_str_is_set_to_bool,
-                                                              NULL,
-                                                              NULL,
-                                                              NULL)));
 
   g_object_set (self->meta_provider, "discover", FALSE, NULL);
   g_list_store_append (self->connect_sink_list_model, self->stream_sink);
@@ -1718,6 +1707,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_cancel);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_firewall_zone);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, firewall_detail);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_return);
 }
 

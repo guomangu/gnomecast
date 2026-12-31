@@ -274,3 +274,14 @@ test('capture-source', executable('test-capture-source',
   dependencies: [dependency('gio-2.0'), dependency('gstreamer-base-1.0')],
   build_by_default: false),
   env: ['G_DEBUG=fatal-criticals'])
+
+test('desktop-timeout', executable('test-desktop-timeout',
+  '../tests/test-desktop-timeout.c', 'app/nd-file-player.c',
+  'nd-go-client.c', 'nd-route.c', 'nd-source-spec.c', gnome_nd_common_sources,
+  c_args: ['-DND_TEST_CONNECT_MS=600',
+           '-DND_TEST_HELPER="' + meson.project_source_root() + '/tests/fake-desktop-timeout.py"'],
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  link_with: [wfd_server, cc_cast_channel],
+  build_by_default: false),
+  env: ['LC_ALL=C', 'G_DEBUG=fatal-criticals'], timeout: 25)
