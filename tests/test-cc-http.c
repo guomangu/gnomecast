@@ -53,7 +53,7 @@ receive (GSocket *socket, char *buf, gsize length, gint64 deadline)
 
 /* No assertion prints the request, response or private path. */
 static GSocket *
-request (guint port, const char *source, const char *method, const char *path, int expected)
+request_bytes (guint port, const char *source, const char *method, const char *path, int expected, GBytes **prefix)
 {
   g_autoptr(GSocket) socket = dial (port, source, NULL);
   g_autofree char *wire = g_strdup_printf ("%s %s HTTP/1.1\r\nHost: " LOCAL ":%u\r\n"
@@ -90,7 +90,18 @@ request (guint port, const char *source, const char *method, const char *path, i
     }
   g_assert_true (response + used - body >= 4);
   g_assert_true (memcmp (body, "\x1a\x45\xdf\xa3", 4) == 0);
+  if (prefix)
+    {
+      g_assert_nonnull (strstr (response, "video/webm"));
+      *prefix = g_bytes_new (body, response + used - body);
+    }
   return g_steal_pointer (&socket);
+}
+
+static GSocket *
+request (guint port, const char *source, const char *method, const char *path, int expected)
+{
+  return request_bytes (port, source, method, path, expected, NULL);
 }
 
 static GUri *
@@ -185,6 +196,110 @@ pattern_source (GObject *factory, gpointer fill)
   return g_object_ref_sink (source);
 }
 
+static GstElement *
+live_pattern (GObject *factory, gpointer data)
+{
+  GstElement *source = pattern_source (factory, NULL);
+  g_object_set (source, "is-live", TRUE, NULL);
+  return source;
+}
+
+/* Start with the exact bytes following the HTTP headers, even if the first
+ * socket read also consumed part of the first WebM cluster. */
+static void
+decode_vp8 (GUri *uri)
+{
+  g_autoptr(GBytes) prefix = NULL;
+  g_autoptr(GSocket) stream = request_bytes (g_uri_get_port (uri), LOCAL, "GET",
+                                            g_uri_get_path (uri), 200, &prefix);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GstElement) reader = gst_parse_launch (
+    "appsrc name=input caps=video/webm ! matroskademux ! video/x-vp8 ! "
+    "vp8dec ! appsink name=output sync=false max-buffers=4 drop=true", &error);
+  g_assert_no_error (error);
+  g_autoptr(GstElement) input = gst_bin_get_by_name (GST_BIN (reader), "input");
+  g_autoptr(GstElement) output = gst_bin_get_by_name (GST_BIN (reader), "output");
+  g_autoptr(GstBus) bus = gst_element_get_bus (reader);
+  g_assert_cmpint (gst_element_set_state (reader, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  gint64 deadline = g_get_monotonic_time () + 8 * G_USEC_PER_SEC;
+  guint decoded = 0;
+  while (decoded < 3)
+    {
+      g_autoptr(GstBuffer) buffer = NULL;
+      if (prefix)
+        {
+          buffer = gst_buffer_new_wrapped_bytes (prefix);
+          g_clear_pointer (&prefix, g_bytes_unref);
+        }
+      else
+        {
+          char chunk[32768];
+          gssize n = receive (stream, chunk, sizeof chunk, deadline);
+          g_assert_cmpint (n, >, 0);
+          buffer = gst_buffer_new_memdup (chunk, n);
+        }
+      GstFlowReturn flow;
+      g_signal_emit_by_name (input, "push-buffer", buffer, &flow);
+      g_assert_cmpint (flow, ==, GST_FLOW_OK);
+      g_autoptr(GstSample) sample = NULL;
+      g_signal_emit_by_name (output, "try-pull-sample", 2 * GST_MSECOND, &sample);
+      g_autoptr(GstMessage) failure = gst_bus_pop_filtered (bus, GST_MESSAGE_ERROR);
+      g_assert_null (failure);
+      if (sample)
+        {
+          GstStructure *format = gst_caps_get_structure (gst_sample_get_caps (sample), 0);
+          g_assert_true (gst_structure_has_name (format, "video/x-raw"));
+          g_assert_cmpuint (gst_buffer_get_size (gst_sample_get_buffer (sample)), >, 0);
+          decoded++;
+        }
+    }
+  gst_element_set_state (reader, GST_STATE_NULL);
+  g_socket_close (stream, NULL);
+}
+
+static void
+test_vp8 (void)
+{
+  g_autoptr(CcHttpServer) server = cc_http_server_new (LOCAL);
+  g_auto(GStrv) video = NULL;
+  g_auto(GStrv) audio = NULL;
+  CcMediaFactory *factory = CC_MEDIA_FACTORY (server);
+  guint count = 0;
+  g_signal_connect (server, "create-source", G_CALLBACK (live_pattern), NULL);
+  g_signal_connect (server, "create-audio-source", G_CALLBACK (audio_source), NULL);
+  g_signal_connect (server, "stream-started", G_CALLBACK (started), &count);
+  g_assert_true (cc_media_factory_lookup_encoders (factory, PROFILE_BASE_VP8, &video, &audio));
+  g_autoptr(GUri) uri = start (server);
+  g_autoptr(GstElement) encoder = gst_bin_get_by_name (GST_BIN (factory->pipeline), "cc-video-encoder");
+  g_autoptr(GstElement) sink = gst_bin_get_by_name (GST_BIN (factory->pipeline), "cc-multisocketsink");
+  g_assert_nonnull (encoder);
+  g_assert_nonnull (sink);
+  gint distance = 0;
+  g_object_get (encoder, "keyframe-max-dist", &distance, NULL);
+  g_assert_cmpint (distance, >, 0);
+  g_assert_cmpint (distance, <=, 30);
+  decode_vp8 (uri);
+  g_assert_cmpuint (count, ==, 1);
+  g_autoptr(GstPad) pad = gst_element_get_static_pad (encoder, "src");
+  g_autoptr(GstCaps) caps = gst_pad_get_current_caps (pad);
+  g_assert_nonnull (caps);
+  g_assert_cmpstr (gst_structure_get_string (gst_caps_get_structure (caps, 0), "profile"), ==, "0");
+  /* Allow the first connection to be removed and the encoder to pass
+   * another keyframe. The second reader has no decoder state or headers. */
+  gint64 until = g_get_monotonic_time () + 1500 * G_TIME_SPAN_MILLISECOND;
+  while (g_get_monotonic_time () < until)
+    {
+      g_main_context_iteration (NULL, FALSE);
+      g_usleep (1000);
+    }
+  guint handles = 0;
+  g_object_get (sink, "num-handles", &handles, NULL);
+  g_assert_cmpuint (handles, ==, 0);
+  decode_vp8 (uri);
+  g_assert_cmpuint (count, ==, 2);
+  cc_http_server_stop (server);
+}
+
 static void
 check_crop (GstBin *bin, gboolean fill)
 {
@@ -252,6 +367,7 @@ main (int argc, char **argv)
   gst_init (&argc, &argv);
   g_test_add_func ("/cc/http/revoked", test_revoked);
   g_test_add_func ("/cc/http/loopback", test_http);
+  g_test_add_func ("/cc/http/vp8", test_vp8);
   g_test_add_func ("/cc/fill", test_fill);
   return g_test_run ();
 }
