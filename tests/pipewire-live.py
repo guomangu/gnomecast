@@ -106,7 +106,9 @@ def run():
                 "-ac", "2", "test.wav"], check=True)
     sp.Popen(["pw-play", "--target", "SimOutput", "test.wav"])
     mode = os.environ.get("GND_TEST_END", "stop")
-    padding = ["videobox", "top=-60", "bottom=-60", "!"] if mode == "fill" else []
+    fill = mode == "fill" or mode.endswith("-fill")
+    transport = mode.removesuffix("-fill")
+    padding = ["videobox", "top=-60", "bottom=-60", "!"] if fill else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
@@ -118,8 +120,8 @@ def run():
         proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
                         stdout=sp.PIPE, bufsize=0)
     case = runpy.run_path("/renderer.py")["DLNA"]()
-    hls = runpy.run_path("/airplay-loop.py") if mode in ("cast", "airplay1") else None
-    receiver = runpy.run_path("/cast-loop.py") if mode == "cast" else hls
+    hls = runpy.run_path("/airplay-loop.py") if transport in ("cast", "airplay1") else None
+    receiver = runpy.run_path("/cast-loop.py") if transport == "cast" else hls
     device = receiver["receiver"](case) if receiver else case.renderer()
 
     def send(**fields):
@@ -134,12 +136,12 @@ def run():
     send(op="hello", id="1", features=["desktop"])
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
-    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if mode == "fill" else {})),
+    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if fill else {})),
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
-         if mode == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
+         if transport == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
                     location=f"127.0.0.1:{device.server_port}")
-         if mode == "cast" else dict(protocol="dlna", device="uuid:test", interface="lo",
+         if transport == "cast" else dict(protocol="dlna", device="uuid:test", interface="lo",
                     location=f"http://127.0.0.1:{device.server_port}/description.xml"))
     assert receive()["ok"]
     for _ in range(6):
@@ -229,7 +231,7 @@ def run():
     if not hls:
         data = complete_sample(data)
     verify(data)
-    if mode in ("fill", "suspend"):
+    if fill or mode == "suspend":
         pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
             "-pix_fmt", "gray", "-f", "rawvideo", "-"], input=data, timeout=12)
         size = 64 * 36

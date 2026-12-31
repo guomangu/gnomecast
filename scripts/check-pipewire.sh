@@ -6,7 +6,7 @@ root=$(realpath "$(dirname "$0")/..")
 helper=$(realpath "${1:?path to the private helper}")
 test -x "$helper"
 mode=${2:-stop}
-case $mode in stop|no-get|eof|kill|cast|fill|suspend|airplay1) ;; *) exit 2 ;; esac
+case $mode in stop|no-get|eof|kill|cast|cast-fill|airplay1-fill|fill|suspend|airplay1) ;; *) exit 2 ;; esac
 exec timeout -k 3 80 bwrap --die-with-parent --unshare-all --clearenv \
   --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/passwd /etc/passwd \

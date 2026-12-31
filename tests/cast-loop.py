@@ -24,7 +24,10 @@ class Handler(socketserver.StreamRequestHandler):
         app = None
         media = None
         for _ in range(100):
-            prefix = self.rfile.read(4)
+            try:
+                prefix = self.rfile.read(4)
+            except (BrokenPipeError, ConnectionResetError):
+                return  # STOP is checked by the test after the sender closes.
             if not prefix:
                 return
             length, = struct.unpack(">I", prefix)
