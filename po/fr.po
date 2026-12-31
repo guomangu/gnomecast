@@ -559,3 +559,36 @@ msgstr "Remplir l’écran"
 
 msgid "Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nIf the video turns black when switching GNOME workspaces, focus the shared window and press Alt+Space, then choose Always on Visible Workspace."
 msgstr "Remplir l’écran recadre la fenêtre au centre en 16:9 et coupe les bords. Afficher en entier conserve toute la fenêtre, avec de possibles bandes noires.\n\nSi l’image devient noire en changeant de bureau GNOME, activez la fenêtre partagée, appuyez sur Alt+Espace puis choisissez « Toujours sur l’espace de travail visible »."
+
+msgid "Play queue"
+msgstr "File de lecture"
+
+msgid "Files & folders…"
+msgstr "Fichiers et dossiers…"
+
+msgid "Choose files"
+msgstr "Choisir des fichiers"
+
+msgid "Add folder"
+msgstr "Ajouter un dossier"
+
+msgid "Adding media…"
+msgstr "Ajout des médias…"
+
+msgid "Now playing"
+msgstr "Lecture en cours"
+
+msgid "Move up"
+msgstr "Monter"
+
+msgid "Move down"
+msgstr "Descendre"
+
+msgid "Remove from queue"
+msgstr "Retirer de la file"
+
+msgid "The queue is empty."
+msgstr "La file est vide."
+
+msgid "Could not add media. Choose readable local files or a folder."
+msgstr "Ajout impossible. Choisissez des fichiers locaux ou un dossier accessibles en lecture."

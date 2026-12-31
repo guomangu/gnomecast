@@ -90,7 +90,7 @@
                                                     </child>
                                                     <child>
                                                       <object class="GtkButton" id="choose_file">
-                                                        <property name="label" translatable="yes">Choose File…</property>
+                                                        <property name="label" translatable="yes">Files &amp; folders…</property>
                                                       </object>
                                                     </child>
                                                   </object>
@@ -351,6 +351,17 @@
                                 </child>
                                 <child>
                                   <object class="GtkBox">
+                                    <child>
+                                      <object class="GtkButton" id="queue_edit">
+                                        <property name="visible">False</property>
+                                        <property name="icon-name">view-list-symbolic</property>
+                                        <property name="tooltip-text" translatable="yes">Play queue</property>
+                                        <property name="margin-end">8</property>
+                                        <accessibility>
+                                          <property name="label" translatable="yes">Play queue</property>
+                                        </accessibility>
+                                      </object>
+                                    </child>
                                     <child>
                                       <object class="GtkButton" id="file_pause">
                                         <property name="visible">False</property>
