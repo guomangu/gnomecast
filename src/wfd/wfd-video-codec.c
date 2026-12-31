@@ -155,7 +155,7 @@ sup_for_resolution (gint table, const WfdResolution *resolution)
       if (resolutions[i].interlaced != resolution->interlaced)
         continue;
 
-      return 1 << i;
+      return i < 32 ? 1u << i : 0;
     }
 
   return 0;
@@ -436,7 +436,7 @@ wfd_video_codec_get_resolutions (WfdVideoCodec *self)
 gchar *
 wfd_video_codec_get_descriptor_for_resolution (WfdVideoCodec *self, const WfdResolution *resolution)
 {
-  guint16 cae_sup, vesa_sup, hh_sup;
+  guint32 cae_sup, vesa_sup, hh_sup;
   guint32 slice_enc_params;
   guint8 frame_rate_ctrl_sup;
 
@@ -499,24 +499,42 @@ wfd_video_codec_dump (WfdVideoCodec *self)
 WfdResolution *
 wfd_video_codec_select_resolution (WfdVideoCodec *codec, gboolean economy)
 {
-  WfdResolution automatic = { 1920, 1080, 30, FALSE };
-  WfdResolution *best = NULL;
+  if (!codec)
+    return NULL;
 
-  if (economy && codec)
+  g_autoptr(GList) modes = wfd_video_codec_get_resolutions (codec);
+  WfdResolution *automatic = NULL;
+  WfdResolution *small = NULL;
+  gint best_distance = G_MAXINT;
+  gint best_area = 0;
+  for (GList *item = modes; item; item = item->next)
     {
-      g_autoptr(GList) modes = wfd_video_codec_get_resolutions (codec);
-      for (GList *item = modes; item; item = item->next)
+      WfdResolution *mode = item->data;
+      if (mode->interlaced)
+        continue;
+
+      gint dx = mode->width - 1920;
+      gint dy = mode->height - 1080;
+      gint distance = dx * dx + dy * dy;
+      if (!automatic || distance < best_distance ||
+          (distance == best_distance &&
+           ABS (mode->refresh_rate - 30) < ABS (automatic->refresh_rate - 30)))
         {
-          WfdResolution *mode = item->data;
-          if (mode->interlaced || mode->width > 1280 || mode->height > 720)
-            continue;
-          gint area = mode->width * mode->height;
-          if (!best || area > best->width * best->height ||
-              (area == best->width * best->height &&
-               ABS (mode->refresh_rate - 30) < ABS (best->refresh_rate - 30)))
-            best = mode;
+          best_distance = distance;
+          automatic = mode;
+        }
+
+      if (!economy || mode->width > 1280 || mode->height > 720)
+        continue;
+      gint area = mode->width * mode->height;
+      if (!small || area > best_area ||
+          (area == best_area && ABS (mode->refresh_rate - 30) < ABS (small->refresh_rate - 30)))
+        {
+          best_area = area;
+          small = mode;
         }
     }
 
-  return wfd_resolution_copy (best ? best : &automatic);
+  WfdResolution *best = small ? small : automatic;
+  return best ? wfd_resolution_copy (best) : NULL;
 }
