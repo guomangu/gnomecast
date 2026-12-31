@@ -16,9 +16,11 @@ La file admet huit commandes. Au-delà de 256 Kio, une ligne peut interrompre la
 
 ### Adaptation et transports
 
+Pour une source `file`, `audio_track` absent ou égal à 0 conserve le choix automatique. Les entiers de 1 à 64 sélectionnent la piste dans l’ordre des flux audio ffprobe, avec `-map 0:a:N` où N vaut le numéro moins un. Toutes les routes, DLNA compris, préparent alors un fichier privé avec cette seule piste audio. Une cible audio exclut la vidéo. En cas de piste absente ou de préparation impossible, le moteur signale `AUDIO_TRACK_UNAVAILABLE` sans repli automatique. Le champ est interdit sur le bureau.
+
 `adapt.go` utilise ffprobe pour les sorties Cast et AirPlay vidéo. Il préserve les pistes H.264 et AAC compatibles, remuxe vers MP4 ou M4A et adapte les autres pistes avec FFmpeg, libx264 ou libopenh264 et AAC. Les photos deviennent des vidéos de trente secondes. Les fichiers temporaires sont préparés avant lecture dans un dossier privé et supprimés à la fin normale ou à l’annulation. La conversion est limitée aux trois quarts de l’espace libre initial. Une interruption forcée peut laisser des fichiers temporaires. Le test optatif `GND_MEDIA_FIXTURES=/chemin/mires go test -mod=vendor -race ./cmd/gnd-go2tv` utilise les [mires synthétiques](../../../scripts/README.md).
 
-`main.go` dessert le fichier en lecture seule et pilote AVTransport. `remote.go` pilote castprotocol et airplaycast. L’appairage PIN utilise uniquement une mémoire du processus par interface, identité et adresse. Les mots de passe AirPlay ne sont pas gérés. En DLNA le média reste direct et sa compatibilité dépend du lecteur. Les enceintes AirPlay nécessitent FFmpeg. `remote_adapters_test.go` simule les API de contrôle et ne certifie ni le dialogue réseau de ces deux protocoles ni le matériel.
+`main.go` dessert le fichier en lecture seule et pilote AVTransport. `remote.go` pilote castprotocol et airplaycast. L’appairage PIN utilise uniquement une mémoire du processus par interface, identité et adresse. Les mots de passe AirPlay ne sont pas gérés. En DLNA automatique le média reste direct et sa compatibilité dépend du lecteur. Les enceintes AirPlay nécessitent FFmpeg. `remote_adapters_test.go` simule les API de contrôle et ne certifie ni le dialogue réseau de ces deux protocoles ni le matériel.
 
 ### Découverte
 
