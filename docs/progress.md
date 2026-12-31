@@ -173,3 +173,11 @@ RPM local non signé, empreinte SHA-256 1c93b9d5bca76c18b1141afe0e3e57801f2eab4f
 ## Fenêtres de dimensions impaires
 
 À 3bd3b3c, 22 tests par Fedora et 30 contrôles répétés réussis au total sur Fedora 44 et 45. Le recadrage appliqué au redimensionnement et celui de FFmpeg utilisent la même origine entière. Les deux mires de test ne présentent plus les 499 pixels noirs observés sur chacune. Les essais natifs vérifient les proportions et la reprise du mouvement. Aucun téléviseur physique.
+
+## Changement direct de bureau
+
+À 5622522, seules les fenêtres signalées par le portail utilisent la temporisation de 120 ms. Les images entièrement noires très brèves, y compris les transitions volontaires, peuvent disparaître. Une première image noire, un changement de zone de capture ou une image sombre avec un pixel non noir ne justifient pas de retenir la trame précédente.
+
+Sur les mires du moteur Go, le témoin antérieur 3655a26, avec la requête sans champ window, a transmis 10 images noires sur 179 en DLNA et 2 sur 30 dans chaque segment HLS Cast et AirPlay 1. Avec la correction, 0/179 en DLNA et 0/30 dans les deux segments HLS. Le témoin écran conserve 10/180 et le noir durable en fenêtre 122/176. Ce protocole reproduit un signal possible du compositeur, sans établir la cause sur le poste réel.
+
+Fedora 44 et 45 passent chacune 22 tests Meson et 10 scénarios GTK simulés. AddressSanitizer sans détection de fuites couvre le filtre natif. Le détecteur de concurrence Go couvre le moteur et la capture. Pour reproduire, voir les [modes de test](../scripts/README.md).
