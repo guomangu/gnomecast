@@ -10,6 +10,10 @@ Ce guide concerne la préversion 11 sur GNOME. Pour installer ou retirer le RPM,
 4. Confirmez dans GNOME. Pour une fenêtre, choisissez **Remplir l’écran** pour recadrer au centre en 16/9, ou **Afficher en entier** pour conserver tous les menus. Le recadrage peut couper les bords. Les bandes intégrées à une vidéo peuvent subsister. Vérifiez sur le téléviseur l’image, le mouvement et le son. Le partage d’une fenêtre ne limite pas le son à cette application. Le son système peut inclure d’autres programmes. Fermez les sources sonores privées.
 5. Pour terminer, utilisez la commande d’arrêt dans Gnomecast ou révoquez le partage depuis GNOME. Vérifiez que l’indicateur de partage disparaît.
 
+En mode **Fenêtres**, Gnomecast conserve la dernière image visible si le portail transmet un noir uniforme pendant moins de 120 ms, à cadrage constant. Une coupure volontaire au noir très brève peut donc disparaître. Un noir prolongé reste visible. Le partage d’écran entier ne reçoit pas ce traitement.
+
+Pour vérifier le changement de bureau, partagez une fenêtre animée, passez directement au bureau voisin puis revenez. Refaites le trajet par la vue d’ensemble GNOME. Comparez les deux trajets avec le même cadrage. Le passage par la vue d’ensemble peut éviter le clignotement.
+
 Si le téléviseur devient noir au changement de bureau, revenez sur la fenêtre partagée. Appuyez sur **Alt + Espace** et cochez **Toujours sur l’espace de travail visible**. Gardez la fenêtre ouverte, même derrière une autre. Vérifiez que la vidéo continue sur le téléviseur. Cette option rend la fenêtre présente sur chaque bureau du PC. Décochez-la pour annuler ce comportement. La diffusion dépend des images que GNOME continue à produire.
 
 Le portail ne propose pas de verrouiller la diffusion sur un espace de travail GNOME numéroté. Si vous partagez un écran, changer d’espace modifie ce que voit le téléviseur. Un nouvel écran virtuel, si GNOME le propose, est une surface supplémentaire.
