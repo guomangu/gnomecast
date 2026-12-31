@@ -2,6 +2,7 @@
 #include <libportal/portal.h>
 #include <stdio.h>
 #include <sys/socket.h>
+#include <glib-unix.h>
 #include <adwaita.h>
 static guint attempt;
 #include <unistd.h>
@@ -82,16 +83,33 @@ close_session (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static gboolean
+verify_hangup (gint fd, GIOCondition condition, gpointer unused)
+{
+  char byte;
+  g_assert_cmpint (read (fd, &byte, 1), ==, 0);
+  close (fd);
+  record ("fd-closed");
+  return G_SOURCE_REMOVE;
+}
+
 int
 xdp_session_open_pipewire_remote (XdpSession *session)
 {
-  if (g_getenv ("NATIVE_RETRY"))
+  if (g_getenv ("NATIVE_RETRY") && attempt == 3)
     {
       record ("invalid-fd");
       return -1;
     }
   int fds[2];
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM, 0, fds), ==, 0);
+  if (g_getenv ("NATIVE_RETRY"))
+    {
+      g_unix_fd_add (fds[1], G_IO_HUP, verify_hangup, NULL);
+      record ("revoked");
+      g_signal_emit_by_name (session, "closed");
+      return fds[0];
+    }
   g_assert_cmpint (write (fds[1], "test", 4), ==, 4);
   close (fds[1]);
   record ("open");

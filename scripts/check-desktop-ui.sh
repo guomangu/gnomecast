@@ -32,15 +32,15 @@ timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
 read -r x y < /tmp/coords
 echo "$x $y"; xdotool mousemove 2 2 sleep .1 mousemove --window "$window" "$x" "$y" sleep .2 click 1
 if [ -n "${NATIVE_RETRY:-}" ]; then
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4; do
     timeout 8 bash -c 'until [ "$(grep -c ^alert$ /tmp/actions)" = "$1" ]; do sleep .1; done' bash "$attempt"
     xdotool key Escape sleep .6
-    if [ "$attempt" != 3 ]; then
+    if [ "$attempt" != 4 ]; then
       read -r x y < /tmp/coords
       xdotool mousemove --window "$window" "$x" "$y" sleep .2 click 1
     fi
   done
-  printf '%s\n' discover create deny alert create accept alert create accept invalid-fd alert | diff - /tmp/actions
+  printf '%s\n' discover create deny alert create accept alert create accept invalid-fd alert create accept revoked fd-closed alert | diff - /tmp/actions
 elif [ -n "${DENY:-}" ]; then
   sleep 2
   printf '%s\n' discover create deny | diff - /tmp/actions
