@@ -45,3 +45,11 @@ Le processus dédié `--ipc-desktop` reçoit le socket PipeWire UNIX connecté s
 ```
 
 L’exemple suppose un portail simulé et une cible locale. Le processus n’accepte qu’une session. Un nœud nul, une source ambiguë, un récepteur audio seul ou une seconde session sont refusés. Le son système est demandé par défaut. Sur l’événement de lecture, `detail` vaut `live` quand le moniteur audio a été ouvert ou `video_only` en vidéo seule. Une erreur de capture remonte `CAPTURE_FAILED`. À la révocation, GTK ferme l’entrée du processus et libère la session. Une nouvelle diffusion requiert une nouvelle autorisation.
+
+## Diagnostic du transport bureau
+
+```json
+{"v":1,"event":"transport","session":"demo","generation":1,"seq":2,"port":45678,"phase":"listening"}
+```
+
+Le moteur émet au plus trois transitions ordonnées pour un même port HTTP de 1 à 65535. `listening` indique l’ouverture locale, `requested` le premier GET autorisé avec réponse 200 ou 206, `sending` une première écriture réussie de données média suivie d’un vidage du tampon HTTP. HEAD et les accès refusés ne font pas avancer le diagnostic. En HLS, la playlist peut déclencher requested mais seul un segment peut déclencher sending. Ces événements partagent la séquence de la session. Le signal playing du lecteur est indépendant. Aucun de ces signaux ne prouve que l’écran du récepteur affiche la vidéo.
