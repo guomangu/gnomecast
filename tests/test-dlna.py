@@ -1,0 +1,91 @@
+"""Exercise the DLNA helper against a loopback-only MediaRenderer."""
+import argparse
+import http.client
+import http.server
+from pathlib import Path
+import queue
+import subprocess
+import tempfile
+import threading
+import unittest
+from urllib.parse import urlsplit
+import xml.etree.ElementTree as ET
+
+DESCRIPTION = b"""<root><device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+<friendlyName>Local test</friendlyName><serviceList><service>
+<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+<serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>
+<controlURL>/control</controlURL><eventSubURL>/event</eventSubURL>
+</service></serviceList></device></root>"""
+
+
+class Renderer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/description.xml":
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/xml")
+        self.end_headers()
+        self.wfile.write(DESCRIPTION)
+
+    def do_POST(self):
+        if self.path != "/control":
+            return self.send_error(404)
+        root = ET.fromstring(self.rfile.read(int(self.headers["Content-Length"])))
+        method = root.find(".//{*}Body")[0].tag.split("}")[-1]
+        uri = root.findtext(".//{*}CurrentURI")
+        self.send_response(200)
+        self.end_headers()
+        self.server.actions.put((method, uri))
+
+
+class DLNA(unittest.TestCase):
+    def test_play(self):
+        device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Renderer)
+        device.actions = queue.Queue()
+        self.addCleanup(device.server_close)
+        threading.Thread(target=device.serve_forever, daemon=True).start()
+        self.addCleanup(device.shutdown)
+        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.addCleanup(tmp.cleanup)
+        media = Path(tmp.name) / "vidéo test.mp4"
+        data = b"\x00\x00\x00\x18ftypisom" + bytes(range(256)) * 32
+        media.write_bytes(data)
+        device_url = f"http://127.0.0.1:{device.server_port}/description.xml"
+        proc = subprocess.Popen([binary, "--device", device_url, "--file", media])
+        try:
+            method, uri = device.actions.get(timeout=10)
+            self.assertEqual(method, "SetAVTransportURI")
+            self.assertEqual(device.actions.get(timeout=5)[0], "Play")
+            source = urlsplit(uri)
+            self.assertEqual((source.scheme, source.hostname), ("http", "127.0.0.1"))
+            target = source.path + ("?" + source.query if source.query else "")
+            conn = http.client.HTTPConnection(source.hostname, source.port, timeout=3)
+            self.addCleanup(conn.close)
+            conn.request("HEAD", target)
+            head = conn.getresponse()
+            self.assertEqual(head.status, 200)
+            self.assertEqual(head.getheader("Content-Length"), str(len(data)))
+            self.assertEqual(head.read(), b"")
+            conn.request("GET", target, headers={"Range": "bytes=20-51"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.getheader("Content-Range"), f"bytes 20-51/{len(data)}")
+            self.assertEqual(response.read(), data[20:52])
+            conn.close()
+            proc.terminate()
+            self.assertEqual(device.actions.get(timeout=5)[0], "Stop")
+            self.assertEqual(proc.wait(timeout=5), 0)
+            with self.assertRaises(ConnectionRefusedError):
+                conn.connect()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary")
+    binary = parser.parse_args().binary
+    unittest.main(argv=[__file__])
