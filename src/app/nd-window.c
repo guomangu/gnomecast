@@ -89,6 +89,7 @@ struct _NdWindow
   gint64                 position_ms, duration_ms;
   guint                  seek_timer;
   gboolean               seekable, updating_seek, seeking;
+  const gchar           *seek_unavailable;
   GtkWidget             *photo_options;
   GtkSpinButton         *photo_seconds;
   gboolean               paused;
@@ -399,6 +400,20 @@ update_group_labels (NdWindow *self)
     }
 }
 
+static void show_position (NdWindow *self);
+
+static void
+clear_native_position (NdWindow *self)
+{
+  g_clear_handle_id (&self->seek_timer, g_source_remove);
+  self->position_ms = self->duration_ms = -1;
+  self->seek_unavailable = NULL;
+  self->seekable = self->seeking = FALSE;
+  gtk_widget_set_visible (self->position_box, FALSE);
+  gtk_widget_set_visible (GTK_WIDGET (self->control_status), FALSE);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+}
+
 static void
 stop_cast (NdWindow *self)
 {
@@ -417,6 +432,7 @@ stop_cast (NdWindow *self)
     }
   if (self->file_stream)
     {
+      clear_native_position (self);
       g_signal_handlers_disconnect_by_data (self->file_stream, self);
       /* Release backpressure before tearing down the WFD consumer. */
       nd_file_stream_stop (self->file_stream);
@@ -596,11 +612,14 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
       g_clear_handle_id (&self->transport_timeout, g_source_remove);
       if (self->video_only)
         gtk_label_set_text (self->stream_state_label, _("Live · No system audio"));
-      if (self->file_stream)
+      if (self->file_stream && !self->file_drain)
         {
+          gtk_widget_set_visible (self->position_box, TRUE);
+          if (!self->seek_timer)
+            show_position (self);
           gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), !self->test_file);
           gtk_widget_set_visible (GTK_WIDGET (self->file_pause), TRUE);
-          gtk_label_set_text (self->stream_state_label, _("Miracast · File"));
+          gtk_label_set_text (self->stream_state_label, self->paused ? _("Paused") : _("Miracast · File"));
         }
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
@@ -614,7 +633,10 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
     case ND_SINK_STATE_ERROR:
       g_clear_handle_id (&self->file_drain, g_source_remove);
       if (self->file_stream)
-        g_signal_handlers_disconnect_by_data (self->file_stream, self);
+        {
+          clear_native_position (self);
+          g_signal_handlers_disconnect_by_data (self->file_stream, self);
+        }
       clear_diagnostics_timer (self);
       release_capture (self);
       {
@@ -803,6 +825,7 @@ file_ended (NdFileStream *stream, NdWindow *self)
    * the client before tearing down RTSP. A disconnect or explicit stop
    * cancels this deadline and cleans up immediately. */
   gtk_widget_set_visible (GTK_WIDGET (self->file_pause), FALSE);
+  clear_native_position (self);
   self->file_drain = g_timeout_add (1500, finish_drain, self);
 }
 
@@ -838,16 +861,16 @@ show_position (NdWindow *self)
   gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), self->seekable && !self->seeking);
   g_autofree gchar *position = format_position (self->position_ms);
   g_autofree gchar *duration = format_position (self->duration_ms);
+  const gchar *reason = self->seek_unavailable ? self->seek_unavailable :
+                        _("Seeking unavailable on this receiver or file.");
   g_autofree gchar *label = g_strdup_printf ("%s / %s%s%s", position, duration,
-    self->seekable ? "" : " · ", self->seekable ? "" : _("Seeking unavailable on this receiver or file."));
+    self->seekable ? "" : " · ", self->seekable ? "" : reason);
   gtk_label_set_text (self->position_status, label);
 }
 
 static void
-player_progress (NdFilePlayer *player, gint64 position, gint64 duration, gboolean seekable, NdWindow *self)
+confirmed_position (NdWindow *self, gint64 position, gint64 duration, gboolean seekable)
 {
-  if (!self->file_route || !gtk_widget_get_visible (self->position_box))
-    return;
   self->position_ms = position;
   self->duration_ms = duration;
   self->seekable = seekable;
@@ -863,15 +886,54 @@ player_progress (NdFilePlayer *player, gint64 position, gint64 duration, gboolea
     show_position (self);
 }
 
+static void
+player_progress (NdFilePlayer *player, gint64 position, gint64 duration, gboolean seekable, NdWindow *self)
+{
+  if (self->file_route && gtk_widget_get_visible (self->position_box))
+    confirmed_position (self, position, duration, seekable);
+}
+
+static void
+native_progress (NdFileStream *stream, gint64 position, gint64 duration, gboolean seekable, NdWindow *self)
+{
+  if (stream != self->file_stream || self->file_drain)
+    return;
+  confirmed_position (self, position, duration,
+                      !self->seek_unavailable && seekable && duration > 0 && position >= 0);
+}
+
+static void
+native_seek_failed (NdFileStream *stream, NdWindow *self)
+{
+  if (stream != self->file_stream || self->file_drain || !self->seeking)
+    return;
+  self->seeking = FALSE;
+  show_position (self);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+  gtk_label_set_text (self->control_status, _("Could not seek in this Miracast file. Try again."));
+  gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
+}
+
 static gboolean
 submit_seek (gpointer data)
 {
   NdWindow *self = data;
   self->seek_timer = 0;
   gint64 target = (gint64) gtk_range_get_value (self->file_seek);
-  if (!self->file_route || !self->seekable || target == self->position_ms)
+  if ((!self->file_route && !self->file_stream) || !self->seekable || target == self->position_ms)
     {
       show_position (self);
+      return G_SOURCE_REMOVE;
+    }
+  if (self->file_stream)
+    {
+      self->seeking = TRUE;
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), FALSE);
+      gtk_label_set_text (self->control_status, _("Seeking…"));
+      gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
+      if (!nd_file_stream_seek (self->file_stream, target))
+        native_seek_failed (self->file_stream, self);
       return G_SOURCE_REMOVE;
     }
   self->seeking = nd_file_player_seek (self->player, target);
@@ -893,7 +955,8 @@ submit_seek (gpointer data)
 static void
 seek_changed (NdWindow *self)
 {
-  if (self->updating_seek || !self->file_route || !self->seekable ||
+  if (self->updating_seek || (!self->file_route && !self->file_stream) ||
+      !gtk_widget_get_visible (self->position_box) || !self->seekable ||
       !gtk_widget_is_sensitive (GTK_WIDGET (self->file_seek)))
     return;
   g_clear_handle_id (&self->seek_timer, g_source_remove);
@@ -920,8 +983,10 @@ toggle_pause (NdWindow *self)
       gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
       return;
     }
-  if (!self->file_stream)
+  if (!self->file_stream || self->file_drain || self->seeking)
     return;
+  g_clear_handle_id (&self->seek_timer, g_source_remove);
+  show_position (self);
   self->paused = !self->paused;
   nd_file_stream_set_paused (self->file_stream, self->paused);
   gtk_button_set_label (self->file_pause, self->paused ? _("Resume") : _("Pause"));
@@ -1154,6 +1219,19 @@ media_discovered (GObject *object, GAsyncResult *result, gpointer data)
     }
   if (nd_file_info_is_image (info))
     nd_file_stream_set_photo_seconds (self->file_stream, gtk_spin_button_get_value_as_int (self->photo_seconds));
+  clear_native_position (self);
+  self->duration_ms = nd_file_info_get_duration_ms (info);
+  if (nd_file_info_is_image (info))
+    self->seek_unavailable = _("Photos have a fixed display time.");
+  else if (choice->external)
+    self->seek_unavailable = _("Miracast seeking is unavailable with external subtitles.");
+  else if (self->duration_ms <= 0)
+    self->seek_unavailable = _("Seeking requires a known duration.");
+  else if (!nd_file_info_is_seekable (info))
+    self->seek_unavailable = _("This file does not support seeking.");
+  self->seekable = !self->seek_unavailable;
+  g_signal_connect_object (self->file_stream, "progress", G_CALLBACK (native_progress), self, 0);
+  g_signal_connect_object (self->file_stream, "seek-failed", G_CALLBACK (native_seek_failed), self, 0);
   g_signal_connect_object (self->file_stream, "eos", G_CALLBACK (file_ended), self, 0);
   g_signal_connect_object (self->file_stream, "error", G_CALLBACK (file_error), self, 0);
   start_transport (self, request->generation);
@@ -2514,7 +2592,6 @@ gnome_nd_window_init (NdWindow *self)
       g_signal_connect_object (self->refresh_routes, "clicked",
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
-      g_signal_connect_object (self->file_seek, "value-changed", G_CALLBACK (seek_changed), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "progress", G_CALLBACK (player_progress), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
       const gchar *software_help = _("Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load.");
@@ -2546,6 +2623,7 @@ gnome_nd_window_init (NdWindow *self)
                            G_CONNECT_SWAPPED);
 
   self->cast = nd_cast_session_new ();
+  g_signal_connect_object (self->file_seek, "value-changed", G_CALLBACK (seek_changed), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->file_pause, "clicked", G_CALLBACK (toggle_pause), self, G_CONNECT_SWAPPED);
 
   /* All of these buttons just stop the stream, which will return us
