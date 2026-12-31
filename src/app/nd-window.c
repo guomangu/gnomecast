@@ -1835,9 +1835,8 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
   if (self->desktop_route)
     {
       if (g_str_equal (state, "error"))
-        failure = g_strdup_printf ("%s\n\n%s\n\n%s", detail,
-                                   gtk_label_get_text (self->connect_diagnostics),
-                                   _("Check that the receiver supports live video and can reach the local port. Keep network protections enabled."));
+        failure = g_strdup_printf ("%s\n\n%s", detail,
+                                   gtk_label_get_text (self->connect_diagnostics));
       stop_cast (self);
     }
   if (g_str_equal (state, "stopping"))
