@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/url"
+
 	"path/filepath"
 	"time"
 	"unicode/utf8"
@@ -17,7 +17,8 @@ type request struct {
 	V                          int
 	ID, Op, Session, Interface string
 	Generation                 uint64
-	Route                      struct{ Protocol, Location, Interface string }
+	Route                      route
+	PIN                        string
 	Source                     struct{ Kind, Path string }
 }
 
@@ -48,11 +49,8 @@ func readCommands(ctx context.Context, in io.Reader, out chan<- request) {
 }
 
 func validStart(r request) bool {
-	u, err := url.Parse(r.Route.Location)
-	return r.Session != "" && r.Generation > 0 && r.Route.Protocol == "dlna" &&
-		(r.Route.Interface == "" || r.Route.Interface == "lo") && err == nil && u.Scheme == "http" &&
-		u.Hostname() == "127.0.0.1" && u.Port() != "" && u.User == nil &&
-		r.Source.Kind == "file" && filepath.IsAbs(r.Source.Path)
+	_, err := destination(r.Route)
+	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && filepath.IsAbs(r.Source.Path)
 }
 
 func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
@@ -61,6 +59,10 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 	commands := make(chan request, 8)
 	go readCommands(ctx, in, commands)
 	enc := json.NewEncoder(out)
+	var keys pairCache
+	defer keys.clear()
+	challenges := make(chan challenge)
+	var pending *challenge
 	var active request
 	var seq uint64
 	var stop context.CancelFunc
@@ -114,6 +116,13 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 					}
 				}
 			}
+		case prompt := <-challenges:
+			if state != "stopping" && prompt.ctx.Err() == nil {
+				pending = &prompt
+				if err := event("pairing_required"); err != nil {
+					return err
+				}
+			}
 		case <-playing:
 			playing = nil
 			state = "playing"
@@ -121,11 +130,13 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				return err
 			}
 		case err := <-done:
+			pending = nil
 			stop()
 			done = nil
 			playing = nil
+			stateBefore := state
 			state = "idle"
-			if err != nil {
+			if err != nil && stateBefore != "stopping" {
 				if err := event("error"); err != nil {
 					return err
 				}
@@ -167,6 +178,7 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				} else if done != nil {
 					stop()
 					playing = nil
+					pending = nil
 					state = "stopping"
 				}
 			case r.Op == "stop_discovery":
@@ -188,8 +200,24 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 						failure = "INTERFACE_UNAVAILABLE"
 					}
 				}
+			case r.Op == "forget":
+				if done != nil {
+					failure = "BUSY"
+				} else {
+					keys.clear()
+				}
 			case r.Op == "pair_reply":
-				failure = "UNAVAILABLE"
+				switch {
+				case pending == nil || pending.ctx.Err() != nil:
+					failure = "UNAVAILABLE"
+				case r.Session != active.Session || r.Generation != active.Generation:
+					failure = "STALE_SESSION"
+				case !validPIN(r.PIN):
+					failure = "INVALID_PIN"
+				default:
+					pending.reply <- r.PIN
+					pending = nil
+				}
 			default:
 				failure = "UNKNOWN_OP"
 			}
@@ -201,6 +229,7 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				return err
 			}
 			if start {
+				r.PIN = ""
 				active = r
 				seq = 0
 				state = "connecting"
@@ -212,7 +241,7 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				done = make(chan error, 1)
 				playing = make(chan struct{})
 				go func(result chan<- error, ready chan<- struct{}) {
-					result <- run(session, r.Route.Location, r.Source.Path, ready)
+					result <- run(session, r, ready, func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }, &keys)
 				}(done, playing)
 			}
 		}
