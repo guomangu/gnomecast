@@ -179,7 +179,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       parser = make_in_bin (bin, "h264parse", "cc-h264parse");
       if (!parser)
         return NULL;
-      caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=high");
+      caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=(string){ high, constrained-high }");
       break;
 
     case ELEMENT_VAH264:
@@ -194,7 +194,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       parser = make_in_bin (bin, "h264parse", "cc-h264parse");
       if (!parser)
         return NULL;
-      caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=high");
+      caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=(string){ high, constrained-high }");
       break;
 
     case ELEMENT_VAAPIH264:
@@ -212,7 +212,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       parser = make_in_bin (bin, "h264parse", "cc-h264parse");
       if (!parser)
         return NULL;
-      caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=high");
+      caps = gst_caps_from_string ("video/x-h264,stream-format=avc,alignment=au,profile=(string){ high, constrained-high }");
       break;
 
     case ELEMENT_VP8:
@@ -693,7 +693,7 @@ cc_gst_element_present (CcGstElement element)
 }
 
 static gint
-cc_gst_media_profile_present (CcMediaProfile media_profile)
+cc_gst_media_profile_present (CcMediaProfile media_profile, gboolean software)
 {
   gint factory_profile;
 
@@ -711,6 +711,9 @@ cc_gst_media_profile_present (CcMediaProfile media_profile)
 
   for (factory_profile = 0; factory_profile < (sizeof (cc_media_factory_profiles) / sizeof (cc_media_factory_profiles[0])); ++factory_profile)
     {
+      CcGstElement encoder = cc_media_factory_profiles[factory_profile].video_encoder;
+      if (software && (encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264))
+        continue;
       if (cc_media_factory_profiles[factory_profile].media_profile == media_profile &&
           cc_gst_element_present (cc_media_factory_profiles[factory_profile].video_encoder) &&
           cc_gst_element_present (cc_media_factory_profiles[factory_profile].audio_encoder) &&
@@ -732,7 +735,7 @@ cc_media_factory_lookup_encoders (CcMediaFactory *self,
   /* check for particular profile */
   if (media_profile != PROFILE_LAST)
     {
-      factory_profile = cc_gst_media_profile_present (media_profile);
+      factory_profile = cc_gst_media_profile_present (media_profile, FALSE);
       if (factory_profile == -1)
         goto missing_elements;
 
@@ -741,7 +744,7 @@ cc_media_factory_lookup_encoders (CcMediaFactory *self,
     }
 
   /* PROFILE_HIGH_H264 */
-  if ((factory_profile = cc_gst_media_profile_present (PROFILE_HIGH_H264)) != -1)
+  if ((factory_profile = cc_gst_media_profile_present (PROFILE_HIGH_H264, FALSE)) != -1)
     {
       self->factory_profile = factory_profile;
       g_debug ("CcMediaFactory: Selected media profile PROFILE_HIGH_H264. Set factory profile to %d", factory_profile);
@@ -749,7 +752,7 @@ cc_media_factory_lookup_encoders (CcMediaFactory *self,
     }
 
   /* PROFILE_BASE_VP8 */
-  if ((factory_profile = cc_gst_media_profile_present (PROFILE_BASE_VP8)) != -1)
+  if ((factory_profile = cc_gst_media_profile_present (PROFILE_BASE_VP8, FALSE)) != -1)
     {
       self->factory_profile = factory_profile;
       g_debug ("CcMediaFactory: Selected media profile PROFILE_BASE_VP8. Set factory profile to %d", factory_profile);
@@ -841,4 +844,75 @@ cc_media_factory_class_init (CcMediaFactoryClass *klass)
                   1, G_TYPE_ERROR);
 
   object_class->finalize = cc_media_factory_finalize;
+}
+
+const gchar *
+cc_media_factory_encoder_name (CcMediaFactory *self)
+{
+  return cc_gst_elements[cc_media_factory_profiles[self->factory_profile].video_encoder];
+}
+
+gboolean
+cc_media_factory_is_hardware (CcMediaFactory *self)
+{
+  CcGstElement encoder = cc_media_factory_profiles[self->factory_profile].video_encoder;
+  return encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264;
+}
+
+gboolean
+cc_media_factory_select_software (CcMediaFactory *self, GStrv *missing_video, GStrv *missing_audio)
+{
+  gint index = cc_gst_media_profile_present (PROFILE_HIGH_H264, TRUE);
+  if (index < 0)
+    return cc_media_factory_lookup_encoders (self, PROFILE_BASE_VP8, missing_video, missing_audio);
+  self->factory_profile = index;
+  return TRUE;
+}
+
+static GstElement *
+probe_source (CcMediaFactory *probe, gpointer data)
+{
+  GstElement *src = gst_element_factory_make ("videotestsrc", NULL);
+  if (src)
+    {
+      g_object_set (src, "num-buffers", 1, "pattern", 2, NULL);
+      g_object_set_data (G_OBJECT (src), "nd-economy", data);
+    }
+  return src;
+}
+
+/* Executed by a worker with a private factory. Never pull a portal frame,
+ * create a socket or touch the session's real source to test the driver. */
+gboolean
+cc_media_factory_probe (gint index, gboolean economy)
+{
+  if (index < 0 || index >= (gint) G_N_ELEMENTS (cc_media_factory_profiles))
+    return FALSE;
+  g_autoptr(CcMediaFactory) probe = cc_media_factory_new ();
+  probe->factory_profile = index;
+  g_signal_connect (probe, "create-source", G_CALLBACK (probe_source), GINT_TO_POINTER (economy));
+  g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
+  GstBin *video = cc_media_factory_create_video_element (probe);
+  if (!video)
+    return FALSE;
+  if (!gst_bin_add (GST_BIN (pipeline), GST_ELEMENT (video)))
+    {
+      gst_object_unref (video);
+      return FALSE;
+    }
+  GstElement *sink = make_in_bin (GST_BIN (pipeline), "fakesink", "probe-output");
+  if (!sink || !gst_element_link (GST_ELEMENT (video), sink))
+    return FALSE;
+  g_object_set (sink, "sync", FALSE, NULL);
+  g_autoptr(GstBus) bus = gst_element_get_bus (pipeline);
+  g_autoptr(GstSample) sample = NULL;
+  if (gst_element_set_state (pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE)
+    {
+      g_autoptr(GstMessage) message = gst_bus_timed_pop_filtered (bus, GST_SECOND,
+                                                                  GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+      if (message && GST_MESSAGE_TYPE (message) == GST_MESSAGE_EOS)
+        g_object_get (sink, "last-sample", &sample, NULL);
+    }
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+  return sample && gst_sample_get_buffer (sample) && gst_buffer_get_size (gst_sample_get_buffer (sample)) > 0;
 }

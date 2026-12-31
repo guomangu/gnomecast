@@ -128,6 +128,11 @@ gboolean cc_media_factory_lookup_encoders (CcMediaFactory *self,
                                            GStrv          *missing_video,
                                            GStrv          *missing_audio);
 
+const gchar *cc_media_factory_encoder_name (CcMediaFactory *self);
+gboolean cc_media_factory_is_hardware (CcMediaFactory *self);
+gboolean cc_media_factory_probe (gint index, gboolean economy);
+gboolean cc_media_factory_select_software (CcMediaFactory *self, GStrv *missing_video, GStrv *missing_audio);
+
 gboolean cc_media_factory_set_pipeline_state (CcMediaFactory *self,
                                               GstState        state);
 gboolean cc_media_factory_create_pipeline (CcMediaFactory *self);
