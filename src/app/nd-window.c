@@ -33,10 +33,12 @@
 #include "nd-sink-row.h"
 #include "nd-window.h"
 #include "nd-route.h"
+#include "nd-file-player.h"
 #include "nd-meta-sink.h"
 #include "nd-go-client.h"
 #include <json-glib/json-glib.h>
 #include <net/if.h>
+#include <string.h>
 
 #ifdef HAVE_AVAHI
 #include <avahi-gobject/ga-client.h>
@@ -73,6 +75,15 @@ struct _NdWindow
   GtkStack        *has_providers_stack;
   GtkStack        *step_stack;
 
+  GtkToggleButton *desktop_source;
+  GtkButton       *choose_file;
+  GtkButton       *forget_pairing;
+  GtkLabel        *media_name;
+  GtkLabel        *conversion_note;
+  NdSourceSpec    *media;
+  NdFilePlayer    *player;
+  AdwDialog       *pair_dialog;
+  GCancellable    *chooser;
   GtkWidget       *route_controls;
   GtkDropDown     *network_choice;
   GtkButton       *refresh_routes;
@@ -556,9 +567,166 @@ selected_network (NdWindow *self)
          gtk_string_object_get_string (item) : "";
 }
 
+static void queue_routes (NdWindow *self);
+
+static gboolean
+file_mode (NdWindow *self)
+{
+  return !self->test_pattern && !gtk_toggle_button_get_active (self->desktop_source);
+}
+
+static void
+source_changed (NdWindow *self)
+{
+  gboolean file = file_mode (self);
+  if (!file && self->chooser)
+    g_cancellable_cancel (self->chooser);
+  g_autofree gchar *basename = file && self->media ?
+    g_file_get_basename (nd_source_spec_get_file (self->media)) : NULL;
+  g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
+  gtk_label_set_text (self->media_name, file ?
+                      (display ? display : _("Choose a local file before selecting a receiver.")) :
+                      _("Select a native device to share your desktop."));
+  gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), file);
+  gtk_widget_set_visible (GTK_WIDGET (self->conversion_note), file);
+  queue_routes (self);
+}
+
+static void
+file_chosen (GObject *object, GAsyncResult *result, gpointer data)
+{
+  GWeakRef *weak = data;
+  g_autoptr(NdWindow) self = g_weak_ref_get (weak);
+  g_weak_ref_clear (weak);
+  g_free (weak);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GFile) file = gtk_file_dialog_open_finish (GTK_FILE_DIALOG (object), result, &error);
+  if (!self || !self->chooser)
+    return;
+  gboolean cancelled = g_cancellable_is_cancelled (self->chooser);
+  g_clear_object (&self->chooser);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->choose_file), TRUE);
+  if (cancelled || !file_mode (self))
+    return;
+  g_autofree gchar *path = file ? g_file_get_path (file) : NULL;
+  if (path && g_path_is_absolute (path) && g_utf8_validate (path, -1, NULL))
+    self->media = nd_source_spec_new_file (file);
+  source_changed (self);
+  if (file && !self->media)
+    gtk_label_set_text (self->media_name, _("This file has no accessible local UTF-8 path."));
+}
+
+static void
+choose_media (NdWindow *self)
+{
+  if (self->chooser || nd_file_player_busy (self->player))
+    return;
+  g_clear_object (&self->media);
+  gtk_toggle_button_set_active (self->desktop_source, FALSE);
+  source_changed (self);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->choose_file), FALSE);
+  self->chooser = g_cancellable_new ();
+  g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new ();
+  GWeakRef *weak = g_new0 (GWeakRef, 1);
+  g_weak_ref_init (weak, self);
+  gtk_file_dialog_open (dialog, GTK_WINDOW (self), self->chooser, file_chosen, weak);
+}
+
+static void
+close_pair_dialog (NdWindow *self)
+{
+  if (!self->pair_dialog)
+    return;
+  AdwDialog *dialog = g_steal_pointer (&self->pair_dialog);
+  g_signal_handlers_disconnect_by_data (dialog, self);
+  adw_dialog_force_close (dialog);
+}
+
+static void
+validate_pin (GtkEditable *entry, AdwAlertDialog *dialog)
+{
+  const gchar *pin = gtk_editable_get_text (entry);
+  adw_alert_dialog_set_response_enabled (dialog, "pair",
+                                         strlen (pin) == 4 && strspn (pin, "0123456789") == 4);
+}
+
+static void
+pair_response (AdwAlertDialog *dialog, const gchar *response, NdWindow *self)
+{
+  if (self->pair_dialog != ADW_DIALOG (dialog))
+    return;
+  self->pair_dialog = NULL;
+  GtkEditable *entry = GTK_EDITABLE (adw_alert_dialog_get_extra_child (dialog));
+  const gchar *pin = gtk_editable_get_text (entry);
+  if (g_str_equal (response, "pair") && strlen (pin) == 4 &&
+      strspn (pin, "0123456789") == strlen (pin))
+    nd_file_player_pair (self->player, pin);
+  else
+    nd_file_player_stop (self->player);
+  gtk_editable_set_text (entry, "");
+}
+
+static void
+player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdWindow *self)
+{
+  close_pair_dialog (self);
+  gtk_widget_set_sensitive (GTK_WIDGET (self->forget_pairing), !nd_file_player_busy (player));
+  if (g_str_equal (state, "pairing"))
+    {
+      self->pair_dialog = adw_alert_dialog_new (_("Pair with AirPlay"), _("Enter the four-digit code shown on the receiver. Pairing keys stay in memory until you forget them or close the window."));
+      AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->pair_dialog);
+      GtkWidget *entry = gtk_password_entry_new ();
+      gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (entry), TRUE);
+      adw_alert_dialog_set_extra_child (dialog, entry);
+      adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "pair", _("Pair"), NULL);
+      adw_alert_dialog_set_close_response (dialog, "cancel");
+      adw_alert_dialog_set_response_enabled (dialog, "pair", FALSE);
+      g_signal_connect_object (entry, "changed", G_CALLBACK (validate_pin), dialog, 0);
+      g_signal_connect_object (dialog, "response", G_CALLBACK (pair_response), self, 0);
+      adw_dialog_present (self->pair_dialog, GTK_WIDGET (self));
+      return;
+    }
+  if (g_str_equal (state, "connecting") || g_str_equal (state, "playing"))
+    {
+      gboolean playing = g_str_equal (state, "playing");
+      g_autofree gchar *label = g_strdup_printf ("%s → %s · Go2TV", gtk_label_get_text (self->media_name), detail);
+      gtk_label_set_text (playing ? self->stream_state_label : self->connect_state_label, label);
+      gtk_stack_set_visible_child_name (self->step_stack, playing ? "stream" : "connect");
+      return;
+    }
+  if (g_str_equal (state, "stopping"))
+    {
+      gtk_label_set_text (self->connect_state_label, _("Stopping playback…"));
+      gtk_stack_set_visible_child_name (self->step_stack, "connect");
+      return;
+    }
+  gtk_label_set_text (self->stream_state_label, "");
+  gtk_label_set_text (self->connect_state_label, "");
+  gtk_stack_set_visible_child_name (self->step_stack, "find");
+  if (g_str_equal (state, "error"))
+    {
+      AdwDialog *dialog = adw_alert_dialog_new (_("Media service error"), detail);
+      adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+      adw_dialog_present (dialog, GTK_WIDGET (self));
+    }
+  else if (g_str_equal (state, "forgotten"))
+    gtk_label_set_text (self->discovery_status, _("AirPlay pairings cleared from memory."));
+}
+
 static void
 show_go_route (NdWindow *self, NdRoute *route)
 {
+  if (self->update_routes || self->test_pattern || nd_cast_session_get_source (self->cast) ||
+      nd_file_player_busy (self->player))
+    return;
+  if (file_mode (self))
+    {
+      if (self->media)
+        nd_file_player_start (self->player, self->media, route);
+      else
+        choose_media (self);
+      return;
+    }
   const gchar *reason = route->audio_only ?
     _("This receiver only supports audio.") :
     _("Desktop sharing is not available through this Go2TV route.");
@@ -639,6 +807,12 @@ render_routes (gpointer data)
             continue;
           g_hash_table_add (matched, route);
           iface = route->interface;
+          if (file_mode (self))
+            {
+              g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
+                                      (GDestroyNotify) nd_route_free);
+              break;
+            }
           GtkWidget *button = gtk_button_new_with_label ("Go2TV");
           gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
           gtk_widget_set_tooltip_text (button, _("Show Go2TV compatibility"));
@@ -650,6 +824,14 @@ render_routes (gpointer data)
       g_autofree gchar *subtitle = g_strdup_printf ("%s · GND · %s%s%s",
         native_protocol (sink), self->test_pattern ? _("Test pattern") : _("Desktop"),
         *iface ? " · " : "", iface);
+      if (file_mode (self))
+        {
+          gboolean available = g_object_get_data (G_OBJECT (row), "go-route") != NULL;
+          gtk_widget_set_sensitive (row, available);
+          g_free (subtitle);
+          subtitle = g_strdup_printf ("%s · %s · %s", native_protocol (sink), iface,
+                                      available ? _("Go2TV · File") : _("File playback unavailable"));
+        }
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
       gtk_list_box_append (self->find_sink_list, row);
     }
@@ -664,7 +846,7 @@ render_routes (gpointer data)
       adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), route->name);
       g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV · %s",
         route->protocol, route->interface,
-        route->audio_only ? _("Audio only") : _("Desktop unavailable"));
+        route->audio_only ? _("Audio only") : file_mode (self) ? _("File") : _("Desktop unavailable"));
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
       gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
       g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
@@ -697,7 +879,7 @@ discovery_message (NdGoClient *client, const gchar *json, NdWindow *self)
   if (reply && json_node_get_value_type (reply) == G_TYPE_STRING &&
       g_strcmp0 (json_node_get_string (reply), "2") == 0)
     gtk_label_set_text (self->discovery_status, json_object_get_boolean_member (obj, "ok") ?
-                        _("Select a native device to share your desktop.") :
+                        _("Device discovery active") :
                         _("Go2TV discovery unavailable on this interface."));
 }
 
@@ -783,7 +965,7 @@ refresh_networks (NdWindow *self)
 static void
 find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox *sink_list)
 {
-  if (self->update_routes)
+  if (self->update_routes || nd_file_player_busy (self->player))
     return;
   NdRoute *route = g_object_get_data (G_OBJECT (row), "go-route");
   if (route)
@@ -791,6 +973,8 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
       show_go_route (self, route);
       return;
     }
+  if (file_mode (self))
+    return;
   NdSink *target = nd_sink_row_get_sink (ND_SINK_ROW (row));
   const gchar *network = selected_network (self);
   if (*network && !nd_route_sink_on_interface (target, network))
@@ -908,6 +1092,12 @@ gnome_nd_window_dispose (GObject *obj)
 {
   NdWindow *self = ND_WINDOW (obj);
 
+  close_pair_dialog (self);
+  if (self->chooser)
+    g_cancellable_cancel (self->chooser);
+  g_clear_object (&self->chooser);
+  g_clear_object (&self->media);
+  g_clear_object (&self->player);
   disconnect_discovery (self);
   g_clear_handle_id (&self->update_routes, g_source_remove);
   g_clear_object (&self->routes);
@@ -940,6 +1130,11 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/NetworkDisplays/nd-window.ui");
   gtk_widget_class_bind_template_child (widget_class, NdWindow, has_providers_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, choose_file);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, media_name);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, conversion_note);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, forget_pairing);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, route_controls);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, device_search);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, network_choice);
@@ -963,7 +1158,10 @@ gnome_nd_window_class_init (NdWindowClass *klass)
 static void
 stream_stop_clicked_cb (NdWindow *self)
 {
-  stop_cast (self);
+  if (nd_file_player_busy (self->player))
+    nd_file_player_stop (self->player);
+  else
+    stop_cast (self);
 }
 
 static void
@@ -977,6 +1175,7 @@ gnome_nd_window_init (NdWindow *self)
   self->meta_provider = nd_meta_provider_new ();
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
   self->routes = nd_route_store_new ();
+  self->player = nd_file_player_new ();
   self->test_pattern = g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0;
   if (!self->test_pattern)
     self->nm_device_registry = nd_nm_device_registry_new (self->meta_provider);
@@ -1013,6 +1212,14 @@ gnome_nd_window_init (NdWindow *self)
                                G_CALLBACK (restart_discovery), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->refresh_routes, "clicked",
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
+      g_signal_connect_object (self->desktop_source, "toggled",
+                               G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->choose_file, "clicked",
+                               G_CALLBACK (choose_media), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->forget_pairing, "clicked",
+                               G_CALLBACK (nd_file_player_forget), self->player, G_CONNECT_SWAPPED);
+      source_changed (self);
       refresh_networks (self);
     }
 
