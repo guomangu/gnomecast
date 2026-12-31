@@ -50,7 +50,7 @@ def complete_sample(data, audio):
     return b"".join(p for i, p in enumerate(packets) if i < ends.get(pid(p), len(packets)))
 
 
-def verify(data, audio):
+def verify(data, audio, held=False):
     sp.run(FF + ["-xerror", "-i", "pipe:0", "-f", "null", "-"],
            input=data, check=True, timeout=15)
     streams = json.loads(sp.check_output([
@@ -66,7 +66,12 @@ def verify(data, audio):
         input=data, timeout=10)
     size = 64 * 36
     assert len(frames) == 20 * size
-    assert len({frames[i:i+size] for i in range(0, len(frames), size)}) > 5
+    images = [frames[i:i+size] for i in range(0, len(frames), size)]
+    if held:
+        assert min(frames) > 35, "black image or border during interruption"
+        assert len({max(range(size), key=f.__getitem__) for f in images}) <= 4, "no hold"
+    else:
+        assert len(set(images)) > 5
     if not audio:
         return
     samples = array("h", sp.check_output(FF + ["-i", "pipe:0", "-vn", "-ar", "48000",
@@ -113,8 +118,8 @@ def run():
     mode = os.environ.get("GND_TEST_END", "stop")
     audio = not mode.endswith("-silent")
     detail = "live" if audio else "video_only"
-    fill = mode == "fill" or mode.endswith("-fill") or not audio
-    transport = mode.removesuffix("-fill").removesuffix("-silent")
+    fill = mode == "fill" or mode.endswith("-fill") or not audio or mode.endswith("-suspend")
+    transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend")
     padding = ["videobox", "top=-60", "bottom=-60", "!"] if fill else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
@@ -193,6 +198,21 @@ def run():
         return
     if hls:
         data = hls["read_hls"](source)
+        if mode.endswith("-suspend"):
+            before = data
+            generator.send_signal(signal.SIGSTOP)
+            try:
+                # Wait for a complete one-second segment without new video.
+                time.sleep(4)
+                frozen = hls["read_hls"](source)
+                assert frozen != before, "playlist stalled"
+            finally:
+                generator.send_signal(signal.SIGCONT)
+            time.sleep(4)
+            data = hls["read_hls"](source)
+            assert data not in (before, frozen), "stale playlist after resume"
+            verify(before, audio)
+            verify(frozen, audio, held=True)
     else:
         reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
         reader.request("GET", source.path)
