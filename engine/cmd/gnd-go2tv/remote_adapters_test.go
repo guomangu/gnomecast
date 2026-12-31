@@ -1,0 +1,117 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"go2tv.app/go2tv/v3/airplaycast"
+	"go2tv.app/go2tv/v3/airplaycreds"
+	"go2tv.app/go2tv/v3/castprotocol"
+	"testing"
+	"time"
+)
+
+type fakeRemote struct {
+	connected, stopped, finished, closed, paired, loaded bool
+	polls                                                int
+	cancel                                               context.CancelFunc
+}
+
+func (f *fakeRemote) ForceClose() error { f.closed = true; return nil }
+func (f *fakeRemote) next() (string, string) {
+	f.polls++
+	if f.polls == 1 {
+		return "PLAYING", ""
+	}
+	if f.cancel != nil {
+		f.cancel()
+	}
+	return "IDLE", "FINISHED"
+}
+
+const testRemoteURL = "http://127.0.0.1:9000/token"
+
+type castDouble struct{ *fakeRemote }
+
+func (c castDouble) ConnectContext(context.Context) error { c.connected = true; return nil }
+func (c castDouble) LoadMediaContext(_ context.Context, r castprotocol.LoadRequest) error {
+	c.loaded = c.connected && r.MediaURL == testRemoteURL && r.ContentType == "video/mp4"
+	return nil
+}
+func (c castDouble) GetStatus() (*castprotocol.CastStatus, error) {
+	state, reason := c.next()
+	return &castprotocol.CastStatus{PlayerState: state, IdleReason: reason}, nil
+}
+func (c castDouble) StopAndClose(time.Duration) { c.stopped = true }
+
+type airDouble struct{ *fakeRemote }
+
+func (c airDouble) Connect(context.Context) error {
+	if !c.paired {
+		return airplaycast.ErrPairingRequired
+	}
+	c.connected = true
+	return nil
+}
+func (c airDouble) Load(_ context.Context, r airplaycast.LoadRequest) error {
+	c.loaded = c.connected && r.URL == testRemoteURL && !r.Image
+	return nil
+}
+func (c airDouble) GetStatus(context.Context) (airplaycast.Status, error) {
+	state, reason := c.next()
+	return airplaycast.Status{PlayerState: state, IdleReason: reason}, nil
+}
+func (c airDouble) Finish() error { c.finished = true; return nil }
+func (c airDouble) Stop() error   { c.stopped = true; return nil }
+
+func TestRemoteAdapters(t *testing.T) {
+	for _, protocol := range []string{"cast", "airplay"} {
+		for _, mode := range []string{"finish", "cancel"} {
+			t.Run(protocol+"/"+mode, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				f := &fakeRemote{}
+				interrupted := mode == "cancel"
+				if interrupted {
+					f.cancel = cancel
+				}
+				r := request{Route: route{Protocol: protocol, Device: "unit", Interface: "dummy0", Location: "169.254.1.2:9001"}}
+				adapters := remoteAdapters{
+					interval: time.Millisecond,
+					cast: func(addr string) (castSession, error) {
+						if addr != "cast://"+r.Route.Location {
+							t.Fatal("cast destination")
+						}
+						return castDouble{f}, nil
+					},
+					air: func(cfg airplaycast.Config) airSession {
+						if cfg.Addr != r.Route.Location || cfg.DeviceID != r.Route.Device || cfg.Store == nil {
+							t.Fatal("airplay destination")
+						}
+						return airDouble{f}
+					},
+					pair: func(ctx context.Context, cfg airplaycast.PairConfig) (airplaycreds.Record, error) {
+						pin, err := cfg.PIN(ctx)
+						if pin != "1234" || err != nil || cfg.Store == nil || cfg.Addr != r.Route.Location {
+							t.Fatal("pairing")
+						}
+						f.paired = true
+						return airplaycreds.Record{}, nil
+					},
+				}
+				playing := make(chan struct{})
+				err := adapters.play(ctx, r, testRemoteURL, "video/mp4", playing, func(context.Context) (string, error) { return "1234", nil }, &pairCache{})
+				if interrupted && !errors.Is(err, context.Canceled) || !interrupted && err != nil {
+					t.Fatal("result", err)
+				}
+				select {
+				case <-playing:
+				default:
+					t.Fatal("missing playback confirmation")
+				}
+				if !f.closed || !f.loaded || f.polls != 2 || f.stopped != interrupted || f.finished != (protocol == "airplay" && !interrupted) || f.paired != (protocol == "airplay") {
+					t.Fatalf("unexpected lifecycle %+v", f)
+				}
+			})
+		}
+	}
+}
