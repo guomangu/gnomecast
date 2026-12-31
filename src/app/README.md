@@ -43,3 +43,5 @@ La case Économie est visible avant le partage du bureau. Elle est décochée pa
 Le diagnostic Miracast distingue le refus de la négociation H.264 du délai de connexion Wi-Fi Direct. Une fermeture RTSP tardive ne doit pas modifier le diagnostic d’une nouvelle session.
 
 Avant le portail, GTK fixe le récepteur Wi-Fi Direct choisi. Au premier échec ou à l’annulation, la page de recherche garde un texte sélectionnable jusqu’au prochain essai. Le texte indique la durée depuis le début du transport, la dernière phase et un motif localisé. Il ne contient ni nom de pair, ni adresse, ni message brut. Une expiration pendant l’appairage indique l’étape atteinte et ne permet pas de conclure à un refus du téléviseur.
+
+Avant sélection de la cible, « Encodage logiciel » réserve la vidéo du bureau au processeur. Laisser la case décochée autorise l’accélération automatique. Le diagnostic n’affiche que le nom statique de l’encodeur natif ou un codec connu transmis par le moteur lors de l’envoi. Le choix et le diagnostic restent indépendants de l’audio et du cadrage.

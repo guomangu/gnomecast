@@ -15,3 +15,5 @@ Le remplissage d’une fenêtre ajoute aspectratiocrop avant videoscale, au form
 Le partage vidéo privilégie H.264. En l’absence de profil H.264 utilisable, le moteur essaie VP8 profil 0 dans WebM avec Opus, Vorbis ou sans son. Chaque GET reçoit les en-têtes et attend une image clé. Le test `/cc/http/vp8` décode deux connexions successives sur boucle locale avec deux décodeurs indépendants.
 
 Pour le bureau en mode Économie, la fabrique cible 1280 × 720 à 30 images/s et règle la cible VP8 à 1,8 Mbit/s. Le profil automatique conserve 1920 × 1080 et 3 Mbit/s. Le test `/cc/fill` mesure les pixels avec et sans recadrage sur les deux profils pendant les changements de taille.
+
+En automatique, un candidat VA est essayé sur une mire noire dans une fabrique isolée avant la connexion Cast. Le fil GTK ignore le résultat si la session a changé. En cas d’échec de cette sonde, une sélection logicielle retient x264 ou VP8/WebM selon les éléments installés. Le choix explicite du logiciel exclut VA dès la recherche. Le test `/cc/software` vérifie la sélection logicielle et une sonde VP8 sans source utilisateur.

@@ -52,3 +52,5 @@ En mode Bureau, NdCastSession transmet le profil Économie pendant le démarrage
 Les transports Miracast transmettent à GTK l’échec de sélection de l’encodeur du client RTSP actif. La [fabrique WFD](wfd/README.md) vérifie le flux synthétique avant de demander la source.
 
 La découverte et l’activation Wi-Fi Direct passent exclusivement par NetworkManager, sans outil complémentaire ni élévation de privilèges. Pendant la suspension de la découverte, la liste publiée reste stable. La reprise compare les pairs présents aux objets NetworkManager d’origine. Avant activation, le transport vérifie le périphérique, le pair, leurs chemins, l’adresse et le rôle WFD. Le format Fire TV de six octets et les sous-éléments WFD sont acceptés. Une disparition ou un remplacement nécessite une nouvelle sélection.
+
+Le choix d’encodage logiciel suit la session Bureau, y compris lorsque NdMetaSink délègue le démarrage. Le transport le copie avant ses opérations asynchrones. Le fichier reprend la sélection automatique. Le diagnostic lit le nom d’encodeur au démarrage effectif de la vidéo. Voir les contrôles [Miracast](wfd/README.md) et [Google Cast](cc/README.md).
