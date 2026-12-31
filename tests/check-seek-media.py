@@ -29,6 +29,11 @@ assert all(c < -80 for c in colors[6:15]), colors
 video = next(i for i, c in enumerate(colors) if c > 80)
 assert 18 <= video <= 45 and all(c > 80 for c in colors[video + 2:-2]), colors
 
+video_packets = [p for p in packets if p["codec_type"] == "video" and "dts_time" in p]
+first_dts = float(video_packets[0]["dts_time"])
+keys = [float(p["dts_time"]) - first_dts for p in video_packets if "K" in p["flags"]]
+assert any(abs(t - video / 10) <= .2 for t in keys), (video, keys)
+
 pcm = array("h", decode("-vn", "-ac", "1", "-ar", "48000", "-f", "s16le"))
 tones = []
 for start in range(0, len(pcm) - 4799, 4800):
