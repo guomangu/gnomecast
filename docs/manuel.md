@@ -1,14 +1,16 @@
 # Diffuser avec Gnomecast
 
-Ce guide concerne la préversion 8 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
+Ce guide concerne la préversion 9 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
 
 ## Partager une application, un écran ou le bureau
 
 1. Préparez le téléviseur. Pour un premier essai, ouvrez une fenêtre contenant uniquement une mire ou un contenu que vous voulez partager.
 2. Dans **Gnomecast**, choisissez **Bureau**. Laissez **Toutes les interfaces**, effacez le champ de recherche et actualisez la liste. Repérez le nom et le protocole.
 3. Choisissez le récepteur. Lorsque GNOME demande quoi partager, ouvrez l’onglet **Fenêtres** puis sélectionnez une fenêtre pour montrer uniquement cette fenêtre, ou **un écran** pour inclure les changements de fenêtre sur cet écran. Le portail détermine les choix disponibles. Une fenêtre ne couvre pas automatiquement toutes celles de l’application.
-4. Confirmez dans GNOME. Vérifiez sur le téléviseur l’image, le mouvement et le son. Le partage d’une fenêtre ne limite pas le son à cette application. Le son système peut inclure d’autres programmes. Fermez les sources sonores privées.
+4. Confirmez dans GNOME. Pour une fenêtre, choisissez **Remplir l’écran** pour recadrer au centre en 16/9, ou **Afficher en entier** pour conserver tous les menus. Le recadrage peut couper les bords. Les bandes intégrées à une vidéo peuvent subsister. Vérifiez sur le téléviseur l’image, le mouvement et le son. Le partage d’une fenêtre ne limite pas le son à cette application. Le son système peut inclure d’autres programmes. Fermez les sources sonores privées.
 5. Pour terminer, utilisez la commande d’arrêt dans Gnomecast ou révoquez le partage depuis GNOME. Vérifiez que l’indicateur de partage disparaît.
+
+Si le téléviseur devient noir au changement de bureau, revenez sur la fenêtre partagée. Appuyez sur **Alt + Espace** et cochez **Toujours sur l’espace de travail visible**. Gardez la fenêtre ouverte, même derrière une autre. Vérifiez que la vidéo continue sur le téléviseur. Cette option rend la fenêtre présente sur chaque bureau du PC. Décochez-la pour annuler ce comportement. La diffusion dépend des images que GNOME continue à produire.
 
 Le portail ne propose pas de verrouiller la diffusion sur un espace de travail GNOME numéroté. Si vous partagez un écran, changer d’espace modifie ce que voit le téléviseur. Un nouvel écran virtuel, si GNOME le propose, est une surface supplémentaire.
 
@@ -20,9 +22,9 @@ Après un refus, choisissez à nouveau le récepteur si vous souhaitez partager.
 
 **Freebox Révolution.** Allumez le Player et vérifiez les fonctions de réception activées. Cherchez une cible vidéo DLNA ou AirPlay. Une Freebox proposant un partage de fichiers ou une sortie audio seule ne démontre pas la réception vidéo. Si un fichier court fonctionne et que le bureau reste noir, le lecteur peut refuser le direct MPEG-TS ou HLS. Relevez la dernière étape affichée avant de changer de protocole.
 
-**Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 8 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.
+**Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 9 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.
 
-**AirPlay.** Entrez dans Gnomecast le code à quatre chiffres affiché sur le récepteur si demandé. Utilisez la commande d’oubli des appairages quand la lecture est arrêtée. Les données d’appairage restent en mémoire et peuvent être redemandées à la session suivante.
+**AirPlay.** La préversion 9 prend en charge les récepteurs vidéo AirPlay 1 annonçant HLS sans protection. Les appareils protégés de cette génération restent incompatibles. Pour AirPlay 2, entrez dans Gnomecast le code à quatre chiffres affiché sur le récepteur si demandé. Utilisez la commande d’oubli des appairages quand la lecture est arrêtée. Les données d’appairage restent en mémoire et peuvent être redemandées à la session suivante.
 
 ## Lire un fichier sans montrer le bureau
 
