@@ -1,6 +1,6 @@
 # Gnomecast
 
-Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md).
+Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) décrit les composants.
 
 ## Base GNOME Network Displays
 
