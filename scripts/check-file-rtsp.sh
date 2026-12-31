@@ -9,7 +9,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/src" "$tmp/out"
 git archive "$sha" | tar -x -C "$tmp/src"
 seek=${GND_TEST_FILE_SEEK:-0}
-if [[ $seek == 1 ]]; then
+if [[ $seek == 1 || $seek == reverse ]]; then
   ffmpeg -nostdin -v error -f lavfi -i "color=blue:s=640x360:r=30:d=6[b];color=red:s=640x360:r=30:d=7[r];[b][r]concat=n=2:v=1:a=0" \
     -f lavfi -i "sine=440:r=48000:d=6[a];sine=880:r=48000:d=7[b];[a][b]concat=n=2:v=0:a=1" \
     -c:v libvpx -g 30 -deadline realtime -cpu-used 6 -c:a libvorbis "$tmp/out/test.webm"
@@ -41,7 +41,7 @@ export GTK_A11Y=none NETWORK_DISPLAYS_WFD_FILE=/out/test.webm G_DEBUG=fatal-crit
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
-if [[ $GND_TEST_FILE_SEEK == 1 ]]; then
+if [[ $GND_TEST_FILE_SEEK == 1 || $GND_TEST_FILE_SEEK == reverse ]]; then
   gcc -Wall -Werror -fPIC -shared tests/seek-file-ui.c -o /tmp/seek.so $(pkg-config --cflags --libs gtk4)
   export MONITOR=/tmp/seek.so
 fi
@@ -89,7 +89,7 @@ for kind, codec in [("audio","aac"),("video","h264")]:
         raise SystemExit("short or incorrect RTSP stream")
 '
 ffmpeg -v error -xerror -i "$tmp/out/file.ts" -map 0:v:0 -map 0:a:0 -f null -
-if [[ $seek == 1 ]]; then
+if [[ $seek == 1 || $seek == reverse ]]; then
   test -f "$tmp/out/seek-confirmed"
-  python3 "$tmp/src/tests/check-seek-media.py" "$tmp/out/file.ts"
+  python3 "$tmp/src/tests/check-seek-media.py" "$tmp/out/file.ts" "$seek"
 fi
