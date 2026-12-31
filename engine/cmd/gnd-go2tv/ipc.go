@@ -22,7 +22,11 @@ type request struct {
 	Generation                 uint64
 	Route                      route
 	PIN                        string
-	Source                     struct{ Kind, Path string }
+	Source                     struct {
+		Kind, Path string
+		Node       uint32
+		Audio      *bool
+	}
 }
 
 type message map[string]any
@@ -57,6 +61,13 @@ func validStart(r request) bool {
 }
 
 func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
+	return sessionIPC(parent, in, out, -1)
+}
+
+func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) error {
+	desktop := fd >= 0
+	consumed := false
+	var liveDetail string
 	ctx, release := context.WithCancel(parent)
 	defer release()
 	commands := make(chan request, 8)
@@ -100,6 +111,9 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 	event := func(kind string) error {
 		seq++
 		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": kind, "state": state}
+		if desktop && kind == "state" && state == "playing" {
+			m["detail"] = liveDetail
+		}
 		if kind == "error" {
 			m["code"] = failureCode
 		}
@@ -154,6 +168,8 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 			state = "idle"
 			if err != nil && stateBefore != "stopping" {
 				switch {
+				case errors.Is(err, errCapture):
+					failureCode = "CAPTURE_FAILED"
 				case errors.Is(err, errAdapt):
 					failureCode = "TRANSCODER_FAILED"
 				case errors.Is(err, errRoute):
@@ -184,13 +200,17 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				failure = "IPC_MISMATCH"
 			case r.Op == "hello":
 				hello = true
-				reply["features"] = []string{"files", "discover"}
+				if desktop {
+					reply["features"] = []string{"desktop"}
+				} else {
+					reply["features"] = []string{"files", "discover"}
+				}
 			case !hello:
 				failure = "HELLO_REQUIRED"
 			case r.Op == "start":
 				if done != nil {
 					failure = "BUSY"
-				} else if !validStart(r) {
+				} else if desktop && (consumed || !validDesktop(r)) || !desktop && !validStart(r) {
 					failure = "UNSUPPORTED_ROUTE"
 				} else {
 					start = true
@@ -218,7 +238,9 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 					}
 				}
 			case r.Op == "discover":
-				if halt != nil {
+				if desktop {
+					failure = "UNAVAILABLE"
+				} else if halt != nil {
 					failure = "BUSY"
 				} else {
 					incoming, halt = discover(ctx, r.Interface)
@@ -266,11 +288,18 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 				session, stop = context.WithCancel(ctx)
 				done = make(chan error, 1)
 				playing = make(chan struct{})
-				if r.Route.Protocol != "dlna" && !r.Route.AudioOnly {
+				if !desktop && r.Route.Protocol != "dlna" && !r.Route.AudioOnly {
 					preparing = make(chan bool)
 				}
+				consumed = true
 				go func(result chan<- error, ready chan<- struct{}, phase chan<- bool) {
-					result <- run(session, r, ready, func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }, &keys, phase)
+					ask := func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }
+					if desktop {
+						// Closing ready publishes the detail to the IPC writer.
+						result <- runDesktop(session, fd, r, ready, ask, &keys, &liveDetail)
+					} else {
+						result <- run(session, r, ready, ask, &keys, phase)
+					}
 				}(done, playing, preparing)
 			}
 		}

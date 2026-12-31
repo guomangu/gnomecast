@@ -27,3 +27,11 @@ La file admet huit commandes. Au-delà de 256 Kio, une ligne peut interrompre la
 La route comprend protocole, identifiant, interface, nom, adresse et indicateur audio seul. DLNA conserve l’UUID USN et l’URL HTTP du même hôte. Cast conserve le TXT id et AirPlay le deviceid. Les deux utilisent l’IP source et le port SRV. Une sonde conserve au plus 128 instances mDNS pendant deux secondes ou jusqu’au premier TTL expiré. Les réponses TXT et SRV séparées doivent partager interface, IP source et nom d’instance. Les valeurs contradictoires bloquent le rapprochement pendant cette fenêtre. Les annonces spontanées, mandataires mDNS et IPv6 restent à qualifier. Un indicateur audio seul faux ne garantit pas la lecture vidéo.
 
 La file accepte 32 annonces et le catalogue 256 routes distinctes. Les TTL sont plafonnés à une heure, avec retrait à expiration ou à réception d’un TTL nul complet. `stop_discovery` ferme les sockets puis retire les routes avant la réponse. Les tests emploient des trames construites en mémoire et une interface inexistante.
+
+### Bureau autorisé par GTK
+
+`--ipc-desktop` exige dès le lancement le socket UNIX connecté du portail PipeWire sur le descripteur 3. GTK conserve la session du portail et déclenche l’arrêt à sa fermeture. Après `hello`, ce processus accepte un seul démarrage avec par exemple `"source":{"kind":"desktop","node":42,"audio":true}`. La découverte et la lecture de fichier restent dans les processus `--ipc`. Un nouvel essai exige un nouveau processus et un nouveau descripteur autorisé.
+
+`desktop.go` utilise MPEG-TS en direct pour DLNA et HLS pour les récepteurs vidéo Cast et AirPlay. La vidéo seule est indiquée par `detail=video_only` sur l’état `playing` si le moniteur PipeWire est absent ou si `audio=false`. La valeur `live` indique l’ouverture du moniteur. Mesurer séparément le son et le retard sur le récepteur. Le moteur ne tente aucune entrée microphone.
+
+Préparer le module avec [l’adaptation du portail](../../portal/README.md) avant les tests Go. L’arrêt annule les requêtes de contrôle, ferme les connexions de diffusion et libère le pipeline. Si un démarrage natif ne répond plus, le superviseur GTK doit terminer le groupe de processus dédié après son délai de grâce.
