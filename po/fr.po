@@ -744,3 +744,12 @@ msgstr "Miracast s’est déconnecté avant le début de la lecture. Rouvrez la 
 
 msgid "Connection cancelled."
 msgstr "Connexion annulée."
+
+msgid "Encoder"
+msgstr "Encodeur"
+
+msgid "Software encoding"
+msgstr "Encodage logiciel"
+
+msgid "Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load."
+msgstr "L’accélération matérielle est automatique si la case est décochée. L’encodage logiciel peut augmenter la charge du processeur."

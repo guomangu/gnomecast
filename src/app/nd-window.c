@@ -93,6 +93,8 @@ struct _NdWindow
   gboolean         share_audio;
   GtkCheckButton  *economy_button;
   gboolean         economy;
+  GtkCheckButton  *software_button;
+  gboolean         software;
   GtkButton       *choose_file;
   GtkButton       *forget_pairing;
   GtkLabel        *media_name;
@@ -184,7 +186,7 @@ release_binding (gpointer binding)
 
 static const gchar *native_protocol (NdSink *sink);
 
-/* Only fixed labels, a validated interface name, the observed port and
+/* Only fixed labels, a static encoder name, a validated interface, the port and
  * elapsed time belong here. Never include a device URI or IPC frame. */
 static gboolean
 update_diagnostics (gpointer data)
@@ -219,6 +221,13 @@ update_diagnostics (gpointer data)
                           elapsed / 60, elapsed % 60, phase);
   if (self->desktop_route || self->capture)
     g_string_append_printf (text, " · %s", self->economy ? _("Economy · 720p target") : _("Automatic"));
+  if (self->desktop_route || self->capture)
+    {
+      const gchar *encoder = self->desktop_route ? nd_file_player_get_encoder (self->player) :
+        self->stream_sink ? g_object_get_data (G_OBJECT (self->stream_sink), "nd-encoder") : NULL;
+      if (encoder && *encoder)
+        g_string_append_printf (text, "\n%s · %s", _("Encoder"), encoder);
+    }
   if (self->playback_confirmed)
     g_string_append_printf (text, " · %s", _("Playback confirmed"));
   gtk_label_set_text (self->connect_diagnostics, text->str);
@@ -244,6 +253,7 @@ static void
 begin_diagnostics (NdWindow *self, NdSink *sink)
 {
   self->economy = gtk_check_button_get_active (self->economy_button);
+  self->software = gtk_check_button_get_active (self->software_button);
   clear_diagnostics_timer (self);
   if (self->desktop_route)
     {
@@ -973,6 +983,7 @@ start_native_capture (NdWindow *self, CastRequest *request)
     nd_capture_source_set_fill (self->capture, self->fill_window);
   nd_capture_source_set_economy (self->capture, self->economy);
   nd_cast_session_set_economy (self->cast, self->economy);
+  nd_cast_session_set_software (self->cast, self->software);
   start_transport (self, request->generation);
 }
 
@@ -1085,7 +1096,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
     }
   nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
                                 self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
-                                self->economy);
+                                self->economy, self->software);
 }
 
 static void
@@ -1229,6 +1240,7 @@ source_changed (NdWindow *self)
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
   gtk_widget_set_visible (GTK_WIDGET (self->system_audio), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->economy_button), !file);
+  gtk_widget_set_visible (GTK_WIDGET (self->software_button), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->media_name), file);
   gtk_label_set_text (self->media_name, display ? display : _("Choose a local file before selecting a receiver."));
   gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), TRUE);
@@ -2010,6 +2022,8 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, system_audio);
+  gtk_widget_class_bind_template_child_full (widget_class, "software", FALSE,
+                                             G_STRUCT_OFFSET (NdWindow, software_button));
   gtk_widget_class_bind_template_child_full (widget_class, "economy", FALSE,
                                              G_STRUCT_OFFSET (NdWindow, economy_button));
   gtk_widget_class_bind_template_child (widget_class, NdWindow, choose_file);
@@ -2126,6 +2140,10 @@ gnome_nd_window_init (NdWindow *self)
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
+      const gchar *software_help = _("Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load.");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->software_button), software_help);
+      gtk_accessible_update_property (GTK_ACCESSIBLE (self->software_button),
+                                      GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, software_help, -1);
       const gchar *economy_help = _("Automatic when unchecked. Economy targets 720p to reduce encoding load. Miracast uses a compatible resolution if 720p is unavailable. Playback may still lag.");
       gtk_widget_set_tooltip_text (GTK_WIDGET (self->economy_button), economy_help);
       gtk_accessible_update_property (GTK_ACCESSIBLE (self->economy_button),

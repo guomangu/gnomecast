@@ -15,6 +15,8 @@ transport (NdFilePlayer *player, guint port, const char *phase, Probe *p)
   g_assert_cmpuint (port, ==, 45678);
   g_assert_cmpuint (p->phases, <, G_N_ELEMENTS (expected));
   g_assert_cmpstr (phase, ==, expected[p->phases]);
+  if (p->phases < 2)
+    g_assert_null (nd_file_player_get_encoder (player));
   p->phases++;
 }
 
@@ -65,10 +67,11 @@ run (gconstpointer data)
   g_assert_cmpint (write (pair[0], "X", 1), ==, 1);
   g_signal_connect (player, "transport", G_CALLBACK (transport), &probe);
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
+  gboolean success = g_str_has_prefix (route.device, "success");
   nd_file_player_start_desktop (player, &route, pair[1], 42, probe.legacy,
-                                !g_str_equal (route.device, "success"),
-                                probe.legacy || g_str_equal (route.device, "success"),
-                                g_str_equal (route.device, "no-get"));
+                                !success,
+                                probe.legacy || success,
+                                g_str_equal (route.device, "no-get"), success);
 
   if (!probe.legacy && !g_str_equal (route.device, "no-get"))
     {
@@ -78,10 +81,12 @@ run (gconstpointer data)
       g_assert_false (probe.failed);
       nd_file_player_pair (player, "1234");
     }
-  if (g_str_equal (route.device, "success"))
+  if (success)
     {
       pump (&probe.playing, 3000);
       g_assert_cmpuint (probe.phases, ==, 3);
+      g_assert_cmpstr (nd_file_player_get_encoder (player), ==,
+                       g_str_equal (route.device, "success") ? "libx264" : NULL);
       pump (NULL, ND_TEST_CONNECT_MS + 250);
       g_assert_true (nd_file_player_busy (player));
       g_assert_false (probe.failed);
@@ -97,6 +102,7 @@ run (gconstpointer data)
       g_assert_false (probe.ended);
     }
   g_assert_false (nd_file_player_busy (player));
+  g_assert_null (nd_file_player_get_encoder (player));
   gint64 end = g_get_monotonic_time () + 4 * G_USEC_PER_SEC;
   char byte;
   while (recv (pair[0], &byte, 1, MSG_DONTWAIT) != 0)
@@ -118,7 +124,7 @@ cancel_and_retry (void)
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, first), ==, 0);
   g_assert_cmpint (write (first[0], "X", 1), ==, 1);
-  nd_file_player_start_desktop (player, &route, first[1], 42, FALSE, TRUE, FALSE, TRUE);
+  nd_file_player_start_desktop (player, &route, first[1], 42, FALSE, TRUE, FALSE, TRUE, FALSE);
   pump (&probe.playing, 3000);
   nd_file_player_stop (player);
   g_assert_true (probe.ended);
@@ -129,7 +135,7 @@ cancel_and_retry (void)
   route.device = "success";
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, second), ==, 0);
   g_assert_cmpint (write (second[0], "X", 1), ==, 1);
-  nd_file_player_start_desktop (player, &route, second[1], 42, FALSE, FALSE, TRUE, FALSE);
+  nd_file_player_start_desktop (player, &route, second[1], 42, FALSE, FALSE, TRUE, FALSE, TRUE);
   pump (&probe.pairing, 3000);
   pump (NULL, ND_TEST_CONNECT_MS + 250);
   g_assert_false (probe.failed);
@@ -156,6 +162,7 @@ main (int argc, char **argv)
   g_test_add_data_func ("/desktop/no-get", "no-get", run);
   g_test_add_data_func ("/desktop/pin-resume-timeout", "pin-stall", run);
   g_test_add_data_func ("/desktop/pin-success", "success", run);
+  g_test_add_data_func ("/desktop/encoder-redacted", "success-invalid", run);
   g_test_add_data_func ("/desktop/legacy-auth", "legacy-auth", run);
   g_test_add_func ("/desktop/cancel-retry", cancel_and_retry);
   return g_test_run ();
