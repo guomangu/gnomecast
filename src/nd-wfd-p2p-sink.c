@@ -41,6 +41,7 @@ struct _NdWFDP2PSink
   NMWifiP2PPeer      *nm_peer;
   NMActiveConnection *nm_ac;
   gboolean            observed_link;
+  guint               failure_idle;
   char               *device_path;
   char               *peer_path;
   char               *peer_address;
@@ -183,6 +184,63 @@ activation_failed (NdWFDP2PSink *self, const char *reason)
   g_object_notify (G_OBJECT (self), "state");
 }
 
+/* Read a reason only for a terminal state on this activation. In
+ * particular, CONFIG by itself does not prove a supplicant timeout. */
+static const char *
+link_error (NdWFDP2PSink *self, NMActiveConnection *current, NMDeviceState state)
+{
+  if ((current == self->nm_ac || (!current && self->observed_link)) &&
+      (state == NM_DEVICE_STATE_FAILED || state == NM_DEVICE_STATE_DISCONNECTED ||
+       state == NM_DEVICE_STATE_DEACTIVATING))
+    {
+      switch (nm_device_get_state_reason (self->nm_device))
+        {
+        case NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT:
+          return "supplicant-timeout";
+        case NM_DEVICE_STATE_REASON_SUPPLICANT_CONFIG_FAILED:
+        case NM_DEVICE_STATE_REASON_SUPPLICANT_FAILED:
+        case NM_DEVICE_STATE_REASON_SUPPLICANT_DISCONNECT:
+          return "config-failed";
+        case NM_DEVICE_STATE_REASON_IP_CONFIG_UNAVAILABLE:
+        case NM_DEVICE_STATE_REASON_IP_CONFIG_EXPIRED:
+        case NM_DEVICE_STATE_REASON_DHCP_START_FAILED:
+        case NM_DEVICE_STATE_REASON_DHCP_ERROR:
+        case NM_DEVICE_STATE_REASON_DHCP_FAILED:
+          return "ip-failed";
+        default:
+          break;
+        }
+    }
+  return NULL;
+}
+
+static const char *
+phase_error (NdWFDP2PSink *self)
+{
+  if (g_strcmp0 (self->p2p_phase, "config") == 0)
+    return "config-failed";
+  if (g_strcmp0 (self->p2p_phase, "ip-config") == 0 ||
+      g_strcmp0 (self->p2p_phase, "ip-check") == 0)
+    return "ip-failed";
+  return "activation";
+}
+
+/* NM can detach the connection before delivering the device failure.
+ * Give queued notifications one main-loop turn without delaying user stop. */
+static gboolean
+finish_link_failure (gpointer data)
+{
+  P2PAttempt *attempt = data;
+  g_autoptr(NdWFDP2PSink) self = g_weak_ref_get (&attempt->owner);
+  if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
+    return G_SOURCE_REMOVE;
+  self->failure_idle = 0;
+  NMActiveConnection *current = nm_device_get_active_connection (self->nm_device);
+  const char *reason = link_error (self, current, nm_device_get_state (self->nm_device));
+  activation_failed (self, reason ? reason : phase_error (self));
+  return G_SOURCE_REMOVE;
+}
+
 static void start_rtsp (NdWFDP2PSink *sink, const char *address);
 
 /* NM reports an activation object before association and DHCP complete.
@@ -203,26 +261,32 @@ activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
   if (active == NM_ACTIVE_CONNECTION_STATE_DEACTIVATING ||
       active == NM_ACTIVE_CONNECTION_STATE_DEACTIVATED ||
       ((!waiting || self->observed_link) && current != self->nm_ac) ||
-      (current == self->nm_ac && state == NM_DEVICE_STATE_FAILED))
+      (current == self->nm_ac && state == NM_DEVICE_STATE_FAILED) ||
+      (self->observed_link && (state == NM_DEVICE_STATE_DEACTIVATING ||
+                               state == NM_DEVICE_STATE_DISCONNECTED)) ||
+      self->failure_idle)
     {
-      const char *reason = "disconnected";
-      if (waiting)
+      if (!waiting)
         {
-          reason = "activation";
-          if (g_strcmp0 (self->p2p_phase, "config") == 0)
-            reason = "config-failed";
-          else if (g_strcmp0 (self->p2p_phase, "ip-config") == 0 ||
-                   g_strcmp0 (self->p2p_phase, "ip-check") == 0)
-            reason = "ip-failed";
+          activation_failed (self, "disconnected");
+          return;
         }
-      activation_failed (self, reason);
+
+      const char *reason = link_error (self, current, state);
+      if (reason || state == NM_DEVICE_STATE_FAILED ||
+          (current && current != self->nm_ac) || self->server)
+        activation_failed (self, reason ? reason : phase_error (self));
+      else if (!self->failure_idle)
+        self->failure_idle = g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, finish_link_failure,
+                                             attempt_new (self), (GDestroyNotify) attempt_free);
       return;
     }
   if (!waiting || current != self->nm_ac || self->server)
     return;
 
-  self->observed_link = TRUE;
   const char *phase = nd_wfd_p2p_phase_for_state (state);
+  if (phase)
+    self->observed_link = TRUE;
   g_autofree char *address = NULL;
   if (state == NM_DEVICE_STATE_ACTIVATED)
     {
@@ -248,7 +312,7 @@ activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
       g_object_notify_by_pspec (G_OBJECT (self), props[PROP_P2P_PHASE]);
     }
   if (address && attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P) &&
-      !self->server && self->nm_ac == nm_device_get_active_connection (self->nm_device) &&
+      !self->failure_idle && !self->server && self->nm_ac == nm_device_get_active_connection (self->nm_device) &&
       nm_active_connection_get_state (self->nm_ac) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED &&
       nm_device_get_state (self->nm_device) == NM_DEVICE_STATE_ACTIVATED)
     start_rtsp (self, address);
@@ -366,6 +430,8 @@ nd_wfd_p2p_sink_set_property (GObject      *object,
       if (sink->nm_device)
         {
           g_signal_connect_object (sink->nm_device, "notify::" NM_DEVICE_ACTIVE_CONNECTION,
+                                   G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
+          g_signal_connect_object (sink->nm_device, "notify::state-reason",
                                    G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
           g_signal_connect_object (sink->nm_device, "notify::" NM_DEVICE_STATE,
                                    G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
@@ -930,6 +996,7 @@ nd_wfd_p2p_sink_sink_stop_stream_int (NdWFDP2PSink *self)
   if (self->stopping)
     return;
   self->stopping = TRUE;
+  g_clear_handle_id (&self->failure_idle, g_source_remove);
   self->observed_link = FALSE;
   g_autoptr(GCancellable) old = g_steal_pointer (&self->cancellable);
   self->cancellable = g_cancellable_new ();
