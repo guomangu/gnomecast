@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Gnomecast
+Name[fr]=Gnomecast
+GenericName=Network Display
+GenericName[fr]=Écran réseau
+Comment=Share your desktop or play media on a network display
+Comment[fr]=Partager votre bureau ou lire un média sur un écran réseau
+Exec=gnomecast
+Icon=org.gnomecast.Preview
+Terminal=false
+Categories=AudioVideo;Video;GTK;GNOME;
+Keywords=Cast;Miracast;DLNA;AirPlay;Screen;
+Keywords[fr]=Cast;Miracast;DLNA;AirPlay;Écran;Diffusion;
