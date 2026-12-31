@@ -212,3 +212,11 @@ test('pulse-offline', executable('test-pulse-offline',
   include_directories: include_directories('.'),
   dependencies: gnome_nd_common_deps,
   build_by_default: false), timeout: 8)
+
+test('go-client', executable('test-go-client',
+  '../tests/test-go-client.c', 'nd-go-client.c',
+  include_directories: include_directories('.'),
+  dependencies: [dependency('gio-2.0'), dependency('json-glib-1.0')],
+  build_by_default: false),
+  args: [join_paths(meson.project_source_root(), 'tests', 'fake-go.py')],
+  timeout: 45)

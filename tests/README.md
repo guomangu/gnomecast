@@ -11,3 +11,5 @@ Le test DLNA vérifie aussi le corps entier, les plages hors limites (416), les 
 `meson test -C build cast-session --print-errorlogs` utilise un NdSink factice pour distinguer la cible sélectionnée du transport effectif, émettre la première demande de source et contrôler les générations après interruption et relance. La politique X11 est testée avec des erreurs synthétiques. La boîte de dialogue du portail et le routage du son exigent une session graphique distincte.
 
 Le test pulse-offline force un socket absent et vérifie deux initialisations et libérations, sans modifier le serveur utilisateur.
+
+`meson test -C build go-client --print-errorlogs` lance fake-go.py en sous-processus. Il vérifie notamment la négociation, l’annulation, les files bornées, le délai de réponse et les ruptures du flux. Python 3 est nécessaire. Le scénario DLNA utilise aussi le moteur Go en mode privé et les [exemples JSONL](../protocol/v1/README.md). Il exige une confirmation GetTransportInfo avant l’événement playing et vérifie la fermeture sur EOF.
