@@ -183,3 +183,9 @@ if build_app
   )
 endif
 
+
+test('public-protocol', executable('test-public-protocol',
+  '../tests/test-public-protocol.c', enum_sources[1],
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  build_by_default: false))

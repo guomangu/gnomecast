@@ -21,6 +21,7 @@
 #include "nd-provider.h"
 #include "nd-manager.h"
 #include "nd-sink.h"
+#include "nd-public-protocol.h"
 #include "nd-dbus-manager.h"
 #include "nd-systemd-helpers.h"
 #include "nd-dbus-systemd.h"
@@ -80,7 +81,7 @@ nd_manager_sink_to_variant (NdSink *sink, GVariantBuilder *sinks_builder)
 
   g_object_get (sink, "protocol", &protocol, NULL);
   g_variant_builder_add (sink_builder, "{sv}",
-                         "protocol", g_variant_new ("u", protocol));
+                         "protocol", g_variant_new ("u", nd_public_protocol (protocol)));
 
   value = g_variant_new ("a{sv}", sink_builder);
 
