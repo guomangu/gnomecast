@@ -59,3 +59,9 @@ Après limitation de CGO_CFLAGS_ALLOW au drapeau PipeWire -fno-strict-overflow, 
 ## Vérification du flux RTSP
 
 `scripts/check-rtsp.sh 6e2a9d9` sous Xvfb, GTK 360×480 et conteneur media Fedora 45 hors réseau. La mire sur le sink factice est reçue par un client RTSP standard. 214 paquets H.264 1920×1080 en 8,200 s et 387 paquets AAC en 8,256 s. Décodage strict des cinq premières secondes pour éviter la troncature du dernier paquet UDP à la coupure du test. Un réencapsulage intermédiaire ayant produit trois paquets audio seulement a été retiré. Le contrôle échoue si une piste dure moins de six secondes ou contient moins de 90 paquets. Les durées ne mesurent pas la synchronisation ni la latence. Ethernet, Wi-Fi Direct et récepteur externe non testés.
+
+## Fichiers LAN au commit 796bcc8
+
+Avahi avec moteur 12/12, resolved sans moteur 11/11, six scénarios DLNA et 30 lancements successifs avec lecture au-delà de 4 Gio sur le binaire installé en répertoire temporaire. `GND_MEDIA_FIXTURES=/chemin/mires go test -mod=vendor -race ./cmd/gnd-go2tv` passe notamment huit cas FFmpeg sous Fedora 45 (9.0.3, dont WebM et rejet du fichier tronqué). Les adaptateurs Cast et AirPlay utilisent des doubles de test. GTK sous Xvfb 480×680 valide sélection, demande PIN masquée, lecture, arrêt, relance et oubli avec un faux moteur AirPlay.
+
+L’appairage reste en mémoire. Les mots de passe AirPlay ne sont pas gérés. DLNA sert le fichier directement. L’adaptation Cast et AirPlay peut nécessiter une copie temporaire avant démarrage. Aucun appareil physique, réseau domestique ou profil personnel n’a servi de preuve.
