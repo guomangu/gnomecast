@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+
+#include <gio/gio.h>
+#include <gst/gst.h>
+
+G_BEGIN_DECLS
+
+#define ND_TYPE_CAPTURE_SOURCE (nd_capture_source_get_type ())
+G_DECLARE_FINAL_TYPE (NdCaptureSource, nd_capture_source, ND, CAPTURE_SOURCE, GObject)
+
+/* Exactly one stream. type may be NULL. A missing source_type means monitor. */
+gboolean nd_capture_source_parse_streams (GVariant *streams, guint32 *node,
+                                          guint32 *type, GError **error);
+
+/* Prepare on the main thread, without starting capture. Always consume fd and
+ * optional audio (floating or owned), including on failure. */
+NdCaptureSource *nd_capture_source_new_pipewire (int fd, guint32 node, guint32 type,
+                                                GstElement *audio, GError **error);
+NdCaptureSource *nd_capture_source_new_x11 (GstElement *audio, GError **error);
+
+/* Transfer full, non-floating, once per track. Safe from pipeline threads. */
+GstElement *nd_capture_source_take_video (NdCaptureSource *self);
+GstElement *nd_capture_source_take_audio (NdCaptureSource *self);
+
+G_END_DECLS
