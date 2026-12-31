@@ -203,6 +203,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			state = "idle"
 			if err != nil && stateBefore != "stopping" {
 				switch {
+				case errors.Is(err, errHTTPUnreachable):
+					failureCode = "HTTP_UNREACHABLE"
 				case errors.Is(err, errCapture):
 					failureCode = "CAPTURE_FAILED"
 				case errors.Is(err, errAdapt):
@@ -336,7 +338,12 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				}
 				consumed = true
 				go func(result chan<- error, ready chan<- struct{}, phase chan<- bool) {
-					ask := func(prompt context.Context) (string, error) { return askForPIN(prompt, challenges) }
+					ask := func(prompt context.Context) (string, error) {
+						if desktop {
+							return waitForPIN(prompt, challenges)
+						}
+						return askForPIN(prompt, challenges)
+					}
 					if desktop {
 						// Closing ready publishes the detail to the IPC writer.
 						result <- runDesktop(session, fd, r, ready, ask, &keys, &liveDetail, trace)

@@ -124,8 +124,12 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 	if rt.AudioOnly && !strings.HasPrefix(mime, "audio/") {
 		return errors.New("audio receiver requires audio")
 	}
-	setup, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+	setup := ctx
+	if r.Source.Kind != "desktop" {
+		var cancel context.CancelFunc
+		setup, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
 	switch rt.Protocol {
 	case "cast":
 		c, err := a.cast("cast://" + rt.Location)

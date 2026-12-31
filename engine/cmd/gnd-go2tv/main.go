@@ -189,8 +189,12 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 }
 
 func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType string, playing chan<- struct{}, done <-chan error, closeHTTP func()) (result error) {
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	startup := ctx
+	if r.Source.Kind != "desktop" {
+		var cancel context.CancelFunc
+		startup, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 	control, err := controlURL(startup, r.Route.Location, peer, local)
 	if err != nil {
 		return err
