@@ -95,6 +95,8 @@ struct _NdWindow
   NdFilePlayer    *player;
   NdRoute         *desktop_route;
   AdwDialog       *pair_dialog;
+  AdwDialog       *framing_dialog;
+  gboolean         fill_window;
   GCancellable    *chooser;
   GtkWidget       *route_controls;
   GtkDropDown     *network_choice;
@@ -266,6 +268,9 @@ player_transport (NdFilePlayer *player, guint port, const gchar *phase, NdWindow
 static void
 release_capture (NdWindow *self)
 {
+  if (self->framing_dialog)
+    adw_dialog_force_close (g_steal_pointer (&self->framing_dialog));
+  self->fill_window = FALSE;
   g_clear_object (&self->capture);
   self->video_only = FALSE;
   if (self->session)
@@ -732,6 +737,8 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
                       _("Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."));
       return;
     }
+  if (request->source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW)
+    nd_capture_source_set_fill (self->capture, self->fill_window);
   start_transport (self, request->generation);
 }
 
@@ -785,6 +792,59 @@ desktop_route_present (NdWindow *self)
 }
 
 static void
+start_portal_stream (NdWindow *self, CastRequest *request)
+{
+  guint32 node = request->node;
+  guint32 type = request->source_type;
+  self->diagnostic_phase = _("Connecting to receiver");
+  update_diagnostics (self);
+  if (!self->desktop_route)
+    {
+      prepare_audio (self, request->generation, FALSE, node, type);
+      return;
+    }
+  if (!desktop_route_present (self))
+    {
+      capture_failed (self, _("The receiver changed or disappeared. Select it again."));
+      return;
+    }
+
+  g_autoptr(XdpSession) session = g_object_ref (self->session);
+  int fd = xdp_session_open_pipewire_remote (session);
+  if (!self->cast || self->session != session ||
+      !nd_cast_session_is_current (self->cast, request->generation))
+    {
+      if (fd >= 0)
+        close (fd);
+      return;
+    }
+  if (!nd_capture_source_valid_fd (fd))
+    {
+      if (fd >= 0)
+        close (fd);
+      capture_failed (self, _("The PipeWire connection could not be opened."));
+      return;
+    }
+  nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window);
+}
+
+static void
+framing_response (AdwAlertDialog *dialog, const gchar *response, CastRequest *request)
+{
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  if (!self || self->framing_dialog != ADW_DIALOG (dialog))
+    return;
+  self->framing_dialog = NULL;
+  if (!g_str_equal (response, "fill") && !g_str_equal (response, "fit"))
+    {
+      stop_cast (self);
+      return;
+    }
+  self->fill_window = g_str_equal (response, "fill");
+  start_portal_stream (self, request);
+}
+
+static void
 portal_started (GObject *object, GAsyncResult *result, gpointer data)
 {
   g_autoptr(CastRequest) request = data;
@@ -809,35 +869,29 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
       capture_failed (self, _("The portal did not return a usable PipeWire stream."));
       return;
     }
-  self->diagnostic_phase = _("Connecting to receiver");
-  update_diagnostics (self);
-  if (!self->desktop_route)
+  request->node = node;
+  request->source_type = type;
+  if (type != ND_SCREEN_CAST_SOURCE_TYPE_WINDOW)
     {
-      prepare_audio (self, request->generation, FALSE, node, type);
-      return;
-    }
-  if (!desktop_route_present (self))
-    {
-      capture_failed (self, _("The receiver changed or disappeared. Select it again."));
+      self->fill_window = FALSE;
+      start_portal_stream (self, request);
       return;
     }
 
-  int fd = xdp_session_open_pipewire_remote (XDP_SESSION (object));
-  if (!self->cast || self->session != XDP_SESSION (object) ||
-      !nd_cast_session_is_current (self->cast, request->generation))
-    {
-      if (fd >= 0)
-        close (fd);
-      return;
-    }
-  if (!nd_capture_source_valid_fd (fd))
-    {
-      if (fd >= 0)
-        close (fd);
-      capture_failed (self, _("The PipeWire connection could not be opened."));
-      return;
-    }
-  nd_file_player_start_desktop (self->player, self->desktop_route, fd, node);
+  self->diagnostic_phase = _("Choosing window framing");
+  update_diagnostics (self);
+  self->framing_dialog = adw_alert_dialog_new (
+    _("Window framing"),
+    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nIf the video turns black when switching GNOME workspaces, focus the shared window and press Alt+Space, then choose Always on Visible Workspace."));
+  AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->framing_dialog);
+  adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "fit", _("Show entire window"),
+                                  "fill", _("Fill screen"), NULL);
+  adw_alert_dialog_set_default_response (dialog, "fill");
+  adw_alert_dialog_set_response_appearance (dialog, "fill", ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_close_response (dialog, "cancel");
+  g_signal_connect_data (dialog, "response", G_CALLBACK (framing_response),
+                         g_steal_pointer (&request), release_state_request, 0);
+  adw_dialog_present (self->framing_dialog, GTK_WIDGET (self));
 }
 
 static void
