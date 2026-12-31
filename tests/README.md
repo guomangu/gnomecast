@@ -75,3 +75,5 @@ Dans les essais HLS de suspension, le lecteur vérifie trois segments distincts 
 Le test capture-source contrôle également les échantillons du silence de remplacement sur la voie native. Le faux portail vérifie que le choix sans son précède le démarrage de la capture.
 
 Pour les fenêtres en 641×1139 et 1281×361, le test PipeWire attend respectivement 608×1080 et 1280×360 en entier et 640×360 sans bordure en remplissage.
+
+La mire du test de clignotement injecte deux images noires consécutives par seconde à 30 images/s. Le témoin écran doit les restituer, la fenêtre doit les absorber et le noir prolongé doit rester visible. Le test observe les images décodées, sans piloter les espaces de travail.

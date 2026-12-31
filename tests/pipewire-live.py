@@ -147,8 +147,8 @@ def run():
     mode = os.environ.get("GND_TEST_END", "stop")
     audio = not mode.endswith("-silent")
     detail = "live" if audio else "video_only"
-    fill = mode == "fill" or mode.endswith(("-fill", "-suspend")) or not audio
-    transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend")
+    fill = mode == "fill" or mode.endswith(("-fill", "-suspend", "-flash")) or not audio
+    transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend").removesuffix("-flash")
     # The only moving area is the central 640x360 rectangle. All padding
     # must disappear from the decoded frame, including odd edge pixels.
     borders = {
@@ -163,7 +163,7 @@ def run():
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
               "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"]
-    flash = mode in ("flash", "flash-screen", "flash-long")
+    flash = mode.startswith("flash") or mode.endswith("-flash")
     generator = sp.Popen(["python3", "/test.py", "flashes"] if flash else command)
     video = wait_until(lambda: node("GnomecastTest"))
     with socket.socket(socket.AF_UNIX) as grant:
@@ -188,7 +188,12 @@ def run():
     send(op="hello", id="1", features=["desktop"])
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
-    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=audio, **({"window": True} if mode in ("flash", "flash-long") else {}), **({"fill": True} if fill else {})),
+    desktop = dict(kind="desktop", node=video, audio=audio)
+    if flash and mode != "flash-screen":
+        desktop["window"] = True
+    if fill:
+        desktop["fill"] = True
+    send(op="start", id="2", **session, source=desktop,
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
          if transport == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
@@ -238,6 +243,13 @@ def run():
         return
     if hls:
         data = hls["read_hls"](source)
+        if flash:
+            before = data
+            Path("/tmp/flash").touch()
+            time.sleep(5)
+            data = hls["read_hls"](source)
+            assert data != before, "playlist stalled"
+            assert len(Path("/tmp/injected").read_text().splitlines()) >= 3
         if mode.endswith("-suspend"):
             before = data
             generator.send_signal(signal.SIGSTOP)
@@ -317,7 +329,7 @@ def run():
         if flash:
             black = sum(max(frame) < 10 for frame in images)
             print("black frames", black, "of", len(images))
-            assert len(images) > 100
+            assert len(images) >= (20 if hls else 100)
             if mode == "flash-long":
                 assert black > 60 and all(max(f) < 10 for f in images[-30:])
             else:

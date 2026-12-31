@@ -95,3 +95,5 @@ Les modes `dlna-silent`, `cast-silent` et `airplay1-silent` de check-pipewire.sh
 Le scénario GTK muted contrôle le choix sans son et la transmission du paramètre au moteur. Les essais de capture native interceptent toute tentative d’initialisation PulseAudio lorsque le son est désactivé.
 
 Les modes `portrait` et `wide` vérifient le format entier du flux H.264 (hauteur plafonnée à 1080). Les variantes `portrait-fill` et `wide-fill` doivent supprimer les marges ajoutées à la mire centrale.
+
+Les modes `flash`, `flash-long`, `flash-screen`, `cast-flash` et `airplay1-flash` utilisent PyGObject et GStreamer pour produire des passages au noir. Comparer une fenêtre et un écran avec le même générateur. Les modes HLS contrôlent le dernier segment complet.
