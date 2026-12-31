@@ -20,8 +20,12 @@ NOTICES = ("license", "licence", "copying", "copyright", "notice", "authors",
 def subset(module, dest):
     files = {"go.mod", "go.sum", "vendor/modules.txt", "LICENSE"}
     fields = ','.join(('Standard', 'Dir', 'ImportPath', *SOURCES))
-    stream = sp.check_output(["go", "list", "-mod=vendor", "-test", "-deps",
-                              "-json=" + fields, "./cmd/gnd-go2tv"], cwd=module, text=True)
+    stream = "".join(
+        sp.check_output(["go", "list", "-mod=vendor", "-test", "-deps", *flags,
+                         "-json=" + fields, "./cmd/gnd-go2tv",
+                         "go2tv.app/screencast/capture"], cwd=module, text=True)
+        for flags in ([], ["-race"])
+    )
     decoder = json.JSONDecoder()
     offset = 0
     while offset < len(stream):
@@ -85,7 +89,7 @@ def main():
                check=True)
         if not filecmp.cmp(root / "gnd-go2tv", rebuilt, shallow=False):
             raise SystemExit("Rebuilt helper differs from staged executable")
-        sp.run(["go", "test", "-mod=vendor", "-run", "^$", "./cmd/gnd-go2tv",
+        sp.run(["go", "test", "-mod=vendor", "-race", "./cmd/gnd-go2tv",
                 "go2tv.app/screencast/capture"], cwd=dest, check=True)
         name = f"gnomecast-{revision}-sources.tar.xz"
         sp.run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner",
