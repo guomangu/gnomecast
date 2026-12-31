@@ -105,3 +105,9 @@ Pour une négociation Miracast complète sur boucle locale, lancer `GND_WFD_PROF
 `GNOMECAST_TEST_IMAGE=localhost/gnomecast-media:44 scripts/check-p2p-ui.sh` compile dans un conteneur sans réseau une mire qui simule les étapes de connexion Wi-Fi Direct. Les options de compilation ND_TEST_P2P_TIMEOUT et ND_TEST_CONNECT_MS réduisent chaque délai à 1,2 s dans cette construction uniquement. Le script accepte aussi le chemin de ce binaire de test en argument. Les scénarios couvrent les expirations locales, les erreurs de NetworkManager, la déconnexion et l’annulation sous Xvfb. Aucun bus système de l’hôte n’est monté.
 
 Pour vérifier le choix d’accélération dans la bulle PipeWire, combiner `dlna`, `cast` ou `airplay1` avec `-software`, `-fallback` ou `-openh264`. Ces scénarios exigent FFmpeg avec libx264 ou, pour le dernier, libopenh264. Le générateur et le décodeur restent indépendants du moteur sous test.
+
+## Diagnostic Wi-Fi Direct
+
+`python3 scripts/audit-p2p.py --since "15 min ago"` lit uniquement les transitions NetworkManager du démarrage courant. Les résultats regroupent tous les clients P2P du poste, sans adresse ni nom. La durée part de prepare et peut différer de quelques millisecondes du temps de configuration. Une fin absente ne confirme pas que le lien reste actif. Un arrêt user-requested peut venir de l’application. Voir [l’audit Fire TV](../docs/audit-fire-tv.md).
+
+`scripts/check-p2p-ui.sh` couvre également la saisie IPv4 manuelle et le retour au mode automatique sur récepteur simulé.
