@@ -87,6 +87,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	state := "idle"
 	hello := false
 	var incoming <-chan announcement
+	var probeStatus <-chan message
 	var halt func()
 	routes := make(shelf)
 	tick := time.NewTicker(time.Second)
@@ -123,6 +124,10 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 		select {
 		case <-ctx.Done():
 			return nil
+		case update := <-probeStatus:
+			if err := enc.Encode(update); err != nil {
+				return err
+			}
 		case a := <-incoming:
 			if err := publish(a, time.Now()); err != nil {
 				return err
@@ -230,7 +235,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			case r.Op == "stop_discovery":
 				if halt != nil {
 					halt()
-					incoming, halt = nil, nil
+					incoming, probeStatus, halt = nil, nil, nil
 					for _, e := range routes {
 						if err := publish(announcement{route: e.route}, time.Now()); err != nil {
 							return err
@@ -243,7 +248,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				} else if halt != nil {
 					failure = "BUSY"
 				} else {
-					incoming, halt = discover(ctx, r.Interface)
+					incoming, probeStatus, halt = discover(ctx, r.Interface)
 					if halt == nil {
 						failure = "INTERFACE_UNAVAILABLE"
 					}

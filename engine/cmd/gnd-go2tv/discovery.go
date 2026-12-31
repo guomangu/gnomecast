@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -222,7 +224,12 @@ func (cache fragments) merge(packet []byte, source net.IP, iface string, now tim
 }
 
 type probe struct {
-	conn        *ipv4.PacketConn
+	conn interface {
+		SetDeadline(time.Time) error
+		WriteTo([]byte, *ipv4.ControlMessage, net.Addr) (int, error)
+		ReadFrom([]byte) (int, *ipv4.ControlMessage, net.Addr, error)
+		Close() error
+	}
 	index       int
 	name        string
 	destination *net.UDPAddr
@@ -230,15 +237,18 @@ type probe struct {
 	decode      func([]byte, net.IP, string) []announcement
 }
 
-func openProbe(iface *net.Interface, ip net.IP, isDNS bool) *probe {
+func openProbe(iface *net.Interface, ip net.IP, isDNS bool) (*probe, error) {
 	sock, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	c := ipv4.NewPacketConn(sock)
-	if c.SetMulticastInterface(iface) != nil || c.SetControlMessage(ipv4.FlagInterface, true) != nil {
+	if err = c.SetMulticastInterface(iface); err == nil {
+		err = c.SetControlMessage(ipv4.FlagInterface, true)
+	}
+	if err != nil {
 		c.Close()
-		return nil
+		return nil, err
 	}
 	p := &probe{conn: c, index: iface.Index, name: iface.Name}
 	if isDNS {
@@ -252,41 +262,109 @@ func openProbe(iface *net.Interface, ip net.IP, isDNS bool) *probe {
 			m.Question = append(m.Question, dns.Question{Name: name, Qtype: dns.TypePTR, Qclass: dns.ClassINET})
 		}
 		p.query, err = m.Pack()
-		if err != nil || c.SetMulticastTTL(255) != nil {
+		if err == nil {
+			err = c.SetMulticastTTL(255)
+		}
+		if err != nil {
 			c.Close()
-			return nil
+			return nil, err
 		}
 	} else {
 		p.destination = &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
 		p.decode = ssdp
 		p.query = []byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + renderer + "1\r\n\r\n")
 	}
-	return p
+	return p, nil
 }
 
-func (p *probe) listen(ctx context.Context, out chan<- announcement) {
-	defer p.conn.Close()
+// Each probe retries independently. The channel belongs to this discovery
+// generation, so stopping a scan also discards its queued status changes.
+func superviseProbe(ctx context.Context, iface, kind string, retry time.Duration, open func() (*probe, error), out chan<- announcement, status chan<- message) {
+	lastState, lastCode := "", ""
+	report := func(err error) {
+		state, code := "active", ""
+		switch {
+		case errors.Is(err, syscall.EPERM):
+			state, code = "blocked", "EPERM"
+		case errors.Is(err, syscall.EACCES):
+			state, code = "blocked", "EACCES"
+		case err != nil:
+			state, code = "unavailable", "IO"
+		}
+		if ctx.Err() != nil || state == lastState && code == lastCode {
+			return
+		}
+		lastState, lastCode = state, code
+		select {
+		case status <- message{"v": 1, "event": "discovery_status", "interface": iface, "probe": kind, "state": state, "code": code}:
+		case <-ctx.Done():
+		}
+	}
+	if retry <= 0 {
+		retry = time.Second
+	}
+	delay := retry
+	readFailure := false
+	for ctx.Err() == nil {
+		p, err := open()
+		if err == nil {
+			closeSocket := sync.OnceFunc(func() { p.conn.Close() })
+			interrupt := context.AfterFunc(ctx, closeSocket)
+			err = p.listen(ctx, out, func(read bool) {
+				// After a failed read, a successful write alone cannot prove recovery.
+				if read {
+					readFailure = false
+					delay = retry
+				}
+				if !readFailure {
+					report(nil)
+				}
+			}, &readFailure)
+			interrupt()
+			closeSocket()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		report(err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, 8*retry)
+	}
+}
+
+func (p *probe) listen(ctx context.Context, out chan<- announcement, healthy func(bool), readFailure *bool) error {
 	buf := make([]byte, 16385)
 	var next time.Time
 	for ctx.Err() == nil {
 		if !time.Now().Before(next) {
 			next = time.Now().Add(7 * time.Second)
-			p.conn.SetDeadline(next)
-			if _, err := p.conn.WriteTo(p.query, nil, p.destination); err != nil {
-				return
+			if err := p.conn.SetDeadline(next); err != nil {
+				return err
 			}
+			if _, err := p.conn.WriteTo(p.query, nil, p.destination); err != nil {
+				return err
+			}
+			healthy(false)
 		}
 		n, cm, addr, err := p.conn.ReadFrom(buf)
 		if err != nil {
-			if e, ok := err.(net.Error); ok && e.Timeout() {
+			var e net.Error
+			if errors.As(err, &e) && e.Timeout() && !time.Now().Before(next) {
+				healthy(true)
 				continue
 			}
-			return
+			*readFailure = true
+			return err
 		}
-		if n >= len(buf) || cm == nil || cm.IfIndex != p.index {
+		healthy(true)
+		peer, ok := addr.(*net.UDPAddr)
+		if !ok || n < 0 || n >= len(buf) || cm == nil || cm.IfIndex != p.index {
 			continue
 		}
-		peer := addr.(*net.UDPAddr)
 		if peer.IP.IsLoopback() || peer.IP.IsMulticast() || peer.IP.IsUnspecified() {
 			continue
 		}
@@ -294,18 +372,23 @@ func (p *probe) listen(ctx context.Context, out chan<- announcement) {
 			select {
 			case out <- a:
 			case <-ctx.Done():
-				return
+				return ctx.Err()
 			}
 		}
 	}
+	return ctx.Err()
 }
 
-func discover(ctx context.Context, name string) (<-chan announcement, func()) {
+func discover(ctx context.Context, name string) (<-chan announcement, <-chan message, func()) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	var probes []*probe
+	child, cancel := context.WithCancel(ctx)
+	out := make(chan announcement, 32)
+	status := make(chan message, 32)
+	var group sync.WaitGroup
+	count := 0
 	for _, iface := range interfaces {
 		if name != "" && iface.Name != name || iface.Flags&net.FlagLoopback != 0 ||
 			iface.Flags&(net.FlagUp|net.FlagMulticast) != (net.FlagUp|net.FlagMulticast) {
@@ -317,31 +400,23 @@ func discover(ctx context.Context, name string) (<-chan announcement, func()) {
 			if err != nil || ip.To4() == nil {
 				continue
 			}
-			for _, isDNS := range []bool{true, false} {
-				if p := openProbe(&iface, ip, isDNS); p != nil {
-					probes = append(probes, p)
-				}
+			for _, kind := range []string{"mdns", "ssdp"} {
+				count++
+				group.Go(func() {
+					superviseProbe(child, iface.Name, kind, 2*time.Second, func() (*probe, error) {
+						return openProbe(&iface, ip, kind == "mdns")
+					}, out, status)
+				})
 			}
 			break
 		}
-		if len(probes) >= 32 {
+		if count >= 32 {
 			break
 		}
 	}
-	if len(probes) == 0 {
-		return nil, nil
-	}
-	child, cancel := context.WithCancel(ctx)
-	out := make(chan announcement, 32)
-	var group sync.WaitGroup
-	for _, p := range probes {
-		group.Go(func() { p.listen(child, out) })
-	}
-	return out, func() {
+	if count == 0 {
 		cancel()
-		for _, p := range probes {
-			p.conn.Close()
-		}
-		group.Wait()
+		return nil, nil, nil
 	}
+	return out, status, func() { cancel(); group.Wait() }
 }
