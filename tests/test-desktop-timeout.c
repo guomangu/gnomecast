@@ -5,7 +5,7 @@
 
 typedef struct {
   guint phases;
-  gboolean pairing, playing, failed, ended;
+  gboolean pairing, playing, failed, ended, legacy;
 } Probe;
 
 static void
@@ -33,7 +33,7 @@ state (NdFilePlayer *player, const char *name, const char *detail, Probe *p)
     }
   if (g_str_equal (name, "error"))
     {
-      g_assert_nonnull (strstr (detail, "No media request reached the local port"));
+      g_assert_nonnull (strstr (detail, p->legacy ? "requires authentication" : "No media request reached the local port"));
       p->failed = TRUE;
     }
   if (g_str_equal (name, "ended"))
@@ -58,7 +58,8 @@ run (gconstpointer data)
 {
   NdRoute route = { "airplay", (char *) data, "test0", "127.0.0.1:7000", "Test", FALSE };
   g_autoptr(NdFilePlayer) player = nd_file_player_new ();
-  Probe probe = { 0 };
+  Probe probe = { .legacy = g_str_equal (route.device, "legacy-auth") };
+  route.airplay1 = route.airplay1_hls = probe.legacy;
   int pair[2];
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), ==, 0);
   g_assert_cmpint (write (pair[0], "X", 1), ==, 1);
@@ -66,7 +67,7 @@ run (gconstpointer data)
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
   nd_file_player_start_desktop (player, &route, pair[1], 42);
 
-  if (!g_str_equal (route.device, "no-get"))
+  if (!probe.legacy && !g_str_equal (route.device, "no-get"))
     {
       pump (&probe.pairing, 3000);
       pump (NULL, ND_TEST_CONNECT_MS + 250);
@@ -110,5 +111,6 @@ main (int argc, char **argv)
   g_test_add_data_func ("/desktop/no-get", "no-get", run);
   g_test_add_data_func ("/desktop/pin-resume-timeout", "pin-stall", run);
   g_test_add_data_func ("/desktop/pin-success", "success", run);
+  g_test_add_data_func ("/desktop/legacy-auth", "legacy-auth", run);
   return g_test_run ();
 }

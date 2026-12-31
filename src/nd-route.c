@@ -171,7 +171,8 @@ nd_route_store_apply (NdRouteStore *self, const gchar *json)
       if (node && json_node_get_value_type (node) != G_TYPE_BOOLEAN)
         return FALSE;
       route->airplay1_hls = node && json_node_get_boolean (node);
-      if ((route->airplay1 || route->airplay1_hls) && !g_str_equal (route->protocol, "airplay"))
+      if ((route->airplay1 && (route->audio_only || !g_str_equal (route->protocol, "airplay"))) ||
+          (route->airplay1_hls && !route->airplay1))
         return FALSE;
     }
 

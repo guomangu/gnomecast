@@ -66,6 +66,10 @@ test_airplay1 (void)
   g_assert_true (nd_route_store_apply (store, live));
   g_assert_false (nd_route_store_apply (store, live));
   g_assert_false (nd_route_store_apply (store, invalid));
+  g_assert_false (nd_route_store_apply (store, FRAME ("changed", "airplay", "tv", "lo", "Salon",
+                                                       "false,\"airplay1_hls\":true")));
+  g_assert_false (nd_route_store_apply (store, FRAME ("changed", "airplay", "tv", "lo", "Salon",
+                                                       "true,\"airplay1\":true")));
   g_autoptr(NdRoute) selected = nd_route_copy (g_ptr_array_index (routes, 0));
   g_assert_true (selected->airplay1);
   g_assert_true (selected->airplay1_hls);
