@@ -58,6 +58,8 @@ wfd_server_create_client (GstRTSPServer *server)
   g_autoptr(GstRTSPThreadPool) thread_pool = NULL;
 
   client = wfd_client_new ();
+  if (g_object_get_data (G_OBJECT (server), "nd-software"))
+    g_object_set_data (G_OBJECT (client), "nd-software", GINT_TO_POINTER (1));
   if (g_object_get_data (G_OBJECT (server), "nd-economy"))
     g_object_set_data (G_OBJECT (client), "nd-economy", GINT_TO_POINTER (1));
   rtsp_client = GST_RTSP_CLIENT (client);
@@ -149,6 +151,8 @@ wfd_server_lookup_encoders (WfdServer *self,
                             GStrv     *missing_video,
                             GStrv     *missing_audio)
 {
+  g_object_set_data (G_OBJECT (self->factory), "nd-software",
+                     g_object_get_data (G_OBJECT (self), "nd-software"));
   return wfd_media_factory_lookup_encoders (self->factory,
                                             PROFILE_LAST,
                                             missing_video,

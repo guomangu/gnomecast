@@ -268,6 +268,51 @@ test_encoder_fallback (void)
   g_assert_cmpint (index, ==, -1);
 }
 
+static guint va_lookups, va_attempts, software_attempts;
+static WfdH264ProfileFlags expected_profile;
+
+static gboolean
+fake_present (WfdGstElement element)
+{
+  if (element == ELEMENT_VAH264 || element == ELEMENT_VAAPIH264)
+    va_lookups++;
+  return element != ELEMENT_AAC_FDK;
+}
+
+static gboolean
+fake_encode (WfdGstElement encoder, WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  g_assert_cmpint (profile, ==, expected_profile);
+  g_assert_cmpint (mode->width, ==, 1280);
+  if (encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264)
+    {
+      va_attempts++;
+      return FALSE;
+    }
+  software_attempts++;
+  return encoder == ELEMENT_X264;
+}
+
+static void
+test_software_policy (void)
+{
+  WfdResolution mode = { 1280, 720, 30, FALSE };
+  for (guint i = 0; i < 4; i++)
+    {
+      gboolean software = i & 1;
+      expected_profile = (i & 2) ? WFD_H264_PROFILE_HIGH : WFD_H264_PROFILE_BASE;
+      va_lookups = va_attempts = software_attempts = 0;
+      gint index = wfd_media_factory_choose_encoder (expected_profile, &mode, software,
+                                                     fake_present, fake_encode);
+      g_assert_cmpint (index, >=, 0);
+      g_assert_cmpstr (wfd_media_factory_encoder_name (index), ==, "x264enc");
+      g_assert_cmpint (wfd_media_factory_profiles[index].audio_encoder, ==, ELEMENT_AAC_AVENC);
+      g_assert_cmpuint (va_lookups, ==, software ? 0 : 1);
+      g_assert_cmpuint (va_attempts, ==, software ? 0 : 1);
+      g_assert_cmpuint (software_attempts, ==, 1);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -279,5 +324,6 @@ main (int argc, char **argv)
   g_test_add_func ("/wfd/economy", test_economy);
   g_test_add_func ("/wfd/multiple-codecs", test_multiple_codecs);
   g_test_add_func ("/wfd/encoder-fallback", test_encoder_fallback);
+  g_test_add_func ("/wfd/software-policy", test_software_policy);
   return g_test_run ();
 }

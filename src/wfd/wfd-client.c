@@ -101,6 +101,13 @@ wfd_client_check_requirements (GstRTSPClient *client, GstRTSPContext *ctx, gchar
   return res;
 }
 
+static WfdEncoderProbe
+client_probe (WfdClient *self)
+{
+  return g_object_get_data (G_OBJECT (self), "nd-software") ?
+    wfd_media_factory_probe_software : wfd_media_factory_probe_profile;
+}
+
 void
 wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags profile)
 {
@@ -110,11 +117,12 @@ wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags pro
   gint index;
   self->params->selected_resolution = wfd_video_codec_select_encoder (
     self->params->video_codecs, profile, g_object_get_data (G_OBJECT (self), "nd-economy") != NULL,
-    &self->params->selected_codec, wfd_media_factory_probe_profile, &index);
+    &self->params->selected_codec, client_probe (self), &index);
   if (!self->params->selected_resolution)
     return;
   g_object_set_data (G_OBJECT (self), "wfd-encoder-high",
                      GINT_TO_POINTER (self->params->selected_codec->profile == WFD_H264_PROFILE_HIGH));
+  g_object_set_data (G_OBJECT (self), "nd-encoder", (gpointer) wfd_media_factory_encoder_name (index));
   g_object_set_data (G_OBJECT (self), "wfd-encoder-index", GINT_TO_POINTER (index + 1));
   g_debug ("selected resolution %i, %i @%i", self->params->selected_resolution->width, self->params->selected_resolution->height, self->params->selected_resolution->refresh_rate);
 
@@ -517,8 +525,7 @@ wfd_client_pre_options_request (GstRTSPClient *client, GstRTSPContext *ctx)
               self->params->selected_resolution->height = 720;
             }
 
-          gint index = wfd_media_factory_probe_profile (WFD_H264_PROFILE_BASE,
-                                                        self->params->selected_resolution);
+          gint index = client_probe (self) (WFD_H264_PROFILE_BASE, self->params->selected_resolution);
           if (self->closed)
             return GST_RTSP_STS_SERVICE_UNAVAILABLE;
           if (index < 0)
@@ -527,6 +534,7 @@ wfd_client_pre_options_request (GstRTSPClient *client, GstRTSPContext *ctx)
               gst_rtsp_client_close (client);
               return GST_RTSP_STS_SERVICE_UNAVAILABLE;
             }
+          g_object_set_data (G_OBJECT (self), "nd-encoder", (gpointer) wfd_media_factory_encoder_name (index));
           g_object_set_data (G_OBJECT (self), "wfd-encoder-index", GINT_TO_POINTER (index + 1));
 
           /* Enable audio with AAC and 2 channels (48kHz), currently hardcoded in the media factory*/
