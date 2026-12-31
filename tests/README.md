@@ -85,6 +85,8 @@ Les scénarios de profils HD et économie de pipewire-live.py vérifient la déf
 
 Le récepteur synthétique wfd-receiver.py échange les messages M1 à M5 avec la mire puis reçoit le MPEG-TS sur la boucle locale du conteneur. Les tests wfd-pattern injectent des échecs de sonde et vérifient les limites des tentatives, les doublons et les annonces High seules.
 
+Les tests P2P remplacent les interfaces système par des noms synthétiques et simulent les propriétés de NetworkManager. Vérifier notamment le rejet d’un ancien groupe, la sélection d’un nouveau groupe unique, le cas ambigu et la priorité donnée au nom confirmé.
+
 Le test p2p-profile inspecte les objets libnm sans activer le réseau. Il vérifie la portée par cible, les bornes CIDR privées et le retour à la configuration automatique. Le scénario IPv4 de check-p2p-ui.sh utilise la mire et un dialogue GTK sous Xvfb.
 
 `python3 tests/test-audit-p2p.py` valide le résumé anonyme des phases NetworkManager.

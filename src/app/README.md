@@ -34,6 +34,8 @@ Si une fenêtre devient noire après un changement de bureau GNOME, l’activer 
 
 Pour un média sélectionné hors lecture, le bouton Sous-titres propose les pistes intégrées détectées et les fichiers locaux SRT, VTT, ASS ou SSA. Le décalage va de −600 000 à +600 000 ms. « Incruster » autorise le réencodage pour cet élément de la file. « Désactiver » efface le choix et le décalage. Une modification de la file pendant le réglage invalide la demande.
 
+Les diagnostics Miracast séparent le groupe observé (`p2p-group`) du motif nftables (`p2p-pattern`). Les libellés sont sélectionnables pendant la connexion et la diffusion. Le compte rendu conserve les valeurs de la tentative interrompue.
+
 La configuration IPv4 avancée se fait après sélection du récepteur Wi-Fi Direct et avant le démarrage de la source. La saisie reste liée à la cible sélectionnée et ne constitue pas une préférence globale. Ne jamais recopier l’adresse dans les diagnostics ni dans les journaux.
 
 Pour Wi-Fi Direct, nd-window suspend la découverte avant activation et la rétablit après erreur ou arrêt. La propriété `p2p-phase` décrit l’attente en cours et `p2p-error` la cause en cas d’échec. Sur Fire TV, laisser ouvert le mode de duplication d’écran. Après vérification de la zone, la recherche et l’association disposent de 75 s. La configuration IP dispose ensuite de 60 s et le démarrage RTSP de 15 s dès activation. Une expiration locale est distincte d’une raison SUPPLICANT_TIMEOUT signalée par NetworkManager ou d’un échec DHCP. Les notifications répétées ne prolongent pas ces délais. Les diagnostics différencient le contrôle du pare-feu, la connexion au pair et le démarrage du flux. Vérifier avec `meson test -C build p2p-client-event firewalld desktop-timeout`.

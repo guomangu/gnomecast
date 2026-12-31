@@ -43,6 +43,8 @@ Le choix de cadrage d’une fenêtre est transmis une seule fois au transport. L
 
 nd-wfd-p2p-provider sérialise les recherches et ne les renouvelle que si la découverte est demandée et le périphérique déconnecté. Le [profil NetworkManager](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html) est privé, volatil, lié au client D-Bus et sans reconnexion automatique. Le serveur RTSP attend que la connexion et le périphérique soient actifs, puis écoute seulement sur l’IPv4 du lien. Les routes par défaut ne sont pas modifiées.
 
+Dans nd-p2p-interface.h, le motif nftables dérive du nom validé de la carte. nd-wfd-p2p-sink distingue ce motif du groupe observé. Il prend un instantané des interfaces avant activation, préfère le groupe identifié par NetworkManager et ne retient comme solution de secours qu’un nouveau groupe unique de la même carte.
+
 Le profil Wi-Fi Direct reste automatique par défaut. Dans nd-wfd-p2p-sink, le mode IPv4 manuel accepte une adresse hôte et un préfixe explicite au sein d’un seul bloc RFC 1918. Le profil temporaire ne propose ni passerelle, ni DNS, ni route par défaut, ni nom d’interface imposé. NetworkManager conserve la gestion du groupe.
 
 Après la lecture de zone, GTK laisse jusqu’à 75 s pour la recherche et la négociation Wi-Fi Direct, puis 60 s pour la configuration IP. Ces limites locales ne modifient aucun réglage NetworkManager. L’activation avec IPv4 ouvre un délai distinct de 15 s pour RTSP. Le récepteur publie `p2p-error` uniquement en état d’échec. GTK distingue une lecture lente ou refusée, une zone absente, la disparition du pair, l’activation du lien et l’écoute RTSP. Le test `p2p-client-event` vérifie que cette indication disparaît à l’arrêt.

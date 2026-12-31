@@ -34,6 +34,13 @@ Les limites de Gnomecast sont de 75 s pour trouver le pair et négocier, 60 s po
 
 Après un échec, sélectionnez le compte rendu **Miracast** qui reste visible au retour à la liste. Copiez-le avant le prochain essai. Si la dernière étape est **Appairage Wi-Fi Direct**, le lien radio reste à établir. Changer de qualité vidéo ne corrige pas cette étape. Si la dernière étape mentionne RTSP, la connexion réseau a progressé jusqu’au démarrage du lecteur.
 
+**Interface du groupe Wi-Fi Direct.** Pendant la connexion ou la diffusion, sélectionnez le texte dans les détails Miracast pour le copier. Après un échec, le compte rendu garde ces informations jusqu’au prochain essai.
+
+- Le **groupe Wi-Fi Direct** désigne l’interface observée pendant la tentative. Par exemple, `p2p-wlo1-3` peut devenir `p2p-wlo1-4` la fois suivante. Si le nom reste indéterminé ou ambigu, aucune interface précise n’a pu être attribuée. Le périphérique de contrôle `p2p-dev-wlo1` ne transporte pas le flux.
+- Le **motif nftables** désigne les groupes possibles sur cette carte. Par exemple, `p2p-wlo1-*` couvre tous les groupes de `wlo1`, y compris ceux d’autres récepteurs. Il reste le même quand le numéro change. Sa présence ne confirme ni la création d’un groupe ni le démarrage du flux.
+
+NetworkManager et le service Wi-Fi déterminent le nom. Gnomecast ne renomme aucune interface et ne crée aucune règle. Voir [la portée du motif nftables](audit-fire-tv.md#filtrage-nftables-avant-la-file-opensnitch).
+
 **IPv4 fixe pour Miracast.** Laissez la configuration automatique si vous ne connaissez pas le sous-réseau du groupe Wi-Fi Direct. Une adresse fixe intervient après l’appairage et ne corrige pas une négociation radio bloquée.
 
 Pour le Bureau ou les Fichiers, activez le réglage avancé IPv4 avant de sélectionner le récepteur Wi-Fi Direct. Saisissez l’adresse du **PC** au format `adresse/préfixe`. Elle doit être libre et appartenir au même sous-réseau que le récepteur. Gnomecast accepte les sous-réseaux inclus dans `10.0.0.0/8`, `172.16.0.0/12` ou `192.168.0.0/16`, jusqu’à /30. Les adresses de réseau et de diffusion sont exclues.

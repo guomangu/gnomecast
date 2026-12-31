@@ -110,4 +110,4 @@ Pour vérifier le choix d’accélération dans la bulle PipeWire, combiner `dln
 
 `python3 scripts/audit-p2p.py --since "15 min ago"` lit uniquement les transitions NetworkManager du démarrage courant. Les résultats regroupent tous les clients P2P du poste, sans adresse ni nom. La durée part de prepare et peut différer de quelques millisecondes du temps de configuration. Une fin absente ne confirme pas que le lien reste actif. Un arrêt user-requested peut venir de l’application. Voir [l’audit Fire TV](../docs/audit-fire-tv.md).
 
-`scripts/check-p2p-ui.sh` couvre également la saisie IPv4 manuelle et le retour au mode automatique sur récepteur simulé.
+`scripts/check-p2p-ui.sh` couvre également la saisie IPv4 manuelle et le retour au mode automatique sur récepteur simulé. Il contrôle la distinction entre nom de groupe et motif nftables dans le diagnostic GTK.
