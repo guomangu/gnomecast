@@ -52,8 +52,7 @@ click 310 423
 capture playing
 click 126 155
 capture stopped
-printf %s
- hello discover hello start pair_reply stop | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply stop | diff - /out/actions
 click 135 465
 capture restarted
 click 130 291
