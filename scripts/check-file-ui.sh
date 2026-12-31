@@ -14,6 +14,7 @@ podman run --rm -i --network none --security-opt label=disable \
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
+timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
 : > /out/actions
 : > /tmp/fixture.mp4
 dbus-run-session -- bash -es <<'ACTIONS'
@@ -36,7 +37,7 @@ xdotool key Return
 sleep 0.6
 capture file
 kill -0 "$app"
-click 140 420
+click 140 465
 capture pair
 xdotool type --delay 50 1234
 capture typed
@@ -44,9 +45,9 @@ click 310 423
 capture playing
 click 84 155
 capture stopped
-click 135 418
+click 135 465
 capture restarted
-click 130 248
+click 130 291
 capture forgotten
 printf '%s\n' hello discover hello start pair_reply stop start forget | diff - /out/actions
 xdotool mousemove --window "$window" 451 26 click 1
