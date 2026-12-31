@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/net/netutil"
+)
+
+var liveSegment = regexp.MustCompile(`^segment_[0-9]{3,18}\.ts$`)
+
+// The directory is private to one HLS session. Serve only the filenames that
+// its muxer produces, never an index, staging file or redirected path.
+func liveHandler(prefix, peer string, stream io.Reader, dir string, report func(error)) http.HandlerFunc {
+	var claimed atomic.Bool
+	return func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		name, match := strings.CutPrefix(r.URL.EscapedPath(), prefix)
+		if err != nil || host != peer || !match || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if stream != nil {
+			if name != "live.ts" {
+				http.NotFound(w, r)
+				return
+			}
+			// A TS pipe is not seekable. Ignore Range and never claim a length.
+			w.Header().Set("Content-Type", "video/mp2t")
+			w.Header().Set("Accept-Ranges", "none")
+			w.Header().Set("transferMode.dlna.org", "Streaming")
+			w.Header().Set("contentFeatures.dlna.org", "DLNA.ORG_OP=00;DLNA.ORG_CI=1")
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if requested := r.Header.Get("Range"); requested != "" && requested != "bytes=0-" {
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			if !claimed.CompareAndSwap(false, true) {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				report(err)
+				return
+			}
+			_, err = io.Copy(mediaWriter{w}, stream)
+			if err == nil {
+				err = io.EOF
+			}
+			report(err)
+			return
+		}
+		if name != "playlist.m3u8" && !liveSegment.MatchString(name) {
+			http.NotFound(w, r)
+			return
+		}
+		path := filepath.Join(dir, name)
+		st, err := os.Lstat(path)
+		if err != nil || !st.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		current, err := f.Stat()
+		if err != nil || !os.SameFile(st, current) {
+			http.NotFound(w, r)
+			return
+		}
+		if name == "playlist.m3u8" {
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		} else {
+			w.Header().Set("Content-Type", "video/mp2t")
+		}
+		http.ServeContent(mediaWriter{w}, r, name, st.ModTime(), f)
+	}
+}
+
+func liveAddress(addr string) bool {
+	ip, err := netip.ParseAddr(addr)
+	return err == nil && ip.Is4() && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || addr == "127.0.0.1")
+}
+
+// The caller validates the selected network with sourceAddress first and
+// owns the underlying screencast session, including the TS reader.
+func serveLive(ctx context.Context, local, peer string, stream io.ReadCloser, dir string) (string, func(), <-chan error, error) {
+	if !liveAddress(local) || !liveAddress(peer) || (local == "127.0.0.1") != (peer == "127.0.0.1") || (stream == nil) == (dir == "") {
+		return "", nil, nil, errRoute
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, nil, err
+	}
+	var token [24]byte
+	rand.Read(token[:])
+	prefix := "/" + hex.EncodeToString(token[:]) + "/"
+	name := "playlist.m3u8"
+	if stream != nil {
+		name = "live.ts"
+	}
+	ln, err := net.Listen("tcp4", net.JoinHostPort(local, "0"))
+	if err != nil {
+		return "", nil, nil, err
+	}
+	done := make(chan error, 1)
+	report := func(err error) {
+		select {
+		case done <- err:
+		default:
+		}
+	}
+	server := &http.Server{Handler: liveHandler(prefix, peer, stream, dir, report), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	var once sync.Once
+	closeServer := func() { once.Do(func() { _ = server.Close(); _ = ln.Close() }) }
+	unregister := context.AfterFunc(ctx, closeServer)
+	go func() {
+		if err := server.Serve(netutil.LimitListener(ln, 8)); err != http.ErrServerClosed {
+			report(err)
+		}
+	}()
+	return "http://" + ln.Addr().String() + prefix + name, func() { unregister(); closeServer() }, done, nil
+}
