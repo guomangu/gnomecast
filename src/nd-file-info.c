@@ -1,0 +1,157 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "nd-file-info.h"
+#include <gst/pbutils/pbutils.h>
+
+struct _NdFileInfo
+{
+  GObject parent_instance;
+  gchar *uri;
+  gchar *audio_id;
+  gchar *video_id;
+  gboolean image;
+};
+
+G_DEFINE_TYPE (NdFileInfo, nd_file_info, G_TYPE_OBJECT)
+
+static void
+nd_file_info_finalize (GObject *object)
+{
+  NdFileInfo *self = ND_FILE_INFO (object);
+
+  g_free (self->uri);
+  g_free (self->audio_id);
+  g_free (self->video_id);
+  G_OBJECT_CLASS (nd_file_info_parent_class)->finalize (object);
+}
+
+static void
+nd_file_info_class_init (NdFileInfoClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = nd_file_info_finalize;
+}
+
+static void
+nd_file_info_init (NdFileInfo *self G_GNUC_UNUSED)
+{
+}
+
+const char *
+nd_file_info_get_uri (NdFileInfo *self)
+{
+  return self->uri;
+}
+
+const char *
+nd_file_info_get_audio_id (NdFileInfo *self)
+{
+  return self->audio_id;
+}
+
+const char *
+nd_file_info_get_video_id (NdFileInfo *self)
+{
+  return self->video_id;
+}
+
+gboolean
+nd_file_info_is_image (NdFileInfo *self)
+{
+  return self->image;
+}
+
+static void
+select_streams (NdFileInfo *self, GstDiscovererInfo *info)
+{
+  GList *streams = gst_discoverer_info_get_stream_list (info);
+
+  for (GList *item = streams; item; item = item->next)
+    {
+      GstDiscovererStreamInfo *stream = item->data;
+      const gchar *id = gst_discoverer_stream_info_get_stream_id (stream);
+
+      if (!id || !*id)
+        continue;
+      if (GST_IS_DISCOVERER_AUDIO_INFO (stream) && !self->audio_id)
+        self->audio_id = g_strdup (id);
+      if (GST_IS_DISCOVERER_VIDEO_INFO (stream) && (!self->video_id || self->image))
+        {
+          gboolean image = gst_discoverer_video_info_is_image (GST_DISCOVERER_VIDEO_INFO (stream));
+          if (image && self->image)
+            continue;
+          g_free (self->video_id);
+          self->video_id = g_strdup (id);
+          self->image = image;
+        }
+    }
+  gst_discoverer_stream_info_list_free (streams);
+  /* An attached album cover must not turn an audio track into a slide. */
+  if (self->audio_id && self->image)
+    {
+      g_clear_pointer (&self->video_id, g_free);
+      self->image = FALSE;
+    }
+}
+
+/* Keep probing and teardown off the GTK thread. Cancellation returns to
+ * the caller immediately, while a running probe has its own timeout. */
+static void
+discover_worker (GTask        *task,
+                 gpointer      file,
+                 gpointer      data G_GNUC_UNUSED,
+                 GCancellable *cancellable G_GNUC_UNUSED)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (NdFileInfo) result = g_object_new (ND_TYPE_FILE_INFO, NULL);
+  g_autoptr (GstDiscoverer) probe = NULL;
+  g_autoptr (GstDiscovererInfo) info = NULL;
+
+  if (g_task_return_error_if_cancelled (task))
+    return;
+  result->uri = g_file_get_uri (file);
+  probe = gst_discoverer_new (8 * GST_SECOND, &error);
+  if (probe)
+    info = gst_discoverer_discover_uri (probe, result->uri, &error);
+  if (g_task_return_error_if_cancelled (task))
+    return;
+  if (error)
+    {
+      g_task_return_error (task, g_steal_pointer (&error));
+      return;
+    }
+  if (!info || gst_discoverer_info_get_result (info) != GST_DISCOVERER_OK)
+    {
+      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                               "Media discovery failed");
+      return;
+    }
+  select_streams (result, info);
+  if (!result->audio_id && !result->video_id)
+    {
+      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                               "No selectable audio or video track");
+      return;
+    }
+  g_task_return_pointer (task, g_steal_pointer (&result), g_object_unref);
+}
+
+void
+nd_file_info_discover_async (GFile               *file,
+                             GCancellable        *cancellable,
+                             GAsyncReadyCallback  callback,
+                             gpointer             user_data)
+{
+  g_autoptr (GTask) task = NULL;
+
+  g_return_if_fail (G_IS_FILE (file));
+  task = g_task_new (file, cancellable, callback, user_data);
+  g_task_set_source_tag (task, nd_file_info_discover_async);
+  g_task_set_return_on_cancel (task, TRUE);
+  g_task_run_in_thread (task, discover_worker);
+}
+
+NdFileInfo *
+nd_file_info_discover_finish (GAsyncResult *result, GError **error)
+{
+  g_return_val_if_fail (g_async_result_is_tagged (result, nd_file_info_discover_async), NULL);
+  return g_task_propagate_pointer (G_TASK (result), error);
+}

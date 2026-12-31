@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "nd-file-info.h"
+#include <gst/gst.h>
+
+typedef struct
+{
+  const char *name;
+  gboolean audio, video, image, invalid;
+} Sample;
+
+static const Sample samples[] = {
+  { "deux pistes.mkv", TRUE, TRUE, FALSE, FALSE },
+  { "mire été.mp4", TRUE, TRUE, FALSE, FALSE },
+  { "mire.jpg", FALSE, TRUE, TRUE, FALSE },
+  { "mire.png", FALSE, TRUE, TRUE, FALSE },
+  { "muet.mp4", FALSE, TRUE, FALSE, FALSE },
+  { "test.flac", TRUE, FALSE, FALSE, FALSE },
+  { "test.webm", TRUE, TRUE, FALSE, FALSE },
+  { "tronqué.webm", FALSE, FALSE, FALSE, TRUE },
+  { "inexistant.mp4", FALSE, FALSE, FALSE, TRUE },
+};
+
+static void
+completed (GObject *source G_GNUC_UNUSED, GAsyncResult *result, gpointer data)
+{
+  GAsyncResult **out = data;
+  *out = g_object_ref (result);
+}
+
+static void
+check_sample (gconstpointer data)
+{
+  const Sample *sample = data;
+  const char *dir = g_getenv ("GND_MEDIA_FIXTURES");
+  g_autoptr (GFile) file = NULL;
+  g_autoptr (GAsyncResult) result = NULL;
+  g_autoptr (NdFileInfo) info = NULL;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GCancellable) cancel = g_cancellable_new ();
+
+  if (sample && !dir)
+    {
+      g_test_skip ("Set GND_MEDIA_FIXTURES to the synthetic media directory");
+      return;
+    }
+  file = sample ? g_file_new_build_filename (dir, sample->name, NULL)
+                : g_file_new_for_path ("/nonexistent");
+  if (!sample)
+    g_cancellable_cancel (cancel);
+  nd_file_info_discover_async (file, cancel, completed, &result);
+  while (!result)
+    g_main_context_iteration (NULL, TRUE);
+  info = nd_file_info_discover_finish (result, &error);
+  if (!sample)
+    {
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+      return;
+    }
+  if (sample->invalid)
+    {
+      g_assert_nonnull (error);
+      g_assert_null (info);
+      return;
+    }
+  g_assert_no_error (error);
+  g_autofree gchar *uri = g_file_get_uri (file);
+  g_assert_cmpstr (nd_file_info_get_uri (info), ==, uri);
+  g_assert_cmpint (!!nd_file_info_get_audio_id (info), ==, sample->audio);
+  g_assert_cmpint (!!nd_file_info_get_video_id (info), ==, sample->video);
+  g_assert_cmpint (nd_file_info_is_image (info), ==, sample->image);
+}
+
+int
+main (int argc, char **argv)
+{
+  gst_init (&argc, &argv);
+  g_test_init (&argc, &argv, NULL);
+  g_test_add_data_func ("/file-info/cancel", NULL, check_sample);
+  for (guint i = 0; i < G_N_ELEMENTS (samples); i++)
+    {
+      g_autofree gchar *name = g_strdup_printf ("/file-info/%u", i);
+      g_test_add_data_func (name, &samples[i], check_sample);
+    }
+  return g_test_run ();
+}
