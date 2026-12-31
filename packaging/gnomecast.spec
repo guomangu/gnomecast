@@ -52,7 +52,7 @@ done
 
 %files
 %license COPYING go-licenses
-%doc REVISION packaging/README.md
+%doc REVISION README.md
 %{_bindir}/gnomecast
 %{_libexecdir}/gnomecast/
 %{_datadir}/applications/org.gnomecast.Preview.desktop
