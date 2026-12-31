@@ -21,7 +21,7 @@ def receive(expected):
     start = stream.readline(4096)
     if not start:
         raise EOFError
-    assert start.startswith(expected.encode()), start.split()[:1]
+    assert start.startswith(expected.encode()), start.split()[:2]
     headers = {}
     while (line := stream.readline(4096)) != b"\r\n":
         key, value = line.decode().split(":", 1)
@@ -46,7 +46,7 @@ request("OPTIONS", "*", 1, "Require: org.wfa.wfd1.0\r\n")
 headers, _ = receive("GET_PARAMETER")
 reply(headers, f"wfd_video_formats: 28 00 {profile} 02 {video_mask} 00000000 00000000 00 0000 0000 00 none none\r\n"
                "wfd_audio_codecs: AAC 00000001 00\r\n"
-               "wfd_client_rtp_ports: RTP/AVP/UDP;unicast 16384 0 mode=play\r\n")
+               "wfd_client_rtp_ports: RTP/AVP/UDP;unicast 16384 16385 mode=play\r\n")
 try:
     headers, params = receive("SET_PARAMETER")
 except EOFError:
@@ -69,4 +69,4 @@ with open("/out/pattern.ts", "wb") as dest:
         packet = rtp.recv(65535)
         assert packet[0] == 0x80 and packet[12] == 0x47
         dest.write(packet[12:])
-request("TEARDOWN", uri, 4, session)
+request("TEARDOWN", uri.rsplit("/", 1)[0], 4, session)
