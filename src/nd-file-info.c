@@ -98,7 +98,7 @@ static void
 discover_worker (GTask        *task,
                  gpointer      file,
                  gpointer      data G_GNUC_UNUSED,
-                 GCancellable *cancellable G_GNUC_UNUSED)
+                 GCancellable *cancellable)
 {
   g_autoptr (GError) error = NULL;
   g_autoptr (NdFileInfo) result = g_object_new (ND_TYPE_FILE_INFO, NULL);
@@ -107,6 +107,13 @@ discover_worker (GTask        *task,
 
   if (g_task_return_error_if_cancelled (task))
     return;
+  if (!g_file_is_native (file) ||
+      g_file_query_file_type (file, G_FILE_QUERY_INFO_NONE, cancellable) != G_FILE_TYPE_REGULAR)
+    {
+      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                               "A regular local media file is required");
+      return;
+    }
   result->uri = g_file_get_uri (file);
   probe = gst_discoverer_new (8 * GST_SECOND, &error);
   if (probe)

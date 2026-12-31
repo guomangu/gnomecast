@@ -70,12 +70,29 @@ check_sample (gconstpointer data)
   g_assert_cmpint (nd_file_info_is_image (info), ==, sample->image);
 }
 
+static void
+reject_nonlocal (gconstpointer uri)
+{
+  g_autoptr (GFile) file = g_file_new_for_uri (uri);
+  g_autoptr (GAsyncResult) result = NULL;
+  g_autoptr (GError) error = NULL;
+
+  nd_file_info_discover_async (file, NULL, completed, &result);
+  while (!result)
+    g_main_context_iteration (NULL, TRUE);
+  g_assert_null (nd_file_info_discover_finish (result, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+}
+
 int
 main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   g_test_init (&argc, &argv, NULL);
   g_test_add_data_func ("/file-info/cancel", NULL, check_sample);
+  g_test_add_data_func ("/file-info/remote", "https://invalid.invalid/a", reject_nonlocal);
+  g_test_add_data_func ("/file-info/device", "file:///dev/null", reject_nonlocal);
+  g_test_add_data_func ("/file-info/folder", "file:///", reject_nonlocal);
   for (guint i = 0; i < G_N_ELEMENTS (samples); i++)
     {
       g_autofree gchar *name = g_strdup_printf ("/file-info/%u", i);

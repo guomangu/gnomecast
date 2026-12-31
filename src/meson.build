@@ -141,6 +141,7 @@ gnome_nd_stream_deps += gnome_nd_common_deps
 # App sources and dependencies
 gnome_nd_app_sources = [
   'app/nd-file-player.c',
+  'nd-file-info.c',
   'nd-route.c',
   'nd-go-client.c',
   'nd-source-spec.c',
@@ -236,3 +237,9 @@ test('route', executable('test-route',
   dependencies: gnome_nd_common_deps,
   link_with: [wfd_server, cc_cast_channel],
   build_by_default: false))
+
+test('file-info', executable('test-file-info',
+  '../tests/test-file-info.c', 'nd-file-info.c',
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  build_by_default: false), timeout: 90)
