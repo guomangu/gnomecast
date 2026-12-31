@@ -1,0 +1,8 @@
+# import config
+packagefile internal/abi=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b005/_pkg_.a
+packagefile internal/asan=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b029/_pkg_.a
+packagefile internal/goarch=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b006/_pkg_.a
+packagefile internal/msan=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b030/_pkg_.a
+packagefile internal/race=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b031/_pkg_.a
+packagefile internal/runtime/math=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b032/_pkg_.a
+packagefile internal/runtime/sys=/home/gamo/Images/ecotonomica-main/workspace/.worktrees/gnomecast/worker_backend/engine/cmd/gnd-go2tv/tmp1j2w1m9u/go-build683876365/b027/_pkg_.a

@@ -159,6 +159,9 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 	}
 
 	mediaType := mime.TypeByExtension(filepath.Ext(filename))
+	if filepath.Ext(filename) == ".m4a" {
+		mediaType = "audio/mp4"
+	}
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}

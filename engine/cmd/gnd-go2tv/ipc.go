@@ -29,6 +29,7 @@ type sourceSpec struct {
 	Kind, Path string
 	Node       uint32
 	Audio      *bool
+	AudioTrack int  `json:"audio_track,omitempty"`
 	Fill       bool `json:"fill,omitempty"`
 }
 
@@ -37,10 +38,15 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 	type plain sourceSpec
 	var wire struct {
 		plain
-		Fill json.RawMessage `json:"fill"`
+		AudioTrack json.RawMessage `json:"audio_track"`
+		Fill       json.RawMessage `json:"fill"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
+	}
+	if wire.AudioTrack != nil && (wire.Kind != "file" || string(wire.AudioTrack) == "null" ||
+		json.Unmarshal(wire.AudioTrack, &wire.plain.AudioTrack) != nil || wire.plain.AudioTrack < 0 || wire.plain.AudioTrack > 64) {
+		return errors.New("audio_track requires a file and an integer from 0 to 64")
 	}
 	if wire.Fill != nil {
 		if wire.Kind != "desktop" || (string(wire.Fill) != "true" && string(wire.Fill) != "false") {
@@ -247,6 +253,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					failureCode = "HTTP_UNREACHABLE"
 				case errors.Is(err, errCapture):
 					failureCode = "CAPTURE_FAILED"
+				case errors.Is(err, errAudioTrack):
+					failureCode = "AUDIO_TRACK_UNAVAILABLE"
 				case errors.Is(err, errAdapt):
 					failureCode = "TRANSCODER_FAILED"
 				case errors.Is(err, errRoute):
@@ -371,7 +379,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				session, stop = context.WithCancel(ctx)
 				done = make(chan error, 1)
 				playing = make(chan struct{})
-				if !desktop && r.Route.Protocol != "dlna" && !r.Route.AudioOnly {
+				if !desktop && (r.Source.AudioTrack > 0 || (r.Route.Protocol != "dlna" && !r.Route.AudioOnly)) {
 					preparing = make(chan bool)
 				}
 				if desktop {

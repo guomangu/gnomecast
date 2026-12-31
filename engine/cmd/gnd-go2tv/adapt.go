@@ -100,17 +100,26 @@ func inspectFile(ctx context.Context, file *os.File) (mediaInfo, error) {
 	return result, nil
 }
 
+var errAudioTrack = errors.New("audio track unavailable")
+
 // Direct MP4/MP3 when compatible. Otherwise preserve each compatible track
 // independently and use a finite, private seekable MP4 for the receiver.
-func conversion(info mediaInfo, ext string) (args []string, suffix string) {
+func conversion(info mediaInfo, ext string, track int, audioOnly bool) (args []string, suffix string) {
 	var v, a trackInfo
+	ordinal := 0
 	for _, s := range info.Streams {
-		if s.Kind == "video" && s.Disposition.Art == 0 && v.Codec == "" {
+		if !audioOnly && s.Kind == "video" && s.Disposition.Art == 0 && v.Codec == "" {
 			v = s
 		}
-		if s.Kind == "audio" && a.Codec == "" {
-			a = s
+		if s.Kind == "audio" {
+			ordinal++
+			if ordinal == max(track, 1) {
+				a = s
+			}
 		}
+	}
+	if track > 0 && (a.Codec == "" || a.Codec == "unknown") {
+		return nil, ""
 	}
 	still := strings.HasSuffix(info.Format.Name, "_pipe")
 	videoOK := v.Codec == "h264" && v.Pixel == "yuv420p" && v.Level <= 42 && v.Width <= 1920 && v.Height <= 1080
@@ -118,10 +127,15 @@ func conversion(info mediaInfo, ext string) (args []string, suffix string) {
 	if v.Codec == "" && a.Codec == "" {
 		return nil, ""
 	}
-	if v.Codec == "" && a.Codec == "mp3" && ext == ".mp3" {
-		return nil, ""
+	if v.Codec == "" && a.Codec == "mp3" {
+		if track > 0 {
+			return []string{"-map", "0:a:" + strconv.Itoa(track-1), "-c:a", "copy"}, ".mp3"
+		}
+		if ext == ".mp3" {
+			return nil, ""
+		}
 	}
-	if (ext == ".mp4" || ext == ".m4a" || ext == ".m4v") && (videoOK || v.Codec == "") && (audioOK || a.Codec == "") {
+	if track == 0 && (ext == ".mp4" || ext == ".m4a" || ext == ".m4v") && (videoOK || v.Codec == "") && (audioOK || a.Codec == "") {
 		return nil, ""
 	}
 	suffix = ".mp4"
@@ -140,7 +154,7 @@ func conversion(info mediaInfo, ext string) (args []string, suffix string) {
 		suffix = ".m4a"
 	}
 	if a.Codec != "" {
-		args = append(args, "-map", "0:a:0")
+		args = append(args, "-map", "0:a:"+strconv.Itoa(max(track, 1)-1))
 		if audioOK {
 			args = append(args, "-c:a", "copy")
 		} else {
@@ -151,12 +165,21 @@ func conversion(info mediaInfo, ext string) (args []string, suffix string) {
 }
 
 func prepareFile(ctx context.Context, r request) (string, func(), error) {
+	path, cleanup, err := prepareMedia(ctx, r)
+	if err != nil && r.Source.AudioTrack != 0 && ctx.Err() == nil {
+		err = errors.Join(errAudioTrack, err)
+	}
+	return path, cleanup, err
+}
+
+func prepareMedia(ctx context.Context, r request) (string, func(), error) {
+	track := r.Source.AudioTrack
 	path := r.Source.Path
 	noop := func() {}
 	if ctx.Err() != nil {
 		return "", noop, ctx.Err()
 	}
-	if r.Route.Protocol == "dlna" || r.Route.AudioOnly {
+	if track == 0 && (r.Route.Protocol == "dlna" || r.Route.AudioOnly) {
 		return path, noop, nil
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -172,13 +195,16 @@ func prepareFile(ctx context.Context, r request) (string, func(), error) {
 	info, err := inspectFile(ctx, f)
 	if err != nil {
 		// Missing ffprobe must not disable direct playback of common files.
-		if errors.Is(err, exec.ErrNotFound) && (ext == ".mp4" || ext == ".m4a" || ext == ".mp3") {
+		if track == 0 && errors.Is(err, exec.ErrNotFound) && (ext == ".mp4" || ext == ".m4a" || ext == ".mp3") {
 			return path, noop, nil
 		}
 		return "", noop, err
 	}
-	args, suffix := conversion(info, ext)
+	args, suffix := conversion(info, ext, track, r.Route.AudioOnly)
 	if len(args) == 0 {
+		if track != 0 {
+			return "", noop, errAudioTrack
+		}
 		if len(info.Streams) == 0 {
 			return "", noop, errors.New("empty media")
 		}
@@ -218,7 +244,13 @@ func prepareFile(ctx context.Context, r request) (string, func(), error) {
 		break
 	}
 	flags = append(flags, args...)
-	flags = append(flags, "-fs", strconv.FormatUint(limit, 10), "-movflags", "+faststart", dest)
+	if track != 0 {
+		flags = append(flags, "-abort_on", "empty_output_stream", "-xerror")
+	}
+	if suffix != ".mp3" {
+		flags = append(flags, "-movflags", "+faststart")
+	}
+	flags = append(flags, "-fs", strconv.FormatUint(limit, 10), dest)
 	cmd := exec.CommandContext(ctx, "ffmpeg", flags...)
 	cmd.ExtraFiles = []*os.File{f}
 	if runMediaTool(ctx, cmd) != nil {
