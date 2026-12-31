@@ -81,3 +81,5 @@ Les contrôles GTK, RTSP et check-revision.sh acceptent GNOMECAST_TEST_IMAGE pou
 Pour la qualification multimédia de la matrice, monter le dossier synthétique en lecture seule et définir GND_MEDIA_FIXTURES dans le conteneur. Les huit configurations utilisent les fixtures. La première avec moteur vérifie aussi les pistes audio reçues et les sous-titres chronométrés sur la boucle locale. Sans cette variable, la matrice ne prouve pas le décodage de ces médias.
 
 Le mode cast de check-pipewire.sh utilise Python protobuf et la commande openssl dans le bac à sable. Le certificat local éphémère reste dans le tmpfs.
+
+Pour qualifier la mire du binaire installé ou extrait du RPM, fournir le chemin absolu en second argument de check-rtsp.sh, après la révision. Le script attend le port RTSP en boucle locale. Il ne négocie pas le Wi-Fi Direct.
