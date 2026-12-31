@@ -2,6 +2,7 @@
 #include "nd-go-client.h"
 #include <glib/gstdio.h>
 #include <unistd.h>
+#include <json-glib/json-glib.h>
 
 #define STATUS "{\"v\":1,\"id\":\"2\",\"op\":\"status\"}"
 
@@ -48,7 +49,13 @@ static void
 message_cb (NdGoClient *client, const char *json, Scenario *s)
 {
   s->messages++;
-  g_assert_cmpstr (json, ==, "{\"v\":1,\"reply\":\"2\",\"ok\":true}");
+  g_autoptr(JsonParser) parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, json, -1, NULL));
+  JsonObject *obj = json_node_get_object (json_parser_get_root (parser));
+  g_assert_cmpstr (json_object_get_string_member (obj, "reply"), ==, "2");
+  g_assert_true (json_object_get_boolean_member (obj, "ok"));
+  if (g_str_equal (s->mode, "real"))
+    g_assert_cmpstr (json_object_get_string_member (obj, "state"), ==, "idle");
   nd_go_client_stop (client);
   nd_go_client_stop (client);
 }
@@ -76,11 +83,13 @@ run_case (gconstpointer data)
   g_autofree char *dir = g_dir_make_tmp ("gnd-test-XXXXXX", NULL);
   g_assert_nonnull (dir);
   g_autofree char *path = g_build_filename (dir, mode, NULL);
-  g_assert_cmpint (symlink (helper, path), ==, 0);
+  if (!g_str_equal (mode, "missing"))
+    g_assert_cmpint (symlink (helper, path), ==, 0);
   g_autoptr(NdGoClient) client = nd_go_client_new (path);
   g_autoptr(GCancellable) cancel = g_cancellable_new ();
   Scenario s = { .mode = mode, .cancel = cancel };
-  gboolean success = g_str_equal (mode, "exchange") || g_str_equal (mode, "cancel") ||
+  gboolean exchange = g_str_equal (mode, "real") || g_str_equal (mode, "exchange");
+  gboolean success = exchange || g_str_equal (mode, "cancel") ||
                      g_str_equal (mode, "queue");
   gboolean ready = success || g_str_equal (mode, "crash") || g_str_equal (mode, "eof");
   guint deadline = g_timeout_add (9000, watchdog, (gpointer) mode);
@@ -96,10 +105,11 @@ run_case (gconstpointer data)
   while (g_main_context_iteration (NULL, FALSE))
     ;
   g_source_remove (deadline);
-  g_assert_cmpint (g_unlink (path), ==, 0);
+  if (!g_str_equal (mode, "missing"))
+    g_assert_cmpint (g_unlink (path), ==, 0);
   g_assert_cmpint (g_rmdir (dir), ==, 0);
   g_assert_cmpuint (s.ready, ==, ready);
-  g_assert_cmpuint (s.messages, ==, g_str_equal (mode, "exchange"));
+  g_assert_cmpuint (s.messages, ==, exchange);
   g_assert_cmpint (*s.reason == 0, ==, success);
   g_free (s.reason);
 }
@@ -108,10 +118,15 @@ int
 main (int argc, char **argv)
 {
   static const char *modes[] = { "exchange", "cancel", "queue", "version", "crash",
-                                 "eof", "invalid", "oversize", "partial", "timeout" };
+                                 "eof", "invalid", "oversize", "partial", "timeout", "missing" };
   g_test_init (&argc, &argv, NULL);
-  g_assert_cmpint (argc, ==, 2);
+  g_assert_cmpint (argc, >=, 2);
   helper = argv[1];
+  if (argc == 3 && g_str_equal (argv[2], "real"))
+    {
+      g_test_add_data_func ("/go-client/real", "real", run_case);
+      return g_test_run ();
+    }
   for (guint i = 0; i < G_N_ELEMENTS (modes); i++)
     {
       g_autofree char *path = g_strconcat ("/go-client/", modes[i], NULL);

@@ -21,7 +21,7 @@ if go2tv_module != ''
   if not go2tv_module.startswith('/')
     error('go2tv_module must be an absolute path')
   endif
-  custom_target('gnd-go2tv',
+  go_helper = custom_target('gnd-go2tv',
     output: 'gnd-go2tv',
     command: [find_program('python3'), files('scripts/build-go2tv.py'),
               find_program('go'), go2tv_module, '@OUTPUT@'],
