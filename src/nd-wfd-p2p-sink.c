@@ -45,6 +45,7 @@ struct _NdWFDP2PSink
   GtkStringList      *missing_audio_codec;
   char               *missing_firewall_zone;
   const char         *p2p_error;
+  const char         *p2p_phase;
 
   WfdServer          *server;
   WfdClient          *wfd_client;
@@ -56,6 +57,7 @@ enum {
   PROP_DEVICE,
   PROP_PEER,
   PROP_P2P_ERROR,
+  PROP_P2P_PHASE,
 
   PROP_UUID,
   PROP_DISPLAY_NAME,
@@ -131,23 +133,118 @@ peer_notify_cb (NdWFDP2PSink *self, GParamSpec *pspec, NMWifiP2PPeer *peer)
   g_object_notify (G_OBJECT (self), "display-name");
 }
 
-static void
-notify_active_connection_cb (NdWFDP2PSink *self, GParamSpec *pspec, NMDevice *device)
+const char *
+nd_wfd_p2p_phase_for_state (NMDeviceState state)
 {
-  if (self->stopping || !self->nm_ac)
-    return;
+  switch (state)
+    {
+    case NM_DEVICE_STATE_NEED_AUTH:
+      return "authorization";
+    case NM_DEVICE_STATE_PREPARE:
+      return "prepare";
+    case NM_DEVICE_STATE_CONFIG:
+      return "config";
+    case NM_DEVICE_STATE_IP_CONFIG:
+      return "ip-config";
+    case NM_DEVICE_STATE_IP_CHECK:
+    case NM_DEVICE_STATE_SECONDARIES:
+      return "ip-check";
+    case NM_DEVICE_STATE_ACTIVATED:
+      return "activated";
+    default:
+      return NULL;
+    }
+}
 
-  /* Nothing to do if it is still the correct connection. */
-  if (self->nm_ac == nm_device_get_active_connection (device))
-    return;
+const char *
+nd_wfd_p2p_activation_error (const GError *error)
+{
+  if (g_error_matches (error, NM_MANAGER_ERROR, NM_MANAGER_ERROR_PERMISSION_DENIED) ||
+      g_error_matches (error, NM_SETTINGS_ERROR, NM_SETTINGS_ERROR_PERMISSION_DENIED) ||
+      g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
+      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_AUTH_FAILED) ||
+      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED))
+    return "activation-denied";
+  return "activation";
+}
 
-  /* Our active connection is not active anymore ... */
-  g_clear_object (&self->nm_ac);
-
+static void
+activation_failed (NdWFDP2PSink *self, const char *reason)
+{
   nd_wfd_p2p_sink_sink_stop_stream_int (self);
-  self->p2p_error = "disconnected";
+  self->p2p_error = reason;
   self->state = ND_SINK_STATE_ERROR;
   g_object_notify (G_OBJECT (self), "state");
+}
+
+static void start_rtsp (NdWFDP2PSink *sink, const char *address);
+
+/* NM reports an activation object before association and DHCP complete.
+ * Re-read both objects on every notification, independent of signal order. */
+static void
+activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
+{
+  if (self->stopping || !self->nm_ac ||
+      (sender != G_OBJECT (self->nm_device) && sender != G_OBJECT (self->nm_ac)))
+    return;
+
+  g_autoptr(NdWFDP2PSink) guard = g_object_ref (self);
+  NMActiveConnection *current = nm_device_get_active_connection (self->nm_device);
+  NMActiveConnectionState active = nm_active_connection_get_state (self->nm_ac);
+  NMDeviceState state = nm_device_get_state (self->nm_device);
+  gboolean waiting = self->state == ND_SINK_STATE_WAIT_P2P;
+
+  if (active == NM_ACTIVE_CONNECTION_STATE_DEACTIVATING ||
+      active == NM_ACTIVE_CONNECTION_STATE_DEACTIVATED ||
+      (!waiting && current != self->nm_ac) ||
+      (current == self->nm_ac && state == NM_DEVICE_STATE_FAILED))
+    {
+      const char *reason = "disconnected";
+      if (waiting)
+        {
+          reason = "activation";
+          if (g_strcmp0 (self->p2p_phase, "config") == 0)
+            reason = "config-failed";
+          else if (g_strcmp0 (self->p2p_phase, "ip-config") == 0 ||
+                   g_strcmp0 (self->p2p_phase, "ip-check") == 0)
+            reason = "ip-failed";
+        }
+      activation_failed (self, reason);
+      return;
+    }
+  if (!waiting || current != self->nm_ac || self->server)
+    return;
+
+  const char *phase = nd_wfd_p2p_phase_for_state (state);
+  g_autofree char *address = NULL;
+  if (state == NM_DEVICE_STATE_ACTIVATED)
+    {
+      NMIPConfig *config = nm_active_connection_get_ip4_config (self->nm_ac);
+      GPtrArray *addresses = config ? nm_ip_config_get_addresses (config) : NULL;
+      if (active == NM_ACTIVE_CONNECTION_STATE_ACTIVATED && addresses && addresses->len)
+        {
+          const char *ip = nm_ip_address_get_address (g_ptr_array_index (addresses, 0));
+          g_autoptr(GInetAddress) parsed = ip ? g_inet_address_new_from_string (ip) : NULL;
+          if (parsed && g_inet_address_get_family (parsed) == G_SOCKET_FAMILY_IPV4 &&
+              !g_inet_address_get_is_any (parsed) && !g_inet_address_get_is_loopback (parsed) &&
+              !g_inet_address_get_is_multicast (parsed))
+            address = g_strdup (ip);
+        }
+      if (!address)
+        phase = "ip-check";
+    }
+
+  g_autoptr(P2PAttempt) attempt = attempt_new (self);
+  if (phase && g_strcmp0 (phase, self->p2p_phase) != 0)
+    {
+      self->p2p_phase = phase;
+      g_object_notify_by_pspec (G_OBJECT (self), props[PROP_P2P_PHASE]);
+    }
+  if (address && attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P) &&
+      !self->server && self->nm_ac == nm_device_get_active_connection (self->nm_device) &&
+      nm_active_connection_get_state (self->nm_ac) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED &&
+      nm_device_get_state (self->nm_device) == NM_DEVICE_STATE_ACTIVATED)
+    start_rtsp (self, address);
 }
 
 static void
@@ -221,6 +318,10 @@ nd_wfd_p2p_sink_get_property (GObject    *object,
       g_value_set_object (value, sink->missing_audio_codec);
       break;
 
+    case PROP_P2P_PHASE:
+      g_value_set_string (value, sink->state == ND_SINK_STATE_WAIT_P2P ? sink->p2p_phase : NULL);
+      break;
+
     case PROP_P2P_ERROR:
       g_value_set_string (value, sink->state == ND_SINK_STATE_ERROR ? sink->p2p_error : NULL);
       break;
@@ -256,11 +357,12 @@ nd_wfd_p2p_sink_set_property (GObject      *object,
 
       /* Construct-only properties are set to NULL when omitted. */
       if (sink->nm_device)
-        g_signal_connect_object (sink->nm_device,
-                                 "notify::" NM_DEVICE_ACTIVE_CONNECTION,
-                                 (GCallback) notify_active_connection_cb,
-                                 sink,
-                                 G_CONNECT_SWAPPED);
+        {
+          g_signal_connect_object (sink->nm_device, "notify::" NM_DEVICE_ACTIVE_CONNECTION,
+                                   G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
+          g_signal_connect_object (sink->nm_device, "notify::" NM_DEVICE_STATE,
+                                   G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
+        }
       break;
 
     case PROP_PEER:
@@ -331,6 +433,9 @@ nd_wfd_p2p_sink_class_init (NdWFDP2PSinkClass *klass)
                          G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY | G_PARAM_STATIC_STRINGS);
 
   /* Read alongside state. Never expose remote error strings or addresses. */
+  props[PROP_P2P_PHASE] =
+    g_param_spec_string ("p2p-phase", "P2P phase", "Current Wi-Fi Direct activation phase",
+                         NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
   props[PROP_P2P_ERROR] =
     g_param_spec_string ("p2p-error", "P2P error", "Reason for the current Wi-Fi Direct failure",
                          NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
@@ -484,10 +589,6 @@ p2p_connected (GObject      *source_object,
   g_autoptr(P2PAttempt) attempt = user_data;
   g_autoptr(NdWFDP2PSink) sink = g_weak_ref_get (&attempt->owner);
   NMActiveConnection *ac = NULL;
-  g_auto(GStrv) missing_video = NULL;
-  g_auto(GStrv) missing_audio = NULL;
-  gboolean have_wfd_codecs;
-
   g_debug ("NdWfdP2PSink: Got P2P connection");
 
   ac = nm_client_add_and_activate_connection2_finish (NM_CLIENT (source_object), res, NULL, &error);
@@ -506,13 +607,26 @@ p2p_connected (GObject      *source_object,
         nm_client_deactivate_connection_async (NM_CLIENT (source_object), ac, NULL, NULL, NULL);
       g_clear_object (&ac);
       nd_wfd_p2p_sink_sink_stop_stream_int (sink);
-      sink->p2p_error = "activation";
+      sink->p2p_error = nd_wfd_p2p_activation_error (error);
       sink->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (sink), "state");
       return;
     }
 
   sink->nm_ac = ac;
+  g_signal_connect_object (ac, "notify::state", G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
+  g_signal_connect_object (ac, "notify::ip4-config", G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
+  activation_changed (sink, NULL, G_OBJECT (ac));
+}
+
+static void
+start_rtsp (NdWFDP2PSink *sink, const char *address)
+{
+  g_autoptr(P2PAttempt) attempt = attempt_new (sink);
+  g_auto(GStrv) missing_video = NULL;
+  g_auto(GStrv) missing_audio = NULL;
+  gboolean have_wfd_codecs;
+
   sink->server = wfd_server_new ();
 
   have_wfd_codecs = wfd_server_lookup_encoders (sink->server,
@@ -541,10 +655,7 @@ p2p_connected (GObject      *source_object,
       return;
     }
 
-  /*
-   * XXX: Not yet implemented, but we should only bind on the P2P device
-   * wfd_server_set_interface (GST_RTSP_SERVER (sink->server), nm_device_get_ip_iface (sink->nm_device));
-   */
+  gst_rtsp_server_set_address (GST_RTSP_SERVER (sink->server), address);
   sink->server_source_id = gst_rtsp_server_attach (GST_RTSP_SERVER (sink->server), NULL);
 
   if (sink->server_source_id == 0)
@@ -627,7 +738,11 @@ firewall_ready (GObject      *source_object,
       return;
     }
 
+  self->p2p_phase = "authorization";
   self->state = ND_SINK_STATE_WAIT_P2P;
+  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_P2P_PHASE]);
+  if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
+    return;
   g_object_notify (G_OBJECT (self), "missing-firewall-zone");
   if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
     return;
@@ -656,8 +771,13 @@ firewall_ready (GObject      *source_object,
   connection = nm_simple_connection_new ();
 
   general_setting = nm_setting_connection_new ();
-  nm_setting_connection_add_permission ((NMSettingConnection *) general_setting, "user", g_get_user_name (), NULL);
   nm_connection_add_setting (connection, general_setting);
+  if (!nm_setting_connection_add_permission (NM_SETTING_CONNECTION (general_setting), "user", g_get_user_name (), NULL))
+    {
+      activation_failed (self, "activation-denied");
+      return;
+    }
+  g_object_set (general_setting, NM_SETTING_CONNECTION_AUTOCONNECT, FALSE, NULL);
   g_object_set (general_setting, NM_SETTING_CONNECTION_ZONE, ND_WFD_ZONE, NULL);
 
   p2p_setting = nm_setting_wifi_p2p_new ();
@@ -669,6 +789,7 @@ firewall_ready (GObject      *source_object,
   nm_connection_add_setting (connection, ipv4_setting);
   g_object_set (ipv4_setting,
                 NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP4_CONFIG_METHOD_AUTO,
+                NM_SETTING_IP_CONFIG_MAY_FAIL, FALSE,
                 NM_SETTING_IP_CONFIG_NEVER_DEFAULT, TRUE,
                 NULL);
 
@@ -762,6 +883,7 @@ nd_wfd_p2p_sink_sink_stop_stream_int (NdWFDP2PSink *self)
   if (self->nm_ac)
     {
       NMActiveConnection *ac = g_steal_pointer (&self->nm_ac);
+      g_signal_handlers_disconnect_by_data (ac, self);
       nm_client_deactivate_connection_async (self->nm_client, ac, NULL, NULL, NULL);
       g_object_unref (ac);
     }

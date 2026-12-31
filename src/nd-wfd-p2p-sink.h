@@ -37,4 +37,7 @@ NdWFDP2PSink  *nd_wfd_p2p_sink_from_uri (gchar *uri);
 
 guint nd_wfd_p2p_sink_listening_port (NdWFDP2PSink *self);
 
+const char *nd_wfd_p2p_phase_for_state (NMDeviceState state);
+const char *nd_wfd_p2p_activation_error (const GError *error);
+
 G_END_DECLS
