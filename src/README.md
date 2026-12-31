@@ -24,3 +24,5 @@ Le pont utilise des segments en temps courant, une origine commune et des files 
 Le registre attend la fin de l’initialisation NetworkManager, s’abonne aux changements et récupère les périphériques déjà présents. Le filtre Wi-Fi Direct reconnaît une égalité exacte ou le nom complet après le préfixe `p2p-dev-`. Il ne rapproche pas wlo1 et wlo10. Voir les tests de route avec le fournisseur factice.
 
 Les diagnostics natifs de nd-route interrogent le serveur RTSP ou les sockets HTTP Cast en écoute. Un port nul indique une valeur indisponible. Pour Wi-Fi Direct, le nom d’interface IP est préféré au nom du périphérique. Pour Cast et MICE, l’index provient de la découverte. Aucun identifiant de connexion ou chemin HTTP n’est affiché par ce diagnostic.
+
+Le [serveur Cast natif](cc/README.md) utilise l’index d’interface jusque dans la sérialisation destinée au daemon. Redécouvrir les appareils pour remplacer les anciennes URI Cast sans index. La cible factice reste sur la boucle locale et suit les mêmes contrôles HTTP.

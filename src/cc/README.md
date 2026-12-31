@@ -1,5 +1,9 @@
 # Google Cast natif
 
-cc-ctrl.c pilote le canal Cast et cc-http-server.c le service média de cc-media-factory.c. Préserver les fichiers protobuf générés. Construire avec Meson et vérifier sur récepteur la connexion, la lecture et la fermeture HTTP.
+`cc-ctrl.c` pilote le canal Cast, `cc-http-server.c` sert le flux de `cc-media-factory.c`. Préserver les fichiers protobuf générés. Ne jamais journaliser les trames, leur contenu JSON ou l’URL du média.
 
-Le port du diagnostic est lu sur un socket ouvert. Les sinks libèrent leur référence au serveur lors de l’arrêt. Le serveur déconnecte alors ses écouteurs Soup. Vérifier fermeture et réouverture sans réutiliser un ancien port dans l’interface.
+`cc-network.c` vérifie les IPv4 privées ou de lien local, y compris les IPv4 mappées en IPv6, sur le sous-réseau de l’interface découverte. La boucle locale est réservée aux connexions locales sur lo. Les adresses IPv6 natives et les routes sans index sont refusées. Le filtre écarte les tunnels courants sans garantir la détection de tous les VPN.
+
+Le serveur écoute seulement sur l’adresse source du contrôle, sur un port attribué par le noyau. Chaque démarrage génère 24 octets aléatoires avec getrandom. Le serveur compare le chemin fourni par libsoup, l’hôte et les deux adresses, refuse les paramètres et limite la lecture à un GET actif. HEAD ne démarre pas la capture. L’arrêt invalide le chemin, ferme les sockets et libère le pipeline.
+
+Le média circule en HTTP clair. Les contrôles de route et le chemin imprévisible ne garantissent ni la confidentialité ni l’identité matérielle du récepteur. La politique de certificat Cast amont reste inchangée. Utiliser un réseau de confiance. Vérifier avec `meson test -C build cc-network cc-http --print-errorlogs` puis valider lecture et arrêt sur un récepteur autorisé.
