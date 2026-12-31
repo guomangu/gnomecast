@@ -25,3 +25,13 @@ Quand AirPlay émet pairing_required, envoyer `pair_reply` avec l’identifiant 
 Les protocoles sont cast, airplay et dlna. Une adresse de contrôle DLNA est une URL HTTP, les deux autres utilisent hôte et port. Ces valeurs sont non fiables, jamais des chemins de fichiers. Voir les [limites des sondes IPv4](../../engine/cmd/gnd-go2tv/README.md).
 
 Vérifier les exemples avec `python3 tests/test-dlna.py /chemin/gnd-go2tv`. Les chemins GTK, les lecteurs réels et le décodage ne sont pas couverts.
+
+## Bureau autorisé
+
+Le processus dédié `--ipc-desktop` reçoit le socket PipeWire UNIX connecté sur le descripteur 3 dès le lancement. Le portail appartient à GTK. Un numéro de nœud seul ne donne aucun accès. La réponse à hello doit annoncer la capacité `desktop`. La découverte et les fichiers restent réservés à `--ipc`.
+
+```json
+{"v":1,"id":"2","op":"start","session":"demo","generation":1,"route":{"protocol":"cast","device":"unit","interface":"lo","location":"127.0.0.1:8009","name":"Simulation"},"source":{"kind":"desktop","node":42,"audio":true}}
+```
+
+L’exemple suppose un portail simulé et une cible locale. Le processus n’accepte qu’une session. Un nœud nul, une source ambiguë, un récepteur audio seul ou une seconde session sont refusés. Le son système est demandé par défaut. Sur l’événement de lecture, `detail` vaut `live` quand le moniteur audio a été ouvert ou `video_only` en vidéo seule. Une erreur de capture remonte `CAPTURE_FAILED`. À la révocation, GTK ferme l’entrée du processus et libère la session. Une nouvelle diffusion requiert une nouvelle autorisation.

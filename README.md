@@ -18,6 +18,10 @@ Cette fonction est postérieure aux RPM preview5. Dans une compilation récente,
 
 Le [test local RTSP](scripts/README.md) et les [tests natifs](tests/README.md) fonctionnent sans téléviseur. Une validation sur récepteur Miracast physique reste nécessaire.
 
+## Partager le bureau avec le moteur Go depuis les sources
+
+Dans une compilation avec auxiliaire, sélectionner **Bureau** puis un lecteur vidéo DLNA, AirPlay ou le bouton Go2TV d’une cible Cast. Choisir un écran ou une fenêtre dans l’unique demande de GNOME. Le bouton d’arrêt ou la révocation du partage interrompt le direct. Le moteur demande le son de la sortie système et signale si seule la vidéo est disponible. DLNA exige un lecteur compatible avec le flux MPEG-TS sans durée connue. AirPlay et Cast emploient HLS et peuvent avoir plusieurs secondes de retard. Ces parcours ne figurent pas dans preview5 et restent à vérifier sur appareils physiques.
+
 ## Base GNOME Network Displays
 
 Les notes et appareils ci-dessous proviennent du projet amont. Les appareils cités ne constituent pas une liste de compatibilité vérifiée pour Gnomecast.
