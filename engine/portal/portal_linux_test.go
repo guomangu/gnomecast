@@ -14,7 +14,7 @@ import (
 )
 
 func TestPortalOwnership(t *testing.T) {
-	if _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
+	if _, _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
 		t.Fatal("capture without grant")
 	}
 	socks, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
@@ -33,12 +33,12 @@ func TestPortalOwnership(t *testing.T) {
 	if _, err := BindPortal(socks[1], 7); err == nil {
 		t.Fatal("second grant")
 	}
-	fd, node, err := takeRemote()
+	fd, node, _, err := takeRemote()
 	if err != nil || fd != socks[0] || node != 42 {
 		t.Fatal("wrong portal")
 	}
 	defer syscall.Close(fd)
-	if _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
+	if _, _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
 		t.Fatal("grant reused")
 	}
 	release()
@@ -62,7 +62,7 @@ func TestPortalCancel(t *testing.T) {
 	if _, err := syscall.Getpeername(socks[0]); !errors.Is(err, syscall.EBADF) {
 		t.Fatal("grant leaked")
 	}
-	if _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
+	if _, _, _, err := takeRemote(); !errors.Is(err, ErrNoStreams) {
 		t.Fatal("stale grant")
 	}
 }
@@ -179,5 +179,93 @@ func TestWindowDesktopFilter(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestWindowBlackGate(t *testing.T) {
+	bind := func(window bool) (*pipewire.WindowGate, func()) {
+		socks, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Close(socks[1]) })
+		release, err := BindPortalWithWindow(socks[0], 42, false, window)
+		if err != nil {
+			syscall.Close(socks[0])
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+		fd, _, gate, err := takeRemote()
+		if err != nil {
+			t.Fatal(err)
+		}
+		syscall.Close(fd)
+		return gate, release
+	}
+	plain, release := bind(false)
+	if plain != nil {
+		t.Fatal("monitor filtered")
+	}
+	release()
+	gate, revoke := bind(true)
+	if gate == nil {
+		t.Fatal("missing window gate")
+	}
+	frames := make(chan byte, 32)
+	publish := func(frame []byte) { frames <- frame[4] }
+	crop := [4]int{1, 1, 2, 1}
+	push := func(value byte) { gate.Push(crop, []byte{0, 0, 0, 255, value, 0, 0, 255}, publish) }
+	expect := func(value byte) {
+		t.Helper()
+		select {
+		case got := <-frames:
+			if got != value {
+				t.Fatalf("got %d, want %d", got, value)
+			}
+		default:
+			t.Fatalf("missing immediate frame %d", value)
+		}
+	}
+	push(0)
+	expect(0)
+	push(1)
+	expect(1)
+	push(0)
+	push(2)
+	expect(2)
+	start := time.Now()
+	push(0)
+	select {
+	case got := <-frames:
+		if got != 0 || time.Since(start) < 120*time.Millisecond {
+			t.Fatal("black released too early")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("single black frame lost")
+	}
+	push(0)
+	expect(0)
+	push(3)
+	expect(3)
+	push(0)
+	crop[0]++
+	push(0)
+	expect(0)
+	push(4)
+	expect(4)
+	push(0)
+	revoke()
+	gate.Push(crop, []byte{0, 0, 0, 255, 5, 0, 0, 255}, publish)
+	gate, _ = bind(true)
+	push(0)
+	expect(0)
+	push(6)
+	expect(6)
+	push(0)
+	gate.Stop()
+	select {
+	case got := <-frames:
+		t.Fatalf("stale frame %d", got)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
