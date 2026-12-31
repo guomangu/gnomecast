@@ -231,6 +231,7 @@
                                             </child>
                                             <child>
                                               <object class="GtkCheckButton" id="ipv4_advanced">
+                                                <property name="visible">False</property>
                                                 <property name="active">False</property>
                                                 <property name="label" translatable="yes">Advanced Wi-Fi Direct IPv4</property>
                                                 <property name="tooltip-text" translatable="yes">Choose a local address after selecting a Wi-Fi Direct receiver. Leave unchecked for automatic configuration.</property>

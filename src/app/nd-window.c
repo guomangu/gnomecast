@@ -1587,6 +1587,7 @@ render_routes (gpointer data)
   g_autoptr(GHashTable) matched = g_hash_table_new (NULL, NULL);
   const gchar *network = selected_network (self);
   GtkListBoxRow *old;
+  gboolean has_p2p = FALSE;
   self->update_routes = 0;
   while ((old = gtk_list_box_get_row_at_index (self->find_sink_list, 0)))
     gtk_list_box_remove (self->find_sink_list, GTK_WIDGET (old));
@@ -1596,6 +1597,11 @@ render_routes (gpointer data)
       g_autoptr(NdSink) sink = g_list_model_get_item (model, i);
       if (*network && !nd_route_sink_on_interface (sink, network))
         continue;
+      NdSink *target = ND_IS_META_SINK (sink) ? nd_meta_sink_get_sink (ND_META_SINK (sink)) : sink;
+      has_p2p |= ND_IS_WFD_P2P_SINK (target);
+#ifdef ND_TEST_P2P_TIMEOUT
+      has_p2p |= ND_IS_DUMMY_WFD_SINK (target);
+#endif
       GtkWidget *row = nd_sink_row_new (sink);
       const gchar *iface = network;
       for (guint j = 0; j < routes->len; j++)
@@ -1668,6 +1674,9 @@ render_routes (gpointer data)
                               (GDestroyNotify) nd_route_free);
       gtk_list_box_append (self->find_sink_list, row);
     }
+  gtk_widget_set_visible (GTK_WIDGET (self->ipv4_advanced), has_p2p);
+  if (!has_p2p)
+    gtk_check_button_set_active (self->ipv4_advanced, FALSE);
   return G_SOURCE_REMOVE;
 }
 
@@ -2307,9 +2316,6 @@ gnome_nd_window_init (NdWindow *self)
   g_signal_connect_object (self->find_sink_list_model, "items-changed",
                            G_CALLBACK (queue_routes), self, G_CONNECT_SWAPPED);
   gtk_widget_set_visible (self->route_controls, !self->test_pattern && !self->test_file);
-#ifndef ND_TEST_P2P_TIMEOUT
-  gtk_widget_set_visible (GTK_WIDGET (self->ipv4_advanced), !self->test_pattern && !self->test_file);
-#endif
   if (!self->test_pattern && !self->test_file)
     {
       g_signal_connect_object (self->device_search, "search-changed",
