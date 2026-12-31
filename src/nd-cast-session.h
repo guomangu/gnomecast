@@ -24,6 +24,8 @@ GCancellable  *nd_cast_session_get_cancellable (NdCastSession *self);
 NdSink        *nd_cast_session_get_sink        (NdCastSession *self);
 NdSourceSpec  *nd_cast_session_get_source      (NdCastSession *self);
 const char    *nd_cast_session_get_uuid        (NdCastSession *self);
+/* Factory callbacks can run on an RTSP worker. Their non-UI owner remains
+ * referenced through the last callback in progress at stop. */
 NdSink        *nd_cast_session_start           (NdCastSession *self,
                                                guint64        generation,
                                                GCallback      video,

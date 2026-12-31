@@ -129,6 +129,12 @@ nd_cast_session_get_uuid (NdCastSession *self)
   return self->uuid;
 }
 
+static void
+release_factory_owner (gpointer owner, GClosure *closure)
+{
+  g_object_unref (owner);
+}
+
 NdSink *
 nd_cast_session_start (NdCastSession *self,
                        guint64        generation,
@@ -164,12 +170,16 @@ nd_cast_session_start (NdCastSession *self,
     }
 
   self->sink = g_steal_pointer (&sink);
+  /* RTSP workers can still be inside a callback as stop disconnects it.
+   * Let each closure hold a reference until that invocation returns. */
   if (video)
-    self->video_id = g_signal_connect_object (self->sink, "create-source",
-                                              video, target, G_CONNECT_SWAPPED);
+    self->video_id = g_signal_connect_data (self->sink, "create-source",
+                                            video, g_object_ref (target),
+                                            release_factory_owner, G_CONNECT_SWAPPED);
   if (audio)
-    self->audio_id = g_signal_connect_object (self->sink, "create-audio-source",
-                                              audio, target, G_CONNECT_SWAPPED);
+    self->audio_id = g_signal_connect_data (self->sink, "create-audio-source",
+                                            audio, g_object_ref (target),
+                                            release_factory_owner, G_CONNECT_SWAPPED);
   self->starting = FALSE;
   return self->sink;
 }
@@ -178,7 +188,6 @@ static void
 disconnect_factory (NdSink *sink,
                     gulong *id)
 {
-  /* g_signal_connect_object already disconnects when the owner dies. */
   if (*id && g_signal_handler_is_connected (sink, *id))
     g_signal_handler_disconnect (sink, *id);
   *id = 0;
