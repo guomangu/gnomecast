@@ -1,11 +1,11 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T21:31:03+01:00_
+_Dernière mise à jour : 2026-12-31T21:38:53+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
-- [ ] **Lot 6 — Finaliser F1 à partir du prototype et du lot 2** (`PENDING` — 2026-12-31T20:59:44+01:00)
-  - film autonome, aucune capture du bureau, pause et fin de piste propres
+- [ ] **Lot 6 — Finaliser F1 à partir du prototype et du lot 2** (`IN_PROGRESS` — 2026-12-31T21:38:53+01:00)
+  - Source GStreamer autonome fichier, son, photo, arrêt et pause via Miracast.
 - [ ] **Lot 7 — Extraire Cast Desktop pour B3 et B4 puis secours B2** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - un seul portail, audio validé, refus respecté, retard mesuré
 - [ ] **Lot 8 — Réaliser P1, réglages, diagnostics et accélération** (`PENDING` — 2026-12-31T20:59:44+01:00)
@@ -14,5 +14,5 @@ Cette page contient uniquement les objectifs ouverts. L'historique détaillé se
   - rapport de parité, isolation des sessions, arrêt indépendant, aucun serveur facultatif actif par défaut
 - [ ] **Lot 10 — Paquets, campagnes matérielles, documentation et contrôle des licences** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - installation propre, mise à jour, retour arrière, rapport final et artefacts reproductibles
-- [ ] **Préversion RPM après lot 5** (`IN_PROGRESS` — 2026-12-31T21:31:03+01:00)
-  - Livrer le paquet DNF demandé pour Ultramarine 44 et Fedora 45, sans remplacer GND.
+- [ ] **Préversion RPM après lot 5** (`IN_PROGRESS` — 2026-12-31T21:38:52+01:00)
+  - Paquet fc44 livré, test installation fc45 en cours.
