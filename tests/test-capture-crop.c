@@ -249,6 +249,104 @@ test_resize (void)
   gst_element_set_state (pipeline, GST_STATE_NULL);
 }
 
+/* Drive the sink pad synchronously: an immediate image is already available
+ * when chain returns. Delayed output must work without a GLib main loop. */
+static void
+send_frame (GstPad *pad, guint index, guint8 level, guint x)
+{
+  GstBuffer *buffer = gst_buffer_new_allocate (NULL, 16 * 12 * 4, NULL);
+  gst_buffer_memset (buffer, 0, 0, 16 * 12 * 4);
+  /* One non-zero component at the last visible pixel is not black. */
+  gst_buffer_fill (buffer, ((9 * 16 + x + 7) * 4) + 2, &level, 1);
+  GstVideoCropMeta *meta = gst_buffer_add_video_crop_meta (buffer);
+  meta->x = x;
+  meta->y = 2;
+  meta->width = meta->height = 8;
+  GST_BUFFER_PTS (buffer) = index * GST_SECOND / 30;
+  GST_BUFFER_DURATION (buffer) = GST_SECOND / 30;
+  g_assert_cmpint (gst_pad_chain (pad, buffer), ==, GST_FLOW_OK);
+}
+
+static void
+expect_frame (GstAppSink *sink, guint index, guint8 level, GstClockTime wait)
+{
+  g_autoptr(GstSample) sample = gst_app_sink_try_pull_sample (sink, wait);
+  g_assert_nonnull (sample);
+  GstBuffer *buffer = gst_sample_get_buffer (sample);
+  g_assert_cmpuint (GST_BUFFER_PTS (buffer), ==, index * GST_SECOND / 30);
+  guint8 pixel;
+  g_assert_cmpuint (gst_buffer_extract (buffer, 63 * 4 + 2, &pixel, 1), ==, 1);
+  g_assert_cmpuint (pixel, ==, level);
+}
+
+static void
+black_frames (gconstpointer data)
+{
+  gboolean window = GPOINTER_TO_INT (data);
+  g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
+  GstElement *crop = window ? nd_capture_source_new_window_crop () : nd_capture_source_new_crop ();
+  GstElement *output = gst_element_factory_make ("appsink", NULL);
+  GstAppSink *sink = GST_APP_SINK (output);
+  g_object_set (output, "sync", FALSE, "async", FALSE, NULL);
+  gst_bin_add_many (GST_BIN (pipeline), crop, output, NULL);
+  g_assert_true (gst_element_link (crop, output));
+  g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  g_autoptr(GstPad) pad = gst_element_get_static_pad (crop, "sink");
+  g_autoptr(GstCaps) caps = gst_caps_from_string ("video/x-raw,format=BGRx,width=16,height=12,framerate=30/1");
+  GstSegment segment;
+  gst_segment_init (&segment, GST_FORMAT_TIME);
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_stream_start ("synthetic")));
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_caps (caps)));
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_segment (&segment)));
+  send_frame (pad, 0, 0, 2);
+  expect_frame (sink, 0, 0, 0);
+  send_frame (pad, 1, 220, 2);
+  expect_frame (sink, 1, 220, 0);
+  send_frame (pad, 2, 0, 2);
+  if (!window)
+    {
+      expect_frame (sink, 2, 0, 0);
+      gst_element_set_state (pipeline, GST_STATE_NULL);
+      return;
+    }
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 15 * GST_MSECOND));
+  send_frame (pad, 3, 1, 2);
+  expect_frame (sink, 3, 1, 0);
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 150 * GST_MSECOND));
+
+  gint64 start = g_get_monotonic_time ();
+  send_frame (pad, 4, 0, 2);
+  expect_frame (sink, 4, 0, 2 * GST_SECOND);
+  g_assert_cmpint (g_get_monotonic_time () - start, >=, 115 * G_TIME_SPAN_MILLISECOND);
+
+  send_frame (pad, 5, 200, 2);
+  expect_frame (sink, 5, 200, 0);
+  send_frame (pad, 6, 0, 2);
+  send_frame (pad, 7, 0, 3);
+  expect_frame (sink, 7, 0, 0);
+  send_frame (pad, 8, 200, 3);
+  expect_frame (sink, 8, 200, 0);
+  send_frame (pad, 9, 0, 3);
+  g_autoptr(GstCaps) rgb = gst_caps_from_string ("video/x-raw,format=RGBx,width=16,height=12,framerate=30/1");
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_caps (rgb)));
+  send_frame (pad, 10, 0, 3);
+  expect_frame (sink, 10, 0, 0);
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 150 * GST_MSECOND));
+
+  send_frame (pad, 11, 180, 3);
+  expect_frame (sink, 11, 180, 0);
+  send_frame (pad, 12, 0, 3);
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_flush_start ()));
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_flush_stop (TRUE)));
+  g_assert_true (gst_pad_send_event (pad, gst_event_new_segment (&segment)));
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 150 * GST_MSECOND));
+  send_frame (pad, 13, 180, 3);
+  expect_frame (sink, 13, 180, 0);
+  send_frame (pad, 14, 0, 3);
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+  g_usleep (150 * G_TIME_SPAN_MILLISECOND);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -257,5 +355,7 @@ main (int argc, char **argv)
   g_test_add_data_func ("/capture/crop", GINT_TO_POINTER (FALSE), exercise);
   g_test_add_data_func ("/capture/hold", GINT_TO_POINTER (TRUE), exercise);
   g_test_add_func ("/capture/resize-privacy", test_resize);
+  g_test_add_data_func ("/capture/window-black", GINT_TO_POINTER (TRUE), black_frames);
+  g_test_add_data_func ("/capture/screen-black", GINT_TO_POINTER (FALSE), black_frames);
   return g_test_run ();
 }
