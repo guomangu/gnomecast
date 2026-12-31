@@ -30,7 +30,7 @@ struct _WfdClient
   guint              keep_alive_source_id;
 
   WfdClientInitState init_state;
-  WfdMedia          *media;
+  GWeakRef           encoder_pad;
   WfdParams         *params;
 
   WfdMediaQuirks     media_quirks;
@@ -64,6 +64,7 @@ wfd_client_finalize (GObject *object)
 
   g_debug ("WfdClient: Finalize");
 
+  g_weak_ref_clear (&self->encoder_pad);
   g_clear_pointer (&self->params, wfd_params_free);
 
   if (self->keep_alive_source_id)
@@ -203,7 +204,9 @@ wfd_client_configure_client_media (GstRTSPClient * client,
   WfdMediaQuirks quirks = wfd_configure_media_element (GST_BIN (element), self->params);
   if (quirks == WFD_MEDIA_CONFIG_FAILED)
     return FALSE;
-  self->media = WFD_MEDIA (media);
+  g_autoptr(GstElement) encoder = gst_bin_get_by_name (GST_BIN (element), "wfd-encoder");
+  g_autoptr(GstPad) pad = encoder ? gst_element_get_static_pad (encoder, "src") : NULL;
+  g_weak_ref_set (&self->encoder_pad, pad);
   self->media_quirks = quirks;
 
   res = GST_RTSP_CLIENT_CLASS (wfd_client_parent_class)->configure_client_media (client, media, stream, ctx);
@@ -438,6 +441,27 @@ wfd_client_new_session (GstRTSPClient *client, GstRTSPSession *session)
     }
 }
 
+/* DESCRIBE may have consumed the initial IDR before the receiver joins.
+ * Address the encoder directly, bypassing the RTP payloader and TS muxer.
+ * A weak reference keeps late requests harmless after media teardown. */
+static void
+request_key_unit (WfdClient *self)
+{
+  g_autoptr(GstPad) pad = g_weak_ref_get (&self->encoder_pad);
+
+  if (!pad || (self->media_quirks & WFD_QUIRK_NO_IDR))
+    return;
+
+  if (!gst_pad_send_event (pad, gst_video_event_new_upstream_force_key_unit (GST_CLOCK_TIME_NONE, TRUE, 0)))
+    g_debug ("WfdClient: Encoder declined keyframe request");
+}
+
+static void
+on_play_request (WfdClient *self, GstRTSPContext *ctx, gpointer user_data)
+{
+  request_key_unit (self);
+}
+
 static GstRTSPResult
 wfd_client_params_set (GstRTSPClient *client, GstRTSPContext *ctx)
 {
@@ -477,29 +501,7 @@ wfd_client_params_set (GstRTSPClient *client, GstRTSPContext *ctx)
         value = NULL;
 
       if (g_str_equal (option, "wfd_idr_request"))
-        {
-          /* Force a key unit event. */
-          if (self->media_quirks & WFD_QUIRK_NO_IDR)
-            g_debug ("Cannot force key frame as the pipeline doesn't support it!");
-          else if (self->media)
-            {
-              GstRTSPStream *stream;
-              g_autoptr(GstPad) srcpad = NULL;
-              g_autoptr(GstEvent) event = NULL;
-
-              stream = gst_rtsp_media_get_stream (GST_RTSP_MEDIA (self->media), 0);
-              if (!stream)
-                return GST_RTSP_OK;
-
-              srcpad = gst_rtsp_stream_get_srcpad (stream);
-
-              g_debug ("Forcing a keyframe!");
-              event = gst_video_event_new_upstream_force_key_unit (GST_CLOCK_TIME_NONE, TRUE, 0);
-              gst_pad_send_event (srcpad, g_steal_pointer (&event));
-            }
-          else
-            g_debug ("Cannot force key frame currently, no media!");
-        }
+        request_key_unit (self);
       else
         g_debug ("Ignoring unknown parameter %s", option);
     }
@@ -627,6 +629,8 @@ wfd_client_init (WfdClient *self)
 
   self->init_state = INIT_STATE_M0_INVALID;
   self->params = wfd_params_new ();
+  g_weak_ref_init (&self->encoder_pad, NULL);
+  g_signal_connect (self, "play-request", G_CALLBACK (on_play_request), NULL);
 }
 
 void

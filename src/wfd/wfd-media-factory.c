@@ -358,12 +358,13 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                      qos_data,
                      NULL);
 
-  /* Repack the H264 stream */
+  /* Repeat SPS/PPS with every IDR, including after PLAY and resume. */
   parse = make_in_bin (bin, "h264parse", "wfd-h264parse");
   if (!parse)
     return NULL;
   g_object_set (parse,
-                "config-interval", (gint) - 1,
+                "config-interval", -1,
+                "disable-passthrough", TRUE,
                 NULL);
 
   /* Permit both constrained-baseline and baseline. Would constrained-baseline be sufficient? */
@@ -620,7 +621,9 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
   WfdResolution *resolution = params->selected_resolution;
   WfdGstElement encoder_impl;
   WfdH264ProfileFlags profile;
-  guint gop_size = resolution->refresh_rate;
+  /* Limit the wait to half a second at the negotiated frame rate even
+   * when an encoder ignores key-unit requests or the first IDR is lost. */
+  guint gop_size = MAX (1u, resolution->refresh_rate / 2u);
   guint bitrate_kbit = wfd_video_codec_get_max_bitrate_kbit (codec);
 
   /* Limit initial video bitrate to 512kBit/s to ensure we don't
@@ -644,12 +647,6 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
       g_debug ("WfdMediaFactory: Detected potential RTCP port issue, disabling keep-alive");
       quirks |= WFD_QUIRK_NO_KEEPALIVE;
     }
-
-  /* Decrease the number of keyframes if the device is able to request
-   * IDRs by itself.
-   * Note that VAAPI H264 appears to run into an assertion error in version 1.14.4 */
-  if (params->idr_request_capability && !(quirks & WFD_QUIRK_NO_IDR))
-    gop_size = 10 * resolution->refresh_rate;
 
   srcfilter = gst_bin_get_by_name (bin, "srcfilter");
   if (srcfilter != NULL)
