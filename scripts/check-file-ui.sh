@@ -16,7 +16,8 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
 : > /out/actions
-: > /tmp/fixture.mp4
+mkdir /tmp/queue
+touch /tmp/queue/{b,a}.mp4
 dbus-run-session -- bash -es <<'ACTIONS'
 set -eu
 /tmp/gnome-network-displays &
@@ -28,13 +29,19 @@ capture() { sleep 0.9; kill -0 "$app"; }
 click() { xdotool mousemove --window "$window" "$1" "$2" click 1; }
 capture start
 click 340 132
-sleep 1
+capture queue
+click 245 224
+sleep 2
 xdotool key ctrl+l
-sleep 0.3
-xdotool type --delay 25 /tmp/fixture.mp4
-sleep 0.4
-xdotool key Return
 sleep 0.6
+xdotool key ctrl+a
+xdotool type --delay 80 /tmp/queue
+sleep 1
+xdotool key Return
+sleep 1
+capture selected
+xdotool windowfocus "$window"
+click 422 132
 capture file
 kill -0 "$app"
 click 140 465
@@ -43,13 +50,15 @@ xdotool type --delay 50 1234
 capture typed
 click 310 423
 capture playing
-click 84 155
+click 126 155
 capture stopped
+printf %s
+ hello discover hello start pair_reply stop | diff - /out/actions
 click 135 465
 capture restarted
 click 130 291
 capture forgotten
-printf '%s\n' hello discover hello start pair_reply stop start forget | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply stop start start forget | diff - /out/actions
 xdotool mousemove --window "$window" 451 26 click 1
 timeout 8 tail --pid="$app" -f /dev/null
 wait "$app"

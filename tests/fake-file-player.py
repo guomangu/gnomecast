@@ -10,6 +10,7 @@ def emit(**fields):
 
 
 paired = False
+starts = 0
 for line in sys.stdin:
     request = json.loads(line)
     op = request["op"]
@@ -20,7 +21,9 @@ for line in sys.stdin:
         emit(event="device_added", route=dict(device="synthetic", name="Salon",
              interface="test0", protocol="airplay", audio_only=False, location="192.0.2.1:7000"))
     elif op == "start":
-        assert request["source"] == dict(kind="file", path="/tmp/fixture.mp4")
+        starts += 1
+        expected = "b" if starts == 3 else "a"
+        assert request["source"] == dict(kind="file", path=f"/tmp/queue/{expected}.mp4")
         session = dict(session=request["session"], generation=request["generation"])
         emit(event="state", state="connecting", seq=1, **session)
         emit(event="ended", session="stale", generation=request["generation"], seq=999)
@@ -28,12 +31,12 @@ for line in sys.stdin:
             emit(event="pairing_required", seq=2, **session)
         else:
             emit(event="state", state="playing", seq=2, **session)
-            emit(event="ended", seq=3, **session)
+            emit(event="ended", seq=3, completed=True, **session)
     elif op == "pair_reply":
         assert request["pin"] == "1234"
         paired = True
         emit(event="state", state="playing", seq=3, **session)
     elif op == "stop":
-        emit(event="ended", seq=4, **session)
+        emit(event="ended", seq=4, completed=True, **session)
     elif op == "forget":
         paired = False
