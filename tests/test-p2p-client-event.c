@@ -3,6 +3,11 @@
 /* Drive the private callbacks with plain GObjects. No NM client, bus,
  * address, RTSP listener or real connection is created in this test. */
 #include <NetworkManager.h>
+#include <net/if.h>
+#define nm_device_get_iface(dev) "p2p-dev-wlo1"
+#define nm_device_get_ip_iface(dev) NULL
+#define if_nameindex() ((struct if_nameindex *) NULL)
+#define if_freenameindex(list) ((void) (list))
 static NMActiveConnection *simulated_connection;
 static NMDeviceState simulated_state;
 static NMDeviceStateReason simulated_reason = NM_DEVICE_STATE_REASON_NONE;
