@@ -33,6 +33,7 @@ type sourceSpec struct {
 	Subtitle   *subtitleSpec `json:"subtitle,omitempty"`
 	AudioTrack int           `json:"audio_track,omitempty"`
 	Fill       bool          `json:"fill,omitempty"`
+	Window     bool          `json:"window,omitempty"`
 }
 
 // A pointer to bool would conflate an absent property with explicit null.
@@ -44,6 +45,7 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 		Subtitle   json.RawMessage `json:"subtitle"`
 		AudioTrack json.RawMessage `json:"audio_track"`
 		Fill       json.RawMessage `json:"fill"`
+		Window     json.RawMessage `json:"window"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -71,6 +73,12 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 			return errors.New("fill requires a desktop source and a boolean")
 		}
 		wire.plain.Fill = string(wire.Fill) == "true"
+	}
+	if wire.Window != nil {
+		if wire.Kind != "desktop" || (string(wire.Window) != "true" && string(wire.Window) != "false") {
+			return errors.New("window requires a desktop source and a boolean")
+		}
+		wire.plain.Window = string(wire.Window) == "true"
 	}
 	*s = sourceSpec(wire.plain)
 	return nil
@@ -104,7 +112,7 @@ func readCommands(ctx context.Context, in io.Reader, out chan<- request) {
 
 func validStart(r request) bool {
 	_, err := destination(r.Route)
-	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && r.Source.Audio == nil && !r.Source.Fill && filepath.IsAbs(r.Source.Path)
+	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && r.Source.Audio == nil && !r.Source.Fill && !r.Source.Window && filepath.IsAbs(r.Source.Path)
 }
 
 func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {

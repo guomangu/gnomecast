@@ -66,7 +66,8 @@ run (gconstpointer data)
   g_signal_connect (player, "transport", G_CALLBACK (transport), &probe);
   g_signal_connect (player, "state", G_CALLBACK (state), &probe);
   nd_file_player_start_desktop (player, &route, pair[1], 42, probe.legacy,
-                                !g_str_equal (route.device, "success"));
+                                !g_str_equal (route.device, "success"),
+                                probe.legacy || g_str_equal (route.device, "success"));
 
   if (!probe.legacy && !g_str_equal (route.device, "no-get"))
     {
