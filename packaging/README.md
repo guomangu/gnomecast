@@ -40,3 +40,5 @@ packaging/test-installed.sh 44 /destination/x86_64
 Ces paquets de préversion locaux ne sont pas signés. La compilation assemble le code C extrait de Git et le binaire Go issu du module préparé hors ligne. Elle ne fournit pas de garantie de reproductibilité bit à bit.
 
 La série preview7 ajoute le bureau via le moteur privé et les fichiers via Miracast. Pour le test de mise à jour, fermer la fenêtre précédente avant installation et vérifier le nouveau numéro avec `rpm -q gnomecast`. Les dépendances ELF du moteur sont détectées par rpmbuild, y compris libpipewire.
+
+Pour vérifier la mise à jour et le retour arrière dans le conteneur de test, utiliser `packaging/test-upgrade.sh 44 /ancien.rpm /nouveau.rpm`. À chaque étape, le script vérifie la version installée, les fichiers, le dialogue avec le moteur et la conservation du binaire GNOME Network Displays.

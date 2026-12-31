@@ -473,3 +473,7 @@ msgstr "Vérifiez le trafic UDP pour mDNS (224.0.0.251:5353) et SSDP (239.255.25
 #: src/app/nd-window.c
 msgid "Miracast over Wi-Fi Direct works independently. On a compatible Fire TV, enable Display Mirroring."
 msgstr "Miracast via Wi-Fi Direct fonctionne indépendamment. Sur une Fire TV compatible, activez la duplication d’écran."
+
+#: src/app/nd-window.c
+msgid "Go2TV discovery unavailable"
+msgstr "Recherche Go2TV indisponible"
