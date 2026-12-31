@@ -23,3 +23,5 @@ Pour la recette GTK, dans le conteneur UI Fedora avec `--network none`, monter t
 `python3 tests/test-large-media.py /chemin/gnd-go2tv` exécute 30 processus successifs contre le lecteur local. Chacun lit neuf octets au-delà de 4 Gio sur un fichier creux, puis contrôle Stop, la sortie du processus et la fermeture du port. Ce test ne mesure pas les ressources d’une session graphique.
 
 `fake-file-player.py` émet une route AirPlay simulée, une fin obsolète et une demande de code artificiel. Ne le lancer que via le [contrôle GTK isolé](../scripts/README.md). Les tests Go remote_adapters utilisent des doubles de sessions Cast et AirPlay. Le lecteur DLNA contrôle aussi la fin naturelle, le redémarrage et le refus d’une origine de contrôle différente.
+
+Pour la [préversion Fedora](../packaging/README.md), configurer Meson avec `-Dgnomecast_preview=true` puis lancer `python3 tests/check-preview.py build` pour comparer le nom, le domaine gettext et l’identité GTK au lanceur.

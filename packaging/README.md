@@ -1,0 +1,29 @@
+# Préversion Fedora x86_64
+
+Choisir le RPM correspondant à la version affichée par `rpm -E %fedora`. Vérifier la provenance du paquet local et son empreinte SHA-256 avant toute installation. Remplacer le nom d’exemple par le nom du fichier reçu.
+
+```sh
+rpm -qpi ./gnomecast-version.x86_64.rpm
+sudo dnf install ./gnomecast-version.x86_64.rpm
+gnomecast
+```
+
+Suivre les [essais Bureau et Fichier](../README.md#essayer-la-préversion-rpm). Le RPM installe un lanceur propre, un moteur privé et les traductions disponibles sous le domaine `gnomecast`. Il ne crée ni zone de pare-feu ni service de diffusion. Le bureau dépend des codecs GStreamer disponibles et de la prise en charge du matériel. Préférer un fichier MP4 H.264/AAC directement compatible. Une conversion temporaire peut solliciter le processeur et le disque, ou échouer si FFmpeg ne dispose pas des encodeurs requis.
+
+Pour retirer la préversion, fermer Gnomecast puis exécuter `sudo dnf remove gnomecast`. Examiner la transaction proposée avant de la confirmer.
+
+## Construction locale
+
+Depuis un checkout propre, utiliser le [module Go préparé avec vendor](../scripts/README.md), Go 1.27.5 et une image Podman locale `localhost/gnomecast:44` avec les dépendances de compilation et rpmbuild. Pour Fedora 45, remplacer 44 par 45 dans l’image et la commande.
+
+```sh
+PATH="$(GOTOOLCHAIN=go1.27.5 go env GOROOT)/bin:$PATH" packaging/build-preview.sh 44 /module/avec/vendor /destination
+```
+
+Le script archive HEAD. La spec installe les fichiers renommés et le lanceur `org.gnomecast.Preview.desktop`. Pour vérifier séparément la collecte hors ligne, choisir une destination neuve et exécuter avec la même chaîne Go.
+
+```sh
+PATH="$(GOTOOLCHAIN=go1.27.5 go env GOROOT)/bin:$PATH" python3 packaging/collect-go-licenses.py /module/avec/vendor /staging/licences
+```
+
+Consulter `manifest.json` pour les composants et les empreintes des textes copiés. Cette collecte ne couvre pas l’analyse individuelle des en-têtes de chaque fichier source.
