@@ -15,6 +15,10 @@ pipeline = Gst.parse_launch(
     "protocols=udp latency=150 ! rtpmp2tdepay ! tee name=raw "
     "raw. ! queue ! filesink location=/out/pattern.ts sync=false async=false "
     "raw. ! queue ! tsdemux name=demux "
+    "demux. ! queue ! h264parse name=parser ! video/x-h264,alignment=au ! decodebin ! video/x-raw ! "
+    "fakesink name=video signal-handoffs=true sync=false async=false "
+    "demux. ! queue ! aacparse ! decodebin ! audio/x-raw ! "
+    "fakesink name=audio signal-handoffs=true sync=false async=false"
 )
 clocks = {}
 jitter = []
@@ -23,36 +27,21 @@ branches = {}
 resume = os.environ.get("GND_RTSP_RESUME") == "1"
 
 
-def sample(sink, buffer, pad, kind, stream):
-    if branches.get(kind) != stream:
-        return
+def sample(sink, buffer, pad):
     if buffer.get_size() and not buffer.has_flags(Gst.BufferFlags.CORRUPTED):
+        kind = sink.get_name()
         clocks.setdefault(kind, time.monotonic_ns())
         decoded[kind] += 1
 
 
 def add_stream(demux, pad):
-    # A new PMT can replace an earlier audio PID. Attach an independent
-    # decoder to each new pad instead of relying on one-shot delayed links.
+    # Report track replacement instead of hiding a sender PMT change by
+    # rebuilding the decoder. A receiver may only link the initial tracks.
     stream = pad.get_name()
     kind = stream.split("_", 1)[0]
-    if kind not in decoded:
-        return
-    branches[kind] = stream
-    print("RTSP_PAD", stream, flush=True)
-    parser = ("h264parse name=parser ! video/x-h264,alignment=au"
-              if kind == "video" else "aacparse")
-    branch = Gst.parse_bin_from_description(
-        f"queue ! {parser} ! decodebin ! {kind}/x-raw ! "
-        "fakesink name=output signal-handoffs=true sync=false async=false", True)
-    branch.get_by_name("output").connect("handoff", sample, kind, stream)
-    if kind == "video":
-        branch.get_by_name("parser").get_static_pad("src").add_probe(
-            Gst.PadProbeType.BUFFER, access_unit)
-    pipeline.add(branch)
-    if pad.link(branch.get_static_pad("sink")) != Gst.PadLinkReturn.OK:
-        raise RuntimeError("Failed to link stream")
-    branch.sync_state_with_parent()
+    if kind in decoded:
+        branches.setdefault(kind, []).append(stream)
+        print("RTSP_PAD", stream, flush=True)
 
 
 def access_unit(pad, info):
@@ -75,6 +64,9 @@ def arrival(pad, info):
     return Gst.PadProbeReturn.OK
 
 
+for name in ("audio", "video"):
+    pipeline.get_by_name(name).connect("handoff", sample)
+pipeline.get_by_name("parser").get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, access_unit)
 pipeline.get_by_name("demux").connect("pad-added", add_stream)
 pipeline.get_by_name("raw").get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, arrival)
 pipeline.get_by_name("receiver").connect("new-manager", manager_ready)
@@ -95,6 +87,7 @@ def play(seconds, label):
     for key in ("num-pushed", "num-lost", "num-late"):
         result[key] = sum(b.get_property("stats").get_value(key) for b in jitter)
     result.update(decoded)
+    result["tracks"] = branches
     print(label, json.dumps(result, sort_keys=True), flush=True)
     if min(decoded.values()) < 30:
         raise SystemExit("Insufficient new decoded frames")
