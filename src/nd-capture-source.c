@@ -88,32 +88,65 @@ copy_visible (GstVideoInfo *input, GstVideoInfo *output, GstBuffer *in,
     return FALSE;
 
   gboolean valid = TRUE;
+  gsize previous_end = 0;
   for (guint i = 0; i < planes && valid; i++)
     {
-      guint component = i;
-      guint step = GST_VIDEO_INFO_COMP_PSTRIDE (input, component);
-      guint rows = GST_VIDEO_INFO_COMP_HEIGHT (output, component);
-      gsize bytes = (gsize) GST_VIDEO_INFO_COMP_WIDTH (output, component) * step;
+      /* All supported planar formats are 4:2:0. In NV12/NV21 the
+       * component stride includes both interleaved chroma bytes. */
+      guint step = GST_VIDEO_INFO_COMP_PSTRIDE (input, i);
+      guint rows = GST_VIDEO_INFO_COMP_HEIGHT (output, i);
+      guint columns = GST_VIDEO_INFO_COMP_WIDTH (output, i);
+      gsize bytes = (gsize) columns * step;
       gint stride = meta ? meta->stride[i] : input->stride[i];
       gsize start = meta ? meta->offset[i] : input->offset[i];
-      gsize left = (gsize) (i ? x / 2 : x) * step;
-      guint top = i ? y / 2 : y;
-      if (stride <= 0 || left + bytes > (gsize) stride || start > map.size ||
-          (gsize) (top + rows - 1) > (map.size - start) / stride)
+      gsize full_row = (gsize) GST_VIDEO_INFO_COMP_WIDTH (input, i) * step;
+      guint full_rows = GST_VIDEO_INFO_COMP_HEIGHT (input, i);
+      if (stride <= 0 || full_row > (gsize) stride || start < previous_end ||
+          start > map.size || full_row > map.size - start ||
+          full_rows - 1 > (map.size - start - full_row) / stride)
         {
           valid = FALSE;
           break;
         }
+      previous_end = start + (gsize) (full_rows - 1) * stride + full_row;
+
+      guint left = x, top = y, visible_cols = columns, visible_rows = rows;
+      if (i)
+        {
+          /* A chroma sample shared with a hidden pixel is private. Round
+           * inward, except at the physical edge of an odd-sized frame.
+           * Extend the last safe sample instead of dropping the frame
+           * (intervideo would otherwise repeat the previous window). */
+          guint right = x + output->width, bottom = y + output->height;
+          left = (x + 1) / 2;
+          top = (y + 1) / 2;
+          guint end_x = (right + (right == (guint) input->width)) / 2;
+          guint end_y = (bottom + (bottom == (guint) input->height)) / 2;
+          visible_cols = end_x > left ? end_x - left : 0;
+          visible_rows = end_y > top ? end_y - top : 0;
+        }
       for (guint row = 0; row < rows; row++)
         {
-          gsize pos = start + (gsize) (top + row) * stride;
-          if (left + bytes > map.size - pos)
+          guint8 *dest = destination + output->offset[i] + (gsize) row * output->stride[i];
+          if (!visible_cols || !visible_rows)
             {
-              valid = FALSE;
-              break;
+              memset (dest, 128, bytes);
+              continue;
             }
-          gsize dest = output->offset[i] + (gsize) row * output->stride[i];
-          memcpy (destination + dest, map.data + pos + left, bytes);
+          gsize pos = start + (gsize) (top + MIN (row, visible_rows - 1)) * stride;
+          memcpy (dest, map.data + pos + (gsize) left * step, (gsize) visible_cols * step);
+          for (guint col = visible_cols; col < columns; col++)
+            memcpy (dest + col * step, dest + (visible_cols - 1) * step, step);
+
+          /* The unused byte in packed RGB is not an alpha channel. */
+          GstVideoFormat format = GST_VIDEO_INFO_FORMAT (input);
+          if (format == GST_VIDEO_FORMAT_RGBx || format == GST_VIDEO_FORMAT_BGRx ||
+              format == GST_VIDEO_FORMAT_xRGB || format == GST_VIDEO_FORMAT_xBGR)
+            {
+              guint unused = format == GST_VIDEO_FORMAT_RGBx || format == GST_VIDEO_FORMAT_BGRx ? 3 : 0;
+              for (guint col = 0; col < columns; col++)
+                dest[col * 4 + unused] = 255;
+            }
         }
     }
   gst_buffer_unmap (in, &map);
@@ -135,12 +168,6 @@ crop_chain (GstPad *pad G_GNUC_UNUSED, GstObject *parent, GstBuffer *input)
   guint width = crop ? crop->width : w, height = crop ? crop->height : h;
   if ((crop && gst_buffer_get_n_meta (buffer, GST_VIDEO_CROP_META_API_TYPE) != 1) ||
       !width || !height || x >= w || y >= h || width > w - x || height > h - y)
-    return GST_FLOW_OK;
-  /* Chroma samples in 4:2:0 cover a 2x2 area. Never share one with a
-   * hidden neighbouring pixel at a cropped edge. */
-  if (GST_VIDEO_INFO_N_PLANES (&self->input) > 1 &&
-      ((x & 1) || (y & 1) || ((width & 1) && x + width < w) ||
-       ((height & 1) && y + height < h)))
     return GST_FLOW_OK;
   if (!gst_video_info_set_format (&output, GST_VIDEO_INFO_FORMAT (&self->input), width, height))
     return GST_FLOW_ERROR;
