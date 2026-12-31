@@ -26,6 +26,8 @@ struct _NdFilePlayer
   gint64 deadline_us;
   gint64 remaining_us;
   gboolean confirmed;
+  gboolean paused;
+  gboolean controlling;
   gboolean completed;
   guint port;
   guint phase;
@@ -70,6 +72,7 @@ reset (NdFilePlayer *self)
   self->pairing = self->stopping = self->forgetting = FALSE;
   self->sequence = 0;
   self->confirmed = FALSE;
+  self->paused = self->controlling = FALSE;
   self->deadline_us = self->remaining_us = 0;
   self->port = self->phase = 0;
   self->software = FALSE;
@@ -105,11 +108,26 @@ nd_file_player_completed (NdFilePlayer *self)
 
 static const gchar *error_message (NdFilePlayer *self, const gchar *code);
 
+static void
+control_failed (NdFilePlayer *self)
+{
+  g_clear_handle_id (&self->timer, g_source_remove);
+  g_clear_pointer (&self->pending, g_free);
+  self->controlling = FALSE;
+  g_signal_emit (self, state_signal, 0, "control_failed",
+                 _("The receiver did not confirm the playback command. Try again."));
+}
+
 static gboolean
 expired (gpointer data)
 {
   NdFilePlayer *self = data;
   self->timer = 0;
+  if (self->controlling)
+    {
+      control_failed (self);
+      return G_SOURCE_REMOVE;
+    }
   drop_client (self);
   finish (self, self->desktop && self->phase && self->phase < 3 ?
           error_message (self, "HTTP_UNREACHABLE") :
@@ -202,12 +220,19 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
   g_autofree gchar *frame = json_to_string (root, FALSE);
   if (!nd_go_client_send (self->client, frame, NULL))
     {
+      if (self->controlling)
+        {
+          control_failed (self);
+          return;
+        }
       drop_client (self);
       finish (self, _("The media request could not be sent."));
       return;
     }
   g_clear_handle_id (&self->timer, g_source_remove);
-  if (self->desktop)
+  if (self->controlling)
+    self->timer = g_timeout_add (15000, expired, self);
+  else if (self->desktop)
     desktop_deadline (self, g_str_equal (op, "start"));
   else
     self->timer = g_timeout_add (self->stopping || self->forgetting ? 3000 : 45000, expired, self);
@@ -287,6 +312,14 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       if (g_strcmp0 (text_field (obj, "reply"), self->pending))
         return;
       g_clear_pointer (&self->pending, g_free);
+      if (self->controlling)
+        {
+          /* Acceptance only acknowledges receipt. A matching state event
+           * must follow before the UI can change its confirmed state. */
+          if (!json_object_get_boolean_member (obj, "ok"))
+            control_failed (self);
+          return;
+        }
       if (!json_object_get_boolean_member (obj, "ok"))
         {
           if (self->stopping || self->sequence)
@@ -349,6 +382,23 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
     return;
   else if (g_str_equal (event, "error"))
     finish (self, error_message (self, text_field (obj, "code")));
+  else if (self->confirmed && !self->desktop)
+    {
+      if (!self->controlling || self->pending)
+        return;
+      if (g_str_equal (event, "control_failed"))
+        {
+          control_failed (self);
+          return;
+        }
+      const gchar *expected = self->paused ? "playing" : "paused";
+      if (!g_str_equal (event, "state") || !g_str_equal (text_field (obj, "state"), expected))
+        return;
+      self->paused = !self->paused;
+      self->controlling = FALSE;
+      g_clear_handle_id (&self->timer, g_source_remove);
+      g_signal_emit (self, state_signal, 0, expected, self->route->name);
+    }
   else if (g_str_equal (event, "pairing_required") && !self->pairing)
     {
       if (self->desktop)
@@ -468,11 +518,24 @@ nd_file_player_pair (NdFilePlayer *self, const gchar *pin)
     }
 }
 
+gboolean
+nd_file_player_set_paused (NdFilePlayer *self, gboolean paused)
+{
+  if (!self->uuid || !self->ready || self->desktop || !self->confirmed ||
+      self->stopping || self->pairing || self->controlling || self->pending ||
+      self->paused == paused)
+    return FALSE;
+  self->controlling = TRUE;
+  command (self, paused ? "pause" : "resume", NULL);
+  return self->controlling;
+}
+
 void
 nd_file_player_stop (NdFilePlayer *self)
 {
   if (!self->uuid || self->stopping)
     return;
+  self->controlling = FALSE;
   self->stopping = TRUE;
   if (!self->ready || self->desktop)
     {

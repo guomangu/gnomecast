@@ -10,7 +10,7 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (NdFilePlayer, nd_file_player, ND, FILE_PLAYER, GObject)
 
 /* "state" (name, detail) reports connecting, pairing, playing, stopping,
- * ended, error and forgotten. Detail is always suitable for plain text. */
+ * paused, control_failed, ended, error and forgotten. Detail is always suitable for plain text. */
 NdFilePlayer *nd_file_player_new (void);
 /* True only inside the synchronous "ended" state callback for a confirmed
  * natural file end. Read before starting another item. Missing or ambiguous
@@ -26,6 +26,9 @@ const gchar *nd_file_player_get_encoder (NdFilePlayer *self);
  * Always consumes fd. Desktop playing detail is "live" or "video_only". */
 void nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill, gboolean audio, gboolean window, gboolean economy, gboolean software);
 void nd_file_player_pair (NdFilePlayer *self, const gchar *pin);
+/* File only. TRUE means submitted, not confirmed. Keep the previous state
+ * until paused, playing, control_failed or a terminal event arrives. */
+gboolean nd_file_player_set_paused (NdFilePlayer *self, gboolean paused);
 void nd_file_player_stop (NdFilePlayer *self);
 void nd_file_player_forget (NdFilePlayer *self);
 
