@@ -402,26 +402,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			state = "idle"
 			completed = !desktop && stateBefore == "playing" && err == nil && ctx.Err() == nil
 			if err != nil && err != errUnconfirmedEnd && stateBefore != "stopping" {
-				switch {
-				case errors.Is(err, errHTTPUnreachable):
-					failureCode = "HTTP_UNREACHABLE"
-				case errors.Is(err, errCapture):
-					failureCode = "CAPTURE_FAILED"
-				case errors.Is(err, errSubtitle):
-					failureCode = "SUBTITLE_UNAVAILABLE"
-				case errors.Is(err, errAudioTrack):
-					failureCode = "AUDIO_TRACK_UNAVAILABLE"
-				case errors.Is(err, errAdapt):
-					failureCode = "TRANSCODER_FAILED"
-				case errors.Is(err, errRoute):
-					failureCode = "UNSUPPORTED_ROUTE"
-				case active.Route.AirPlay1 && errors.Is(err, errPair):
-					failureCode = "AIRPLAY_AUTH_REQUIRED"
-				case errors.Is(err, errPair):
-					failureCode = "PAIRING_REJECTED"
-				default:
-					failureCode = "PLAYBACK_FAILED"
-				}
+				failureCode = playbackCode(err, active.Route.AirPlay1)
 				if err := event("error"); err != nil {
 					return err
 				}
@@ -580,5 +561,45 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				}(done, playing, preparing)
 			}
 		}
+	}
+}
+
+// Do not serialize receiver replies, paths, addresses or transport URLs.
+func playbackCode(err error, legacy bool) string {
+	switch {
+	case errors.Is(err, errPlayRejected):
+		return "PLAY_REJECTED"
+	case errors.Is(err, errPlayTimeout):
+		return "PLAY_TIMEOUT"
+	case errors.Is(err, errPlayFailed):
+		return "PLAY_FAILED"
+	case errors.Is(err, errHTTPHeadOnly):
+		return "HTTP_HEAD_ONLY"
+	case errors.Is(err, errHTTPRejected):
+		return "HTTP_REJECTED"
+	case errors.Is(err, errHTTPNoData):
+		return "HTTP_NO_DATA"
+	case errors.Is(err, errHTTPPlaylistOnly):
+		return "HTTP_PLAYLIST_ONLY"
+	case errors.Is(err, errHTTPInterrupted):
+		return "HTTP_INTERRUPTED"
+	case errors.Is(err, errHTTPUnreachable):
+		return "HTTP_UNREACHABLE"
+	case errors.Is(err, errCapture):
+		return "CAPTURE_FAILED"
+	case errors.Is(err, errSubtitle):
+		return "SUBTITLE_UNAVAILABLE"
+	case errors.Is(err, errAudioTrack):
+		return "AUDIO_TRACK_UNAVAILABLE"
+	case errors.Is(err, errAdapt):
+		return "TRANSCODER_FAILED"
+	case errors.Is(err, errRoute):
+		return "UNSUPPORTED_ROUTE"
+	case legacy && errors.Is(err, errPair):
+		return "AIRPLAY_AUTH_REQUIRED"
+	case errors.Is(err, errPair):
+		return "PAIRING_REJECTED"
+	default:
+		return "PLAYBACK_FAILED"
 	}
 }
