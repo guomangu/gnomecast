@@ -13,7 +13,7 @@ DESKTOP = Path(__file__).resolve().parents[1] / "packaging" / f"{APP_ID}.desktop
 
 
 def check(build, desktop=DESKTOP):
-    header = build / "config.h"
+    header = build / "gnome-network-displays-config.h"
     text = header.read_text(encoding="utf-8")
     for key, expected in {
         "ND_GNOMECAST_PREVIEW": "1",
