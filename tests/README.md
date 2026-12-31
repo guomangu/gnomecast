@@ -5,3 +5,5 @@ Meson déclare les tests dans src/meson.build et src/wfd/meson.build. Lancer `me
 `meson test -C build wfd-pattern --print-errorlogs` sollicite les signaux du récepteur factice et vérifie deux cycles avec vidéo 640×360 à 30 images/s et audio stéréo 48 kHz à faible volume vers fakesink. Nécessite les plugins GStreamer de base. Ce contrôle ne couvre ni RTSP, ni les encodeurs, ni le rendu sur téléviseur.
 
 Avec le [moteur préparé](../scripts/README.md), lancer `python3 tests/test-dlna.py /chemin/gnd-go2tv`. Le lecteur simulé sur boucle locale vérifie les commandes SOAP, HEAD, une plage HTTP, SIGTERM et la fermeture du serveur. Il ne décode pas le média.
+
+Le test DLNA vérifie aussi le corps entier, les plages hors limites (416), les chemins et requêtes non autorisés (404) et le refus de POST (405).

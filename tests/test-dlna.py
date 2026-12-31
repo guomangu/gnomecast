@@ -72,6 +72,25 @@ class DLNA(unittest.TestCase):
             self.assertEqual(response.status, 206)
             self.assertEqual(response.getheader("Content-Range"), f"bytes 20-51/{len(data)}")
             self.assertEqual(response.read(), data[20:52])
+            for method, path, headers, status in [
+                ("GET", target, {}, 200),
+                ("GET", target, {"Range": "bytes=99999-"}, 416),
+                ("GET", "/", {}, 404),
+                ("GET", target + "/../other", {}, 404),
+                ("GET", target + "?file=other", {}, 404),
+                ("POST", target, {}, 405),
+            ]:
+                with self.subTest(method=method, expected=status):
+                    conn.request(method, path, headers=headers)
+                    reply = conn.getresponse()
+                    self.assertEqual(reply.status, status)
+                    body = reply.read()
+                    if status == 200:
+                        self.assertEqual(body, data)
+                    elif status == 416:
+                        self.assertEqual(reply.getheader("Content-Range"), f"bytes */{len(data)}")
+                    else:
+                        self.assertNotIn(data, body)
             conn.close()
             proc.terminate()
             self.assertEqual(device.actions.get(timeout=5)[0], "Stop")
