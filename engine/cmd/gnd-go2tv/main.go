@@ -131,6 +131,13 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 			return ctx.Err()
 		}
 	}
+	var captions []byte
+	if r.Route.Protocol == "cast" && !r.Route.AudioOnly && r.Source.Subtitle != nil {
+		captions = castWebVTT(ctx, r.Source)
+		if captions != nil {
+			r.Source.Subtitle = nil
+		}
+	}
 	filename, cleanup, err := prepareFile(ctx, r)
 	if err != nil {
 		return errors.Join(errAdapt, err)
@@ -176,8 +183,15 @@ func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(co
 		return errors.New("cannot bind media socket")
 	}
 	defer listener.Close()
+	handler := mediaHandler(file, info, path, mediaType, peer)
+	if captions != nil {
+		rand.Read(token[:])
+		subPath := "/" + hex.EncodeToString(token[:]) + ".vtt"
+		r.SubtitleURL = "http://" + listener.Addr().String() + subPath
+		handler = castHandler(handler, path, subPath, peer, captions)
+	}
 	server := http.Server{
-		Handler:     mediaHandler(file, info, path, mediaType, peer),
+		Handler:     handler,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
 	}

@@ -11,6 +11,7 @@ import (
 )
 
 type fakeRemote struct {
+	subtitle                                             string
 	connected, stopped, finished, closed, paired, loaded bool
 	live                                                 bool
 	polls                                                int
@@ -35,7 +36,7 @@ type castDouble struct{ *fakeRemote }
 
 func (c castDouble) ConnectContext(context.Context) error { c.connected = true; return nil }
 func (c castDouble) LoadMediaContext(_ context.Context, r castprotocol.LoadRequest) error {
-	c.loaded = c.connected && r.MediaURL == testRemoteURL && r.Live == c.live && ((!c.live && r.ContentType == "video/mp4") || (c.live && r.ContentType == "application/vnd.apple.mpegurl"))
+	c.loaded = r.SubtitleURL == c.subtitle && c.connected && r.MediaURL == testRemoteURL && r.Live == c.live && ((!c.live && r.ContentType == "video/mp4") || (c.live && r.ContentType == "application/vnd.apple.mpegurl"))
 	return nil
 }
 func (c castDouble) GetStatus() (*castprotocol.CastStatus, error) {
@@ -76,6 +77,10 @@ func TestRemoteAdapters(t *testing.T) {
 					f.cancel = cancel
 				}
 				r := request{Route: route{Protocol: protocol, Device: "unit", Interface: "dummy0", Location: "169.254.1.2:9001"}}
+				if protocol == "cast" && mode == "finish" {
+					r.SubtitleURL = testRemoteURL + ".vtt"
+					f.subtitle = r.SubtitleURL
+				}
 				adapters := remoteAdapters{
 					interval: time.Millisecond,
 					cast: func(addr string) (castSession, error) {

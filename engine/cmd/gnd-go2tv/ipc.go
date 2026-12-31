@@ -17,6 +17,7 @@ var errPair = errors.New("pairing failed")
 const maxLine = 256 * 1024
 
 type request struct {
+	SubtitleURL                string `json:"-"`
 	V                          int
 	ID, Op, Session, Interface string
 	Generation                 uint64
