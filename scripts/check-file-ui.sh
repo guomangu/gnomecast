@@ -50,13 +50,16 @@ capture start
 click 340 132
 capture queue
 click 245 224
-sleep 2
+chooser=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --name "^Select a Folder$" | head -1)
+timeout 5 xdotool windowfocus --sync "$chooser"
+sleep 0.6
 xdotool key ctrl+l
 sleep 0.6
 xdotool key ctrl+a
 xdotool type --delay 80 /tmp/queue
 sleep 1
-xdotool key Return
+xdotool key End Return
+timeout 10 bash -c 'while xdotool search --onlyvisible --all --pid "$1" --name "^Select a Folder$" >/dev/null; do sleep .1; done' bash "$app"
 sleep 1
 capture selected
 xdotool windowfocus "$window"
