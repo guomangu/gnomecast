@@ -28,7 +28,8 @@ xdp_portal_create_screencast_session (XdpPortal *portal, XdpOutputType outputs,
                                       XdpPersistMode persist, const char *token,
                                       GCancellable *cancel, GAsyncReadyCallback cb, gpointer data)
 {
-  g_assert_cmpint (outputs, ==, XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW);
+  g_assert_cmpint (outputs, ==, XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW |
+                   (g_getenv ("NATIVE_RETRY") ? XDP_OUTPUT_VIRTUAL : 0));
   attempt++;
   record ("create");
   g_autoptr (GTask) task = g_task_new (portal, cancel, cb, data);
