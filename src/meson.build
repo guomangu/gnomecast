@@ -189,3 +189,10 @@ test('public-protocol', executable('test-public-protocol',
   include_directories: include_directories('.'),
   dependencies: gnome_nd_common_deps,
   build_by_default: false))
+
+test('wfd-pattern', executable('test-wfd-pattern',
+  '../tests/test-wfd-pattern.c', gnome_nd_common_sources,
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps,
+  link_with: [wfd_server, cc_cast_channel],
+  build_by_default: false))

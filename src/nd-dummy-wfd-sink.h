@@ -11,4 +11,6 @@ G_DECLARE_FINAL_TYPE (NdDummyWFDSink, nd_dummy_wfd_sink, ND, DUMMY_WFD_SINK, GOb
 NdDummyWFDSink * nd_dummy_wfd_sink_new (void);
 NdDummyWFDSink * nd_dummy_wfd_sink_from_uri (gchar *uri);
 
+NdDummyWFDSink * nd_dummy_wfd_sink_new_pattern (void);
+
 G_END_DECLS

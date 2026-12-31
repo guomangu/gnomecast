@@ -30,6 +30,7 @@ struct _NdDummyWFDSink
   GObject        parent_instance;
 
   NdSinkState    state;
+  gboolean       pattern;
 
   gchar         *uuid;
 
@@ -87,7 +88,7 @@ nd_dummy_wfd_sink_get_property (GObject    *object,
       break;
 
     case PROP_DISPLAY_NAME:
-      g_value_set_string (value, "Dummy WFD Sink");
+      g_value_set_string (value, sink->pattern ? "Dummy WFD Test Pattern" : "Dummy WFD Sink");
       break;
 
     case PROP_MATCHES:
@@ -278,6 +279,18 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
 
   g_assert (self->server == NULL);
   self->server = wfd_server_new ();
+  if (self->pattern)
+    {
+      g_autoptr(GstElement) video = gst_element_factory_make ("videotestsrc", NULL);
+      g_autoptr(GstElement) audio = gst_element_factory_make ("audiotestsrc", NULL);
+
+      if (!video || !audio)
+        {
+          g_warning ("NdDummyWFDSink: Missing GStreamer test sources");
+          goto error;
+        }
+      gst_rtsp_server_set_address (GST_RTSP_SERVER (self->server), "127.0.0.1");
+    }
 
   have_wfd_codecs = wfd_server_lookup_encoders (self->server,
                                                 &missing_video,
@@ -377,6 +390,39 @@ nd_dummy_wfd_sink_new (void)
 {
   return g_object_new (ND_TYPE_DUMMY_WFD_SINK,
                        NULL);
+}
+
+static GstElement *
+pattern_video (NdDummyWFDSink *sink, gpointer user_data)
+{
+  GstElement *source = gst_element_factory_make ("videotestsrc", NULL);
+
+  if (!source)
+    return NULL;
+  g_object_set (source, "is-live", TRUE, NULL);
+  return g_object_ref_sink (source);
+}
+
+static GstElement *
+pattern_audio (NdDummyWFDSink *sink, gpointer user_data)
+{
+  GstElement *source = gst_element_factory_make ("audiotestsrc", NULL);
+
+  if (!source)
+    return NULL;
+  g_object_set (source, "is-live", TRUE, "volume", 0.02, NULL);
+  return g_object_ref_sink (source);
+}
+
+NdDummyWFDSink *
+nd_dummy_wfd_sink_new_pattern (void)
+{
+  NdDummyWFDSink *sink = nd_dummy_wfd_sink_new ();
+
+  sink->pattern = TRUE;
+  g_signal_connect (sink, "create-source", G_CALLBACK (pattern_video), NULL);
+  g_signal_connect (sink, "create-audio-source", G_CALLBACK (pattern_audio), NULL);
+  return sink;
 }
 
 /**

@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <gst/gst.h>
+#include "nd-dummy-provider.h"
+#include "nd-dummy-wfd-sink.h"
+
+static void
+add_branch (GstElement *pipeline, NdSink *sink, gboolean audio)
+{
+  g_autoptr(GstElement) source = NULL;
+  g_autoptr(GstCaps) caps = gst_caps_from_string (audio ?
+    "audio/x-raw,rate=48000,channels=2" :
+    "video/x-raw,width=640,height=360,framerate=30/1");
+  GstElement *target = gst_element_factory_make ("fakesink", audio ? "audio" : "video");
+
+  g_signal_emit_by_name (sink, audio ? "create-audio-source" : "create-source", &source);
+  g_assert_nonnull (source);
+  g_assert_nonnull (target);
+  g_assert_cmpstr (GST_OBJECT_NAME (gst_element_get_factory (source)), ==,
+                   audio ? "audiotestsrc" : "videotestsrc");
+  if (audio)
+    {
+      gdouble volume = 0;
+      g_object_get (source, "volume", &volume, NULL);
+      g_assert_cmpfloat (volume, >, 0);
+      g_assert_cmpfloat (volume, <=, 0.03);
+    }
+  g_object_set (source, "num-buffers", 3, NULL);
+  gst_bin_add_many (GST_BIN (pipeline), source, target, NULL);
+  g_assert_true (gst_element_link_filtered (source, target, caps));
+}
+
+static void
+test_pattern (void)
+{
+  g_autoptr(NdDummyProvider) provider = nd_dummy_provider_new_pattern ();
+  g_autoptr(GList) sinks = nd_provider_get_sinks (ND_PROVIDER (provider));
+
+  g_assert_cmpuint (g_list_length (sinks), ==, 1);
+  g_assert_true (ND_IS_DUMMY_WFD_SINK (sinks->data));
+  for (guint n = 0; n < 2; n++)
+    {
+      g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
+      g_autoptr(GstBus) bus = gst_element_get_bus (pipeline);
+      g_autoptr(GstMessage) message = NULL;
+
+      add_branch (pipeline, sinks->data, FALSE);
+      add_branch (pipeline, sinks->data, TRUE);
+      g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+      message = gst_bus_timed_pop_filtered (bus, 5 * GST_SECOND, GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+      g_assert_nonnull (message);
+      g_assert_cmpint (GST_MESSAGE_TYPE (message), ==, GST_MESSAGE_EOS);
+      for (guint i = 0; i < 2; i++)
+        {
+          g_autoptr(GstElement) target = gst_bin_get_by_name (GST_BIN (pipeline), i ? "audio" : "video");
+          g_autoptr(GstSample) sample = NULL;
+          g_object_get (target, "last-sample", &sample, NULL);
+          g_assert_nonnull (sample);
+          g_assert_true (GST_BUFFER_PTS_IS_VALID (gst_sample_get_buffer (sample)));
+        }
+      g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_NULL), ==, GST_STATE_CHANGE_SUCCESS);
+    }
+}
+
+int
+main (int argc, char **argv)
+{
+  gst_init (&argc, &argv);
+  g_test_init (&argc, &argv, NULL);
+  g_test_add_func ("/wfd/pattern", test_pattern);
+  return g_test_run ();
+}
