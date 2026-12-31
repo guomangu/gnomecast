@@ -810,3 +810,21 @@ msgstr "Ce récepteur ou ce fichier ne permet pas de changer la position de lect
 
 msgid "The receiver did not confirm the seek. Try again."
 msgstr "Le récepteur n’a pas confirmé le déplacement. Réessayez."
+
+msgid "Could not seek in this Miracast file. Try again."
+msgstr "Impossible de changer la position de lecture de ce fichier Miracast. Réessayez."
+
+msgid "Seeking…"
+msgstr "Déplacement en cours…"
+
+msgid "Photos have a fixed display time."
+msgstr "Les photos ont une durée d’affichage fixe."
+
+msgid "Miracast seeking is unavailable with external subtitles."
+msgstr "Miracast ne permet pas de changer la position de lecture avec des sous-titres externes."
+
+msgid "Seeking requires a known duration."
+msgstr "La durée du média doit être connue pour changer la position de lecture."
+
+msgid "This file does not support seeking."
+msgstr "Ce fichier ne permet pas de changer la position de lecture."
