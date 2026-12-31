@@ -17,3 +17,8 @@ option('systemd_resolved',
        type: 'boolean',
        value: false,
        description: 'Enable systemd-resolved based mDNS discovery')
+
+option('go2tv_module',
+       type: 'string',
+       value: '',
+       description: 'Absolute path to prepared Go2TV module with vendor (empty disables helper)')

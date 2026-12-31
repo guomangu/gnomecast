@@ -28,3 +28,13 @@ Les dépendances et la chaîne Go doivent être fournies séparément pour
 compiler hors ligne. Une deuxième exécution sur le même dossier doit échouer.
 
 Pour qualifier une révision immuable, utiliser `scripts/check-revision.sh HEAD` ou remplacer HEAD par un SHA contenant check-native.sh. Le répertoire temporaire est supprimé à la sortie.
+
+## Construction privée facultative
+
+Dans le module préparé, fournir les dépendances par `go mod vendor` lors de
+la phase de récupération puis rendre Go 1.27.5 disponible dans le PATH.
+Depuis le dépôt, lancer `meson setup build -Dgo2tv_module=/chemin/neuf/module`
+puis `meson compile -C build`. Chaque compilation vérifie les fichiers Go
+du moteur et les dépendances sans accès au proxy Go ni téléchargement
+de chaîne. Récréer le module si les sources changent. Meson installe
+`gnd-go2tv` dans libexec. L’option vide conserve la compilation native seule.
