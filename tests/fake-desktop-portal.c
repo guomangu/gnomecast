@@ -117,6 +117,55 @@ locate_row (GtkWidget *widget, GtkWidget *window)
   return FALSE;
 }
 
+static void
+inspect_diagnostics (GtkWidget *widget)
+{
+  static const char *steps[] = { "listening", "playing", "requested", "sending" };
+  static const char *phases[] = { "Listening for the receiver", "Listening for the receiver",
+                                  "Stream requested", "Sending media" };
+  static guint step;
+  static int first_time = -1;
+
+  if (GTK_IS_LABEL (widget))
+    {
+      const char *id = gtk_buildable_get_buildable_id (GTK_BUILDABLE (widget));
+      const char *text = gtk_label_get_text (GTK_LABEL (widget));
+      if (g_strcmp0 (id, "connect_diagnostics") == 0 ||
+          g_strcmp0 (id, "stream_diagnostics") == 0)
+        {
+          g_assert_null (strstr (text, "://"));
+          g_assert_null (strstr (text, "test-secret"));
+          if (!g_file_test ("/tmp/sending-issued", G_FILE_TEST_EXISTS))
+            g_assert_null (strstr (text, "Sending media"));
+          if (step >= G_N_ELEMENTS (steps) || !gtk_widget_get_mapped (widget) ||
+              g_strcmp0 (id, step ? "stream_diagnostics" : "connect_diagnostics") != 0 ||
+              !strstr (text, phases[step]))
+            return;
+          g_assert_nonnull (strstr (text, "Go2TV"));
+          g_assert_nonnull (strstr (text, "AirPlay"));
+          g_assert_nonnull (strstr (text, "test0"));
+          g_assert_nonnull (strstr (text, "Local port 45678"));
+          g_assert_cmpint (strstr (text, "Playback confirmed") != NULL, ==, step > 0);
+          int minutes, seconds;
+          const char *clock = strchr (text, '\n');
+          g_assert_nonnull (clock);
+          g_assert_cmpint (sscanf (clock, "%d:%d", &minutes, &seconds), ==, 2);
+          int elapsed = minutes * 60 + seconds;
+          if (!step)
+            first_time = elapsed;
+          if (step == 3 && elapsed <= first_time)
+            return;
+          g_autofree char *ack = g_strconcat ("/tmp/seen-", steps[step], NULL);
+          g_print ("GTK %s: %s\n", id, text);
+          step++;
+          g_assert_true (g_file_set_contents (ack, "", 0, NULL));
+        }
+    }
+  for (GtkWidget *child = gtk_widget_get_first_child (widget); child;
+       child = gtk_widget_get_next_sibling (child))
+    inspect_diagnostics (child);
+}
+
 static gboolean
 locate (gpointer data)
 {
@@ -124,8 +173,10 @@ locate (gpointer data)
     return G_SOURCE_CONTINUE;
   g_autoptr (GList) windows = gtk_window_list_toplevels ();
   for (GList *w = windows; w; w = w->next)
-    if (locate_row (w->data, w->data))
-      break;
+    {
+      inspect_diagnostics (w->data);
+      locate_row (w->data, w->data);
+    }
   return G_SOURCE_CONTINUE;
 }
 

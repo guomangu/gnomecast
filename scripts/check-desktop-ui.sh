@@ -28,13 +28,15 @@ sleep 1
 timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
 read -r x y < /tmp/coords
 echo "$x $y"; xdotool mousemove 2 2 sleep .1 mousemove --window "$window" "$x" "$y" sleep .2 click 1
-sleep 2
-kill -0 "$app"
 if [ -n "${DENY:-}" ]; then
+  sleep 2
   printf '%s\n' discover create deny | diff - /tmp/actions
 else
-  printf '%s\n' discover create accept open fd3 playing portal-closed eof | diff - /tmp/actions
+  timeout 15 bash -c 'until grep -qx eof /tmp/actions; do sleep .1; done'
+  for phase in listening playing requested sending; do test -f "/tmp/seen-$phase"; done
+  printf '%s\n' discover create accept open fd3 listening playing requested sending portal-closed eof | diff - /tmp/actions
 fi
+kill -0 "$app"
 ACTIONS
 done
 CONTAINER
