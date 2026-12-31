@@ -524,8 +524,8 @@ msgstr "La diffusion en direct s’est interrompue. Vérifiez le récepteur et l
 msgid "Screen sharing was cancelled or denied. Select the receiver to try again."
 msgstr "Le partage d’écran a été annulé ou refusé. Sélectionnez le récepteur pour réessayer."
 
-msgid "Cannot prepare X11 capture. Check the GStreamer ximagesrc and inter plugins, then try again."
-msgstr "Impossible de préparer la capture X11. Vérifiez les greffons GStreamer ximagesrc et inter, puis réessayez."
+msgid "Select a receiver, then choose a screen or window in the GNOME portal. Numbered workspaces are not separate sources. A virtual monitor is available only if the portal offers one."
+msgstr "Sélectionnez un récepteur, puis un écran ou une fenêtre dans le portail GNOME. Les bureaux numérotés ne sont pas proposés séparément. Un moniteur virtuel n’est disponible que si le portail le propose."
 
 msgid "Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."
 msgstr "Impossible de préparer la capture d’écran. Vérifiez PipeWire et les greffons GStreamer pipewiresrc et inter, puis réessayez."
