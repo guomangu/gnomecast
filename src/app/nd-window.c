@@ -111,6 +111,15 @@ struct _NdWindow
   GListStore      *connect_sink_list_model;
 
   GtkLabel        *connect_state_label;
+  GtkLabel        *connect_diagnostics;
+  GtkLabel        *stream_diagnostics;
+  guint            diagnostic_timer;
+  gint64           diagnostic_started;
+  const gchar     *diagnostic_protocol;
+  const gchar     *diagnostic_phase;
+  gchar           *diagnostic_interface;
+  guint            diagnostic_port;
+  gboolean         playback_confirmed;
   GtkButton       *connect_cancel;
 
   GtkListBox      *stream_sink_list;
@@ -270,9 +279,107 @@ release_binding (gpointer binding)
   g_object_unref (binding);
 }
 
+static const gchar *native_protocol (NdSink *sink);
+
+/* Only fixed labels, a validated interface name, the observed port and
+ * elapsed time belong here. Never include a device URI or IPC frame. */
+static gboolean
+update_diagnostics (gpointer data)
+{
+  NdWindow *self = data;
+  const gchar *phase = self->diagnostic_phase;
+  const gchar *protocol = self->diagnostic_protocol;
+  const gchar *iface = self->diagnostic_interface;
+  guint port = self->diagnostic_port;
+  g_autofree gchar *current_interface = NULL;
+  if (self->stream_sink)
+    {
+      NdSinkState state;
+      g_object_get (self->stream_sink, "state", &state, NULL);
+      protocol = native_protocol (self->stream_sink);
+      port = nd_route_sink_listening_port (self->stream_sink);
+      current_interface = nd_route_sink_interface_name (self->stream_sink);
+      iface = self->test_pattern ? "lo" : current_interface;
+      phase = state == ND_SINK_STATE_STREAMING ? _("Stream requested") :
+              port ? _("Listening for the receiver") : _("Connecting to receiver");
+    }
+  if (!iface || !*iface || strlen (iface) >= IF_NAMESIZE ||
+      strspn (iface, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != strlen (iface))
+    iface = _("Interface unknown");
+
+  gint64 elapsed = (g_get_monotonic_time () - self->diagnostic_started) / G_USEC_PER_SEC;
+  g_autoptr(GString) text = g_string_new (NULL);
+  g_string_append_printf (text, "%s · %s · %s", self->desktop_route ? "Go2TV" : "GND", protocol, iface);
+  if (port && port <= 65535)
+    g_string_append_printf (text, " · %s %u", _("Local port"), port);
+  g_string_append_printf (text, "\n%02" G_GINT64_FORMAT ":%02" G_GINT64_FORMAT " · %s",
+                          elapsed / 60, elapsed % 60, phase);
+  if (self->playback_confirmed)
+    g_string_append_printf (text, " · %s", _("Playback confirmed"));
+  gtk_label_set_text (self->connect_diagnostics, text->str);
+  gtk_label_set_text (self->stream_diagnostics, text->str);
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+clear_diagnostics_timer (NdWindow *self)
+{
+  g_clear_handle_id (&self->diagnostic_timer, g_source_remove);
+  g_clear_pointer (&self->diagnostic_interface, g_free);
+  self->diagnostic_port = 0;
+  self->playback_confirmed = FALSE;
+  gtk_widget_set_visible (GTK_WIDGET (self->connect_diagnostics), FALSE);
+  gtk_widget_set_visible (GTK_WIDGET (self->stream_diagnostics), FALSE);
+  gtk_label_set_text (self->connect_diagnostics, "");
+  gtk_label_set_text (self->stream_diagnostics, "");
+}
+
+static void
+begin_diagnostics (NdWindow *self, NdSink *sink)
+{
+  clear_diagnostics_timer (self);
+  if (self->desktop_route)
+    {
+      const NdRoute *route = self->desktop_route;
+      self->diagnostic_protocol = g_str_equal (route->protocol, "cast") ? "Google Cast" :
+                                  g_str_equal (route->protocol, "airplay") ? "AirPlay" : "DLNA";
+      self->diagnostic_interface = g_strdup (route->interface);
+    }
+  else
+    {
+      self->diagnostic_protocol = native_protocol (sink);
+      self->diagnostic_interface = nd_route_sink_interface_name (sink);
+    }
+  self->diagnostic_phase = _("Waiting for screen selection");
+  self->diagnostic_started = g_get_monotonic_time ();
+  gtk_widget_set_visible (GTK_WIDGET (self->connect_diagnostics), TRUE);
+  gtk_widget_set_visible (GTK_WIDGET (self->stream_diagnostics), TRUE);
+  update_diagnostics (self);
+  self->diagnostic_timer = g_timeout_add (1000, update_diagnostics, self);
+}
+
+static void
+player_transport (NdFilePlayer *player, guint port, const gchar *phase, NdWindow *self)
+{
+  if (!self->desktop_route || !self->diagnostic_timer || port > 65535)
+    return;
+  if (g_strcmp0 (phase, "listening") == 0)
+    self->diagnostic_phase = _("Listening for the receiver");
+  else if (g_strcmp0 (phase, "requested") == 0)
+    self->diagnostic_phase = _("Stream requested");
+  else if (g_strcmp0 (phase, "sending") == 0)
+    self->diagnostic_phase = _("Sending media");
+  else
+    return;
+  if (port)
+    self->diagnostic_port = port;
+  update_diagnostics (self);
+}
+
 static void
 stop_cast (NdWindow *self)
 {
+  clear_diagnostics_timer (self);
   g_clear_pointer (&self->desktop_route, nd_route_free);
   g_clear_handle_id (&self->file_drain, g_source_remove);
   if (self->stream_sink)
@@ -316,6 +423,8 @@ sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
 {
   NdSinkState state;
 
+  if (self->diagnostic_timer)
+    update_diagnostics (self);
   g_object_get (sink, "state", &state, NULL);
   g_debug ("Got state change notification from streaming sink to state %s",
            g_enum_to_string (ND_TYPE_SINK_STATE, state));
@@ -366,6 +475,7 @@ sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
       break;
 
     case ND_SINK_STATE_ERROR:
+      clear_diagnostics_timer (self);
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
       g_list_store_remove_all (self->error_sink_list_model);
@@ -692,9 +802,12 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
           capture_failed (self, _("The PipeWire connection could not be opened."));
           return;
         }
+      self->diagnostic_phase = _("Connecting to receiver");
+      update_diagnostics (self);
       nd_file_player_start_desktop (self->player, self->desktop_route, fd, node);
       return;
     }
+  self->diagnostic_phase = _("Connecting to receiver");
   prepare_audio (self, request->generation);
 }
 
@@ -706,6 +819,7 @@ portal_unavailable (NdWindow *self, guint64 generation, GError *error)
       nd_capture_can_fallback_x11 (g_getenv ("XDG_SESSION_TYPE"), error))
     {
       self->use_x11 = TRUE;
+      self->diagnostic_phase = _("Connecting to receiver");
       prepare_audio (self, generation);
       return;
     }
@@ -905,6 +1019,11 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       const gchar *target = detail;
       if (self->desktop_route)
         {
+          if (playing)
+            {
+              self->playback_confirmed = TRUE;
+              update_diagnostics (self);
+            }
           target = self->desktop_route->name;
           source = !playing ? _("Desktop") :
                    g_strcmp0 (detail, "video_only") == 0 ? _("Live · No system audio") : _("Live");
@@ -914,8 +1033,15 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       gtk_stack_set_visible_child_name (self->step_stack, playing ? "stream" : "connect");
       return;
     }
+  g_autofree gchar *failure = NULL;
   if (self->desktop_route)
-    stop_cast (self);
+    {
+      if (g_str_equal (state, "error"))
+        failure = g_strdup_printf ("%s\n\n%s\n\n%s", detail,
+                                   gtk_label_get_text (self->connect_diagnostics),
+                                   _("Check that the receiver supports live video and can reach the local port. Keep network protections enabled."));
+      stop_cast (self);
+    }
   if (g_str_equal (state, "stopping"))
     {
       gtk_label_set_text (self->connect_state_label, _("Stopping playback…"));
@@ -927,7 +1053,7 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
   gtk_stack_set_visible_child_name (self->step_stack, "find");
   if (g_str_equal (state, "error"))
     {
-      AdwDialog *dialog = adw_alert_dialog_new (_("Media service error"), detail);
+      AdwDialog *dialog = adw_alert_dialog_new (_("Media service error"), failure ? failure : detail);
       adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
       adw_dialog_present (dialog, GTK_WIDGET (self));
     }
@@ -960,6 +1086,7 @@ show_go_route (NdWindow *self, NdRoute *route)
   if (!generation)
     return;
   self->desktop_route = nd_route_copy (route);
+  begin_diagnostics (self, NULL);
   request_portal (self, generation);
 }
 
@@ -1393,6 +1520,7 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
   guint64 generation = nd_cast_session_begin (self->cast, target, source);
   if (!generation)
     return;
+  begin_diagnostics (self, target);
   if (self->test_pattern)
     {
       start_transport (self, generation);
@@ -1541,6 +1669,8 @@ gnome_nd_window_class_init (NdWindowClass *klass)
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_diagnostics);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_cancel);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_state_label);
@@ -1626,6 +1756,7 @@ gnome_nd_window_init (NdWindow *self)
                                G_CALLBACK (restart_discovery), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->refresh_routes, "clicked",
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
       g_signal_connect_object (self->desktop_source, "toggled",
                                G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
