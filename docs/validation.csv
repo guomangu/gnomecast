@@ -35,4 +35,4 @@ SIM10-B2,aec2f1a,d0fcfc5,preview10.fc44,Ultramarine 44,isolé,Simulé,,lo,Mire +
 SIM10-B3,aec2f1a,d0fcfc5,preview10.fc44,Ultramarine 44,isolé,Simulé,,lo,Mire + son,DLNA,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,fill,Sans récepteur physique
 SIM10-B4,aec2f1a,d0fcfc5,preview10.fc44,Ultramarine 44,isolé,Simulé,,lo,Mire + son,AirPlay 1,Go2TV,H.264/AAC,640x360,30,,,,,,,ok,airplay1-fill,Sans récepteur physique
 REEL13-P2P,d2617af,,preview13.fc44,Ultramarine 44,Wayland,Fire TV Stick,,Wi-Fi Direct,Non déterminée,Miracast,GND,,,,,,,,,,échec avant IP,docs/audit-fire-tv.md,4 tentatives en configuration
-REEL14-P2P,61fe2ac,,preview14.fc44,Ultramarine 44,Wayland,Fire TV Stick,,Wi-Fi Direct,Non déterminée,Miracast,GND,,,,,,,,,,échec avant IP,docs/audit-fire-tv.md,3 supplicant-timeout
+REEL14-P2P,61fe2ac,,preview14.fc44,Ultramarine 44,Wayland,Fire TV Stick,,Wi-Fi Direct,Non déterminée,Miracast,GND,,,,,,,,,,échec avant IP,docs/audit-fire-tv.md,4 supplicant-timeout
