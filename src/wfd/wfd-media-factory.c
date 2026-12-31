@@ -384,7 +384,7 @@ create_video (WfdMediaFactory *self, GstBin *bin, gint index)
   GstElement *profile_filter = make_in_bin (bin, "capsfilter", "wfd-encoder-profile");
   if (!profile_filter)
     return NULL;
-  caps = gst_caps_from_string (high ? "video/x-h264,profile=high" :
+  caps = gst_caps_from_string (high ? "video/x-h264,profile=(string){ high, constrained-high }" :
                                      "video/x-h264,profile=(string){ constrained-baseline, baseline }");
   g_object_set (profile_filter, "caps", caps, NULL);
   caps = gst_caps_make_writable (g_steal_pointer (&caps));
@@ -811,7 +811,7 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
     }
 
   if (profile == WFD_H264_PROFILE_HIGH)
-    caps = gst_caps_from_string ("video/x-h264,stream-format=byte-stream,profile=high");
+    caps = gst_caps_from_string ("video/x-h264,stream-format=byte-stream,profile=(string){ high, constrained-high }");
   else
     {
       /* Permit both constrained-baseline and baseline. Would constrained-baseline be sufficient? */
