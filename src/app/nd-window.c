@@ -91,6 +91,7 @@ struct _NdWindow
   GtkLabel        *conversion_note;
   NdSourceSpec    *media;
   NdFilePlayer    *player;
+  NdRoute         *desktop_route;
   AdwDialog       *pair_dialog;
   GCancellable    *chooser;
   GtkWidget       *route_controls;
@@ -270,6 +271,7 @@ release_binding (gpointer binding)
 static void
 stop_cast (NdWindow *self)
 {
+  g_clear_pointer (&self->desktop_route, nd_route_free);
   g_clear_handle_id (&self->file_drain, g_source_remove);
   if (self->stream_sink)
     g_signal_handlers_disconnect_by_data (self->stream_sink, self);
@@ -608,7 +610,8 @@ prepare_audio (NdWindow *self, guint64 generation)
 static void
 capture_failed (NdWindow *self, const gchar *detail)
 {
-  stop_cast (self);
+  if (nd_cast_session_get_source (self->cast))
+    stop_cast (self);
   AdwDialog *dialog = adw_alert_dialog_new (_("Screen sharing stopped"), detail);
   adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
   adw_dialog_present (dialog, GTK_WIDGET (self));
@@ -620,8 +623,30 @@ portal_closed (XdpSession *session, NdWindow *self)
   if (self->session == session)
     {
       g_clear_object (&self->session);
+      if (self->desktop_route && nd_file_player_busy (self->player))
+        nd_file_player_stop (self->player);
       capture_failed (self, _("The screen sharing session was closed."));
     }
+}
+
+/* Discovery can expire or replace a route while the user chooses a screen.
+ * Never silently send a newly authorized capture to a different endpoint. */
+static gboolean
+desktop_route_present (NdWindow *self)
+{
+  const NdRoute *selected = self->desktop_route;
+  GPtrArray *routes = nd_route_store_list (self->routes);
+  for (guint i = 0; i < routes->len; i++)
+    {
+      const NdRoute *route = g_ptr_array_index (routes, i);
+      if (!route->audio_only &&
+          g_str_equal (route->protocol, selected->protocol) &&
+          g_str_equal (route->device, selected->device) &&
+          g_str_equal (route->interface, selected->interface) &&
+          g_str_equal (route->location, selected->location))
+        return TRUE;
+    }
+  return FALSE;
 }
 
 static void
@@ -640,6 +665,34 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
       capture_failed (self, _("No screen or window was shared."));
       return;
     }
+  if (self->desktop_route)
+    {
+      if (!desktop_route_present (self))
+        {
+          capture_failed (self, _("The receiver changed or disappeared. Select it again."));
+          return;
+        }
+      guint32 node = 0;
+      if (g_variant_is_of_type (streams, G_VARIANT_TYPE ("a(ua{sv})")) &&
+          g_variant_n_children (streams) == 1)
+        {
+          g_autoptr(GVariant) stream = g_variant_get_child_value (streams, 0);
+          g_variant_get_child (stream, 0, "u", &node);
+        }
+      if (!node || node == G_MAXUINT32)
+        {
+          capture_failed (self, _("The portal did not return a usable PipeWire stream."));
+          return;
+        }
+      int fd = xdp_session_open_pipewire_remote (self->session);
+      if (fd < 0)
+        {
+          capture_failed (self, _("The PipeWire connection could not be opened."));
+          return;
+        }
+      nd_file_player_start_desktop (self->player, self->desktop_route, fd, node);
+      return;
+    }
   prepare_audio (self, request->generation);
 }
 
@@ -647,7 +700,7 @@ static void
 portal_unavailable (NdWindow *self, guint64 generation, GError *error)
 {
   GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (self));
-  if (g_strcmp0 (G_OBJECT_TYPE_NAME (display), "GdkX11Display") == 0 &&
+  if (!self->desktop_route && g_strcmp0 (G_OBJECT_TYPE_NAME (display), "GdkX11Display") == 0 &&
       nd_capture_can_fallback_x11 (g_getenv ("XDG_SESSION_TYPE"), error))
     {
       self->use_x11 = TRUE;
@@ -685,6 +738,28 @@ portal_created (GObject *object, GAsyncResult *result, gpointer data)
   xdp_parent_free (parent);
 }
 
+static void
+request_portal (NdWindow *self, guint64 generation)
+{
+  g_autoptr(GError) error = NULL;
+  gtk_label_set_text (self->connect_state_label, _("Starting to stream"));
+  gtk_stack_set_visible_child_name (self->step_stack, "connect");
+  if (!self->portal)
+    self->portal = xdp_portal_initable_new (&error);
+  if (!self->portal)
+    {
+      portal_unavailable (self, generation, error);
+      return;
+    }
+  xdp_portal_create_screencast_session (self->portal,
+                                        XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW |
+                                        (self->desktop_route ? 0 : XDP_OUTPUT_VIRTUAL),
+                                        XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
+                                        XDP_PERSIST_MODE_NONE, NULL,
+                                        nd_cast_session_get_cancellable (self->cast),
+                                        portal_created, cast_request_new (self, generation));
+}
+
 static const gchar *
 selected_network (NdWindow *self)
 {
@@ -712,8 +787,8 @@ source_changed (NdWindow *self)
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
   gtk_label_set_text (self->media_name, file ?
                       (display ? display : _("Choose a local file before selecting a receiver.")) :
-                      _("Select a native device to share your desktop."));
-  gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), file);
+                      _("Select a receiver to share a screen or window."));
+  gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), TRUE);
   gtk_widget_set_visible (GTK_WIDGET (self->conversion_note), file);
   gtk_widget_set_visible (self->photo_options, file);
   queue_routes (self);
@@ -816,18 +891,29 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
     }
   if (g_str_equal (state, "preparing"))
     {
-      gtk_label_set_text (self->connect_state_label, _("Checking and preparing media…"));
+      gtk_label_set_text (self->connect_state_label, self->desktop_route ?
+                          _("Preparing the live stream…") : _("Checking and preparing media…"));
       gtk_stack_set_visible_child_name (self->step_stack, "connect");
       return;
     }
   if (g_str_equal (state, "connecting") || g_str_equal (state, "playing"))
     {
       gboolean playing = g_str_equal (state, "playing");
-      g_autofree gchar *label = g_strdup_printf ("%s → %s · Go2TV", gtk_label_get_text (self->media_name), detail);
+      const gchar *source = gtk_label_get_text (self->media_name);
+      const gchar *target = detail;
+      if (self->desktop_route)
+        {
+          target = self->desktop_route->name;
+          source = !playing ? _("Desktop") :
+                   g_strcmp0 (detail, "video_only") == 0 ? _("Live · No system audio") : _("Live");
+        }
+      g_autofree gchar *label = g_strdup_printf ("%s → %s · Go2TV", source, target);
       gtk_label_set_text (playing ? self->stream_state_label : self->connect_state_label, label);
       gtk_stack_set_visible_child_name (self->step_stack, playing ? "stream" : "connect");
       return;
     }
+  if (self->desktop_route)
+    stop_cast (self);
   if (g_str_equal (state, "stopping"))
     {
       gtk_label_set_text (self->connect_state_label, _("Stopping playback…"));
@@ -850,7 +936,7 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
 static void
 show_go_route (NdWindow *self, NdRoute *route)
 {
-  if (self->update_routes || self->test_pattern || nd_cast_session_get_source (self->cast) ||
+  if (self->update_routes || self->test_pattern || self->test_file || nd_cast_session_get_source (self->cast) ||
       nd_file_player_busy (self->player))
     return;
   if (file_mode (self))
@@ -861,14 +947,18 @@ show_go_route (NdWindow *self, NdRoute *route)
         choose_media (self);
       return;
     }
-  const gchar *reason = route->audio_only ?
-    _("This receiver only supports audio.") :
-    _("Desktop sharing is not available through this Go2TV route.");
-  g_autofree gchar *detail = g_strdup_printf ("%s · %s · Go2TV\n%s", route->protocol,
-                                             route->interface, reason);
-  AdwDialog *dialog = adw_alert_dialog_new (route->name, detail);
-  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
-  adw_dialog_present (dialog, GTK_WIDGET (self));
+  if (route->audio_only)
+    {
+      AdwDialog *dialog = adw_alert_dialog_new (route->name, _("Desktop sharing requires a video receiver."));
+      adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+      adw_dialog_present (dialog, GTK_WIDGET (self));
+      return;
+    }
+  guint64 generation = nd_cast_session_begin_portal (self->cast);
+  if (!generation)
+    return;
+  self->desktop_route = nd_route_copy (route);
+  request_portal (self, generation);
 }
 
 static void
@@ -964,7 +1054,9 @@ render_routes (gpointer data)
             }
           GtkWidget *button = gtk_button_new_with_label ("Go2TV");
           gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
-          gtk_widget_set_tooltip_text (button, _("Show Go2TV compatibility"));
+          gtk_widget_set_tooltip_text (button, route->audio_only ?
+                                       _("Audio only") : _("Share the desktop through Go2TV"));
+          gtk_widget_set_sensitive (button, !route->audio_only);
           g_object_set_data_full (G_OBJECT (button), "go-route", nd_route_copy (route),
                                   (GDestroyNotify) nd_route_free);
           g_signal_connect_object (button, "clicked", G_CALLBACK (go_route_clicked), self, 0);
@@ -995,9 +1087,18 @@ render_routes (gpointer data)
       GtkWidget *row = adw_action_row_new ();
       adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
       adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), route->name);
+      const gchar *capability = _("Live desktop");
+      if (route->audio_only)
+        capability = _("Audio only");
+      else if (file_mode (self))
+        capability = _("File");
+      else if (g_str_equal (route->protocol, "airplay"))
+        capability = _("Live desktop may lag by several seconds");
+      else if (g_str_equal (route->protocol, "dlna"))
+        capability = _("Desktop requires support for live streams");
+      gtk_widget_set_sensitive (row, !route->audio_only || file_mode (self));
       g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV · %s",
-        route->protocol, route->interface,
-        route->audio_only ? _("Audio only") : file_mode (self) ? _("File") : _("Desktop unavailable"));
+        route->protocol, route->interface, capability);
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
       gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
       g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
@@ -1153,7 +1254,6 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
                                    media_discovered, cast_request_new (self, generation));
       return;
     }
-  g_autoptr(GError) error = NULL;
   g_autoptr(NdSourceSpec) source = self->test_pattern ? nd_source_spec_new_pattern () :
                                                        nd_source_spec_new_desktop ();
   if (nd_cast_session_get_source (self->cast))
@@ -1167,21 +1267,7 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
       return;
     }
 
-  gtk_label_set_text (self->connect_state_label, _("Starting to stream"));
-  gtk_stack_set_visible_child_name (self->step_stack, "connect");
-  if (!self->portal)
-    self->portal = xdp_portal_initable_new (&error);
-  if (!self->portal)
-    {
-      portal_unavailable (self, generation, error);
-      return;
-    }
-  xdp_portal_create_screencast_session (self->portal,
-                                        XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL,
-                                        XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
-                                        XDP_PERSIST_MODE_NONE, NULL,
-                                        nd_cast_session_get_cancellable (self->cast),
-                                        portal_created, cast_request_new (self, generation));
+  request_portal (self, generation);
 }
 
 static void
@@ -1272,6 +1358,8 @@ gnome_nd_window_dispose (GObject *obj)
     g_cancellable_cancel (self->chooser);
   g_clear_object (&self->chooser);
   g_clear_object (&self->media);
+  if (self->desktop_route && self->cast)
+    stop_cast (self);
   g_clear_object (&self->player);
   disconnect_discovery (self);
   g_clear_handle_id (&self->update_routes, g_source_remove);
