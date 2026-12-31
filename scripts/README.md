@@ -40,3 +40,5 @@ de chaîne. Récréer le module si les sources changent. Meson installe
 `gnd-go2tv` dans libexec. L’option vide conserve la compilation native seule.
 
 `bash scripts/check-go-upstream.sh /chemin/go2tv /chemin/cache-dédié` utilise l’image de test GTK et le cache de modules Go prérempli pour linux-amd64. Préparer Go 1.27.5 via GOTOOLCHAIN et exécuter go mod download, go mod verify dans le dépôt Go2TV. Le test accepte uniquement le drapeau supplémentaire -fno-strict-overflow de libpipewire-0.3. L’absence de route réseau dans le conteneur empêche TestURLtoListenIPandPort, à comparer au résultat hôte. Les essais qui demandent FFmpeg peuvent être ignorés par la suite amont dans cette image.
+
+`scripts/media-fixtures.sh /chemin/nouveau-dossier` génère des mires de quatre secondes et des sons synthétiques à faible volume. Prévoir FFmpeg et ffprobe avec libx264, AAC, libvpx et libopus. Le dossier privé doit être neuf et extérieur au dépôt. Il inclut un MKV bilingue de test, SRT UTF-8, WebM, MP4, FLAC, JPEG, PNG, un WebM tronqué et un fichier creux de 4 Gio + 16 octets. Préserver les trous si ce dernier est copié.

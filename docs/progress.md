@@ -51,3 +51,7 @@ Dans l’image UI Fedora 45, Xvfb 1024×768 avec GSK_RENDERER=cairo, GTK_A11Y=no
 ## Découverte au commit e6290a5
 
 Avahi avec moteur 12/12, resolved sans moteur 11/11, tests Go avec -race et simulations CLI/IPC 4/4 réussis sous Fedora 45. GTK dans Xvfb présente les deux appareils homonymes séparément et les détails DLNA sans ouvrir le portail. Le test de mire vérifie le retour après échec d’encodage. Les sondes actives couvrent les réponses unicast IPv4, dont les réponses mDNS fragmentées. Pas de test LAN matériel. IPv6 et annonces spontanées restent ouverts. Étape suivante, passer de l’affichage de la route à la lecture de fichiers.
+
+Après limitation de CGO_CFLAGS_ALLOW au drapeau PipeWire -fno-strict-overflow, la seconde exécution Go isolée Fedora 45 donne 41 paquets réussis, 12 sans test, un en échec (utils, TestURLtoListenIPandPort sans route dans le conteneur). Le test utils passe sur l’hôte. La seconde image ne fournit pas FFmpeg. Les deux échecs multimédias observés sur l’hôte restent ouverts.
+
+`scripts/media-fixtures.sh` vérifié avec FFmpeg 8.1.4. Les sept fichiers multimédias valides sont décodés localement. Les fixtures ne constituent aucune preuve de réception sur appareil.
