@@ -21,6 +21,9 @@ class Controls(unittest.TestCase):
     def test_replaced_cast(self):
         self.exercise("cast", cast["receiver"](self, "BUFFERED"), True)
 
+    def test_cast_stop_after_replacement(self):
+        self.exercise("cast", cast["receiver"](self, "BUFFERED"), True, stop_now=True)
+
     def test_airplay(self):
         self.exercise("airplay", air["receiver"](self))
 
@@ -42,7 +45,7 @@ class Controls(unittest.TestCase):
         device.controls = True
         self.exercise("dlna", device, replaced)
 
-    def exercise(self, protocol, device, replaced=False):
+    def exercise(self, protocol, device, replaced=False, stop_now=False):
         start = json.loads((HERE.parent / "protocol/v1/start.jsonl").read_text())
         addr = f"127.0.0.1:{device.server_port}"
         route = start["route"]
@@ -107,7 +110,10 @@ class Controls(unittest.TestCase):
             device.deny_pause = False
         if replaced and protocol == "cast":
             device.media_id = 2
-            self.assertEqual(read()["event"], "error")
+            if stop_now:
+                command(9, "stop")
+            else:
+                self.assertEqual(read()["event"], "error")
             self.assertEqual(read()["event"], "ended")
             proc.stdin.close()
             self.assertEqual(proc.wait(timeout=5), 0)
