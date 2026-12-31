@@ -522,3 +522,12 @@ msgstr "Le récepteur a demandé le flux, mais aucun média n’a pu être envoy
 
 msgid "Live transmission failed after it started. Check the receiver and network connection before retrying."
 msgstr "La diffusion en direct s’est interrompue. Vérifiez le récepteur et la connexion réseau avant de réessayer."
+
+msgid "Screen sharing was cancelled or denied. Select the receiver to try again."
+msgstr "Le partage d’écran a été annulé ou refusé. Sélectionnez le récepteur pour réessayer."
+
+msgid "Cannot prepare X11 capture. Check the GStreamer ximagesrc and inter plugins, then try again."
+msgstr "Impossible de préparer la capture X11. Vérifiez les greffons GStreamer ximagesrc et inter, puis réessayez."
+
+msgid "Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."
+msgstr "Impossible de préparer la capture d’écran. Vérifiez PipeWire et les greffons GStreamer pipewiresrc et inter, puis réessayez."
