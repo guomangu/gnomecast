@@ -24,7 +24,7 @@ Après un refus, choisissez à nouveau le récepteur si vous souhaitez partager.
 
 **Fire TV Stick.** Si la clé propose la duplication d’écran, ouvrez ce mode et restez sur l’écran d’attente. Cherchez la ligne **Miracast · P2P**. Gardez le Wi-Fi activé sur le PC même si la connexion Internet passe par Ethernet. Ce parcours emploie Wi-Fi Direct. Les réglages multicast du réseau local ne suffisent pas à le tester.
 
-En cas de blocage, notez la dernière étape affichée et le temps écoulé. Si le Fire Stick reste en attente, quittez le mode duplication, rouvrez-le, actualisez la liste puis lancez une seule tentative. Une demande du système peut apparaître selon la politique du poste. Gnomecast ne demande jamais de saisir le mot de passe administrateur dans sa fenêtre.
+Pour vérifier le pare-feu, Gnomecast lit uniquement les noms des zones actives. Cette opération ne modifie aucune règle. Attendez la fin de la tentative, même si le téléviseur ne réagit pas immédiatement. En cas de blocage, notez la dernière étape affichée et le temps écoulé. Si le Fire Stick reste en attente, quittez le mode duplication, rouvrez-le, actualisez la liste puis lancez une seule tentative. Une demande du système peut apparaître selon la politique du poste. Gnomecast ne demande jamais de saisir le mot de passe administrateur dans sa fenêtre.
 
 **Freebox Révolution.** Allumez le Player et vérifiez les fonctions de réception activées. Cherchez une cible vidéo DLNA ou AirPlay. Une Freebox proposant un partage de fichiers ou une sortie audio seule ne démontre pas la réception vidéo. Si un fichier court fonctionne et que le bureau reste noir, le lecteur peut refuser le direct MPEG-TS ou HLS. Relevez la dernière étape affichée avant de changer de protocole.
 
