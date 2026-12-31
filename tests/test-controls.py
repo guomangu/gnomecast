@@ -18,6 +18,9 @@ class Controls(unittest.TestCase):
     def test_cast(self):
         self.exercise("cast", cast["receiver"](self, "BUFFERED"))
 
+    def test_replaced_cast(self):
+        self.exercise("cast", cast["receiver"](self, "BUFFERED"), True)
+
     def test_airplay(self):
         self.exercise("airplay", air["receiver"](self))
 
@@ -102,6 +105,14 @@ class Controls(unittest.TestCase):
             self.assertEqual(failure["code"], "CONTROL_FAILED")
             self.assertEqual(failure["state"], "playing")
             device.deny_pause = False
+        if replaced and protocol == "cast":
+            device.media_id = 2
+            self.assertEqual(read()["event"], "error")
+            self.assertEqual(read()["event"], "ended")
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=5), 0)
+            self.assertTrue(device.actions.empty(), list(device.actions.queue))
+            return
         if replaced:
             device.uri = "http://127.0.0.1/other.mp4"
             command(9, "pause")

@@ -66,7 +66,7 @@ class Handler(socketserver.StreamRequestHandler):
                 elif action == "STOP":
                     self.server.actions.put(("Stop", None))
                     media = None
-                status = dict(mediaSessionId=1, currentTime=1, playbackRate=1,
+                status = dict(mediaSessionId=self.server.media_id, currentTime=1, playbackRate=1,
                               playerState=state, supportedMediaCommands=3, media=media)
                 reply = dict(type="MEDIA_STATUS", status=[status] if media else [])
             else:
@@ -90,6 +90,7 @@ def receiver(case, stream_type="LIVE"):
     ctx.load_cert_chain(cert, key)
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
     server.stream_type = stream_type
+    server.media_id = 1
     server.daemon_threads = True
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     server.server_port = server.server_address[1]
