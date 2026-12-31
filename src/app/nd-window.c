@@ -99,6 +99,8 @@ struct _NdWindow
   GtkButton       *refresh_routes;
   GtkSearchEntry  *device_search;
   GtkLabel        *discovery_status;
+  GtkButton       *network_diagnostics;
+  GHashTable      *probe_states;
   NdGoClient      *discovery;
   NdRouteStore    *routes;
   guint            update_routes;
@@ -1115,6 +1117,128 @@ queue_routes (NdWindow *self)
     self->update_routes = g_idle_add (render_routes, self);
 }
 
+typedef enum
+{
+  PROBE_ACTIVE = 1,
+  PROBE_BLOCKED,
+  PROBE_UNAVAILABLE
+} ProbeState;
+
+typedef struct
+{
+  ProbeState state;
+  gchar code[8];
+} ProbeResult;
+
+static void
+show_network_diagnostics (NdWindow *self)
+{
+  g_autoptr(GString) details = g_string_new (NULL);
+  g_autoptr(GList) keys = g_hash_table_get_keys (self->probe_states);
+  keys = g_list_sort (keys, (GCompareFunc) g_strcmp0);
+  for (GList *it = keys; it; it = it->next)
+    {
+      ProbeResult *result = g_hash_table_lookup (self->probe_states, it->data);
+      const gchar *status = result->state == PROBE_ACTIVE ? _("Active") :
+                            result->state == PROBE_BLOCKED ? _("Blocked") : _("Unavailable");
+      g_string_append_printf (details, "%s · %s%s%s\n", (gchar *) it->data, status,
+                              result->code[0] ? " · " : "", result->code);
+    }
+  if (details->len)
+    g_string_append_c (details, '\n');
+  g_string_append (details, _("Check UDP traffic for mDNS (224.0.0.251:5353) and SSDP (239.255.255.250:1900), then refresh devices. Keep your firewall and VPN protections enabled."));
+  g_string_append (details, "\n\n");
+  g_string_append (details, _("Miracast over Wi-Fi Direct works independently. On a compatible Fire TV, enable Display Mirroring."));
+  AdwDialog *dialog = adw_alert_dialog_new (_("Network diagnostics"), details->str);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static void
+update_discovery_status (NdWindow *self)
+{
+  GHashTableIter iter;
+  gpointer value;
+  guint active = 0, blocked = 0, unavailable = 0;
+  g_hash_table_iter_init (&iter, self->probe_states);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    {
+      const ProbeResult *result = value;
+      switch (result->state)
+        {
+        case PROBE_ACTIVE: active++; break;
+        case PROBE_BLOCKED: blocked++; break;
+        case PROBE_UNAVAILABLE: unavailable++; break;
+        }
+    }
+
+  gboolean limited = blocked || unavailable;
+  const gchar *status = !limited ? _("Device discovery active") :
+                        active ? _("Go2TV discovery partially available") :
+                        blocked && !unavailable ? _("Go2TV discovery blocked") :
+                        _("Go2TV discovery unavailable");
+  gtk_label_set_text (self->discovery_status, status);
+  gtk_widget_set_visible (GTK_WIDGET (self->network_diagnostics), limited);
+}
+
+static const gchar *
+probe_field (JsonObject *obj, const gchar *key)
+{
+  JsonNode *node = json_object_get_member (obj, key);
+  return node && json_node_get_value_type (node) == G_TYPE_STRING ? json_node_get_string (node) : "";
+}
+
+static void
+record_probe (NdWindow *self, JsonObject *obj)
+{
+  const gchar *network = selected_network (self);
+  const gchar *iface = probe_field (obj, "interface");
+  const gchar *probe = probe_field (obj, "probe");
+  const gchar *state = probe_field (obj, "state");
+  const gchar *code = probe_field (obj, "code");
+
+  if (!*iface || strlen (iface) >= IF_NAMESIZE || (*network && !g_str_equal (network, iface)) ||
+      (!g_str_equal (probe, "mdns") && !g_str_equal (probe, "ssdp")))
+    return;
+  for (const gchar *p = iface; *p; p = g_utf8_next_char (p))
+    if (!g_unichar_isgraph (g_utf8_get_char (p)))
+      return;
+  ProbeState next;
+  if (g_str_equal (state, "active"))
+    next = PROBE_ACTIVE;
+  else if (g_str_equal (state, "blocked"))
+    next = PROBE_BLOCKED;
+  else if (g_str_equal (state, "unavailable"))
+    next = PROBE_UNAVAILABLE;
+  else
+    return;
+
+  g_autofree gchar *key = g_strdup_printf ("%s · %s", iface,
+                                           g_str_equal (probe, "mdns") ? "mDNS" : "SSDP");
+  ProbeResult *result = g_hash_table_lookup (self->probe_states, key);
+  if (!result)
+    {
+      if (g_hash_table_size (self->probe_states) >= 256)
+        return;
+      result = g_new0 (ProbeResult, 1);
+      g_hash_table_insert (self->probe_states, g_steal_pointer (&key), result);
+    }
+  result->state = next;
+  if (next != PROBE_ACTIVE &&
+      (g_str_equal (code, "EPERM") || g_str_equal (code, "EACCES") || g_str_equal (code, "IO")))
+    g_strlcpy (result->code, code, sizeof result->code);
+  else
+    result->code[0] = 0;
+  update_discovery_status (self);
+}
+
+static void
+clear_diagnostics (NdWindow *self)
+{
+  g_hash_table_remove_all (self->probe_states);
+  gtk_widget_set_visible (GTK_WIDGET (self->network_diagnostics), FALSE);
+}
+
 static void
 discovery_message (NdGoClient *client, const gchar *json, NdWindow *self)
 {
@@ -1127,17 +1251,24 @@ discovery_message (NdGoClient *client, const gchar *json, NdWindow *self)
   if (!json_parser_load_from_data (parser, json, -1, NULL))
     return;
   JsonObject *obj = json_node_get_object (json_parser_get_root (parser));
-  JsonNode *reply = json_object_get_member (obj, "reply");
-  if (reply && json_node_get_value_type (reply) == G_TYPE_STRING &&
-      g_strcmp0 (json_node_get_string (reply), "2") == 0)
-    gtk_label_set_text (self->discovery_status, json_object_get_boolean_member (obj, "ok") ?
-                        _("Device discovery active") :
-                        _("Go2TV discovery unavailable on this interface."));
+  if (g_str_equal (probe_field (obj, "event"), "discovery_status"))
+    record_probe (self, obj);
+  else if (g_str_equal (probe_field (obj, "reply"), "2"))
+    {
+      if (json_object_get_boolean_member (obj, "ok"))
+        update_discovery_status (self);
+      else
+        {
+          gtk_label_set_text (self->discovery_status, _("Go2TV discovery unavailable on this interface."));
+          gtk_widget_set_visible (GTK_WIDGET (self->network_diagnostics), TRUE);
+        }
+    }
 }
 
 static void
 discovery_closed (NdGoClient *client, const gchar *reason, NdWindow *self)
 {
+  clear_diagnostics (self);
   nd_route_store_clear (self->routes);
   queue_routes (self);
   gtk_label_set_text (self->discovery_status, _("Go2TV unavailable. Showing native devices only."));
@@ -1173,6 +1304,7 @@ static void
 restart_discovery (NdWindow *self)
 {
   disconnect_discovery (self);
+  clear_diagnostics (self);
   nd_route_store_clear (self->routes);
   queue_routes (self);
   gtk_label_set_text (self->discovery_status, _("Looking for devices…"));
@@ -1363,6 +1495,7 @@ gnome_nd_window_dispose (GObject *obj)
   g_clear_object (&self->player);
   disconnect_discovery (self);
   g_clear_handle_id (&self->update_routes, g_source_remove);
+  g_clear_pointer (&self->probe_states, g_hash_table_unref);
   g_clear_object (&self->routes);
   g_clear_object (&self->find_sink_list_model);
   if (self->cast)
@@ -1403,6 +1536,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, network_choice);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, refresh_routes);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, discovery_status);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, network_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, find_sink_list);
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
@@ -1445,6 +1579,9 @@ gnome_nd_window_init (NdWindow *self)
   self->meta_provider = nd_meta_provider_new ();
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
   self->routes = nd_route_store_new ();
+  self->probe_states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  g_signal_connect_object (self->network_diagnostics, "clicked",
+                           G_CALLBACK (show_network_diagnostics), self, G_CONNECT_SWAPPED);
   self->player = nd_file_player_new ();
   const gchar *test_path = g_getenv ("NETWORK_DISPLAYS_WFD_FILE");
   self->test_file = test_path != NULL;

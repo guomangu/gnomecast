@@ -167,10 +167,28 @@
                                                   </object>
                                                 </child>
                                                 <child>
-                                                  <object class="GtkLabel" id="discovery_status">
-                                                    <property name="wrap">True</property>
-                                                    <property name="xalign">0</property>
-                                                    <style><class name="dim-label"/></style>
+                                                  <object class="GtkBox">
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkLabel" id="discovery_status">
+                                                        <property name="wrap">True</property>
+                                                        <property name="wrap-mode">word-char</property>
+                                                        <property name="hexpand">True</property>
+                                                        <property name="xalign">0</property>
+                                                        <style><class name="dim-label"/></style>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="network_diagnostics">
+                                                        <property name="visible">False</property>
+                                                        <property name="valign">center</property>
+                                                        <property name="icon-name">dialog-information-symbolic</property>
+                                                        <property name="tooltip-text" translatable="yes">Network diagnostics</property>
+                                                        <accessibility>
+                                                          <property name="label" translatable="yes">Network diagnostics</property>
+                                                        </accessibility>
+                                                      </object>
+                                                    </child>
                                                   </object>
                                                 </child>
                                               </object>
