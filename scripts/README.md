@@ -69,3 +69,5 @@ Sur le moteur DLNA simulé, le second argument de `scripts/check-pipewire.sh` pe
 Pour tester deux expirations successives sous Xvfb, créer un build dédié avec `meson setup build-timeout -Dbuild_daemon=false -Dc_args=-DND_TEST_CONNECT_MS=1200`, compiler puis exécuter `scripts/check-connect-timeout.sh build-timeout/src/gnome-network-displays`. Ce binaire de test active le délai court sur la mire. Le script vérifie les sockets sur la boucle locale et l’absence de reconnexion spontanée. Ne pas distribuer ce build.
 
 Le mode `airplay1` de check-pipewire.sh utilise uniquement le récepteur HLS simulé dans la bulle réseau.
+
+Les modes fill et suspend utilisent uniquement le générateur vidéo isolé. Le test suspend ne pilote aucun espace de travail GNOME.
