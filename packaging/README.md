@@ -27,3 +27,14 @@ PATH="$(GOTOOLCHAIN=go1.27.5 go env GOROOT)/bin:$PATH" python3 packaging/collect
 ```
 
 Consulter `manifest.json` pour les composants et les empreintes des textes copiés. Cette collecte ne couvre pas l’analyse individuelle des en-têtes de chaque fichier source.
+
+## Essai isolé du paquet
+
+Avec une image propre et GNOME Network Displays déjà installé, le script installe le RPM local sans réseau, vérifie les fichiers, la réponse du moteur privé et le titre GTK sous Xvfb. Il retire le paquet et vérifie la version et le binaire de GNOME Network Displays. Remplacer 44 par 45 pour le deuxième environnement.
+
+```sh
+podman build --build-arg FEDORA=44 -t localhost/gnomecast-runtime:44 -f packaging/Containerfile.runtime packaging
+packaging/test-installed.sh 44 /destination/x86_64
+```
+
+Ces paquets de préversion locaux ne sont pas signés. La compilation assemble le code C extrait de Git et le binaire Go issu du module préparé hors ligne. Elle ne fournit pas de garantie de reproductibilité bit à bit.

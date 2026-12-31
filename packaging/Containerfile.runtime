@@ -1,0 +1,3 @@
+ARG FEDORA=44
+FROM registry.fedoraproject.org/fedora:${FEDORA}
+RUN dnf -y --setopt=max_parallel_downloads=12 --setopt=install_weak_deps=False install gnome-network-displays pipewire-gstreamer gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free ffmpeg-free xorg-x11-server-Xvfb xdotool dbus-daemon python3-pillow libportal-gtk4 avahi-glib && dnf clean all
