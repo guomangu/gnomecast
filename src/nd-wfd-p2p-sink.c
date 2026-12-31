@@ -44,6 +44,7 @@ struct _NdWFDP2PSink
   GtkStringList      *missing_video_codec;
   GtkStringList      *missing_audio_codec;
   char               *missing_firewall_zone;
+  const char         *p2p_error;
 
   WfdServer          *server;
   WfdClient          *wfd_client;
@@ -54,6 +55,7 @@ enum {
   PROP_CLIENT = 1,
   PROP_DEVICE,
   PROP_PEER,
+  PROP_P2P_ERROR,
 
   PROP_UUID,
   PROP_DISPLAY_NAME,
@@ -143,6 +145,7 @@ notify_active_connection_cb (NdWFDP2PSink *self, GParamSpec *pspec, NMDevice *de
   g_clear_object (&self->nm_ac);
 
   nd_wfd_p2p_sink_sink_stop_stream_int (self);
+  self->p2p_error = "disconnected";
   self->state = ND_SINK_STATE_ERROR;
   g_object_notify (G_OBJECT (self), "state");
 }
@@ -216,6 +219,10 @@ nd_wfd_p2p_sink_get_property (GObject    *object,
 
     case PROP_MISSING_AUDIO_CODEC:
       g_value_set_object (value, sink->missing_audio_codec);
+      break;
+
+    case PROP_P2P_ERROR:
+      g_value_set_string (value, sink->state == ND_SINK_STATE_ERROR ? sink->p2p_error : NULL);
       break;
 
     case PROP_MISSING_FIREWALL_ZONE:
@@ -323,6 +330,10 @@ nd_wfd_p2p_sink_class_init (NdWFDP2PSinkClass *klass)
                          NM_TYPE_WIFI_P2P_PEER,
                          G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY | G_PARAM_STATIC_STRINGS);
 
+  /* Read alongside state. Never expose remote error strings or addresses. */
+  props[PROP_P2P_ERROR] =
+    g_param_spec_string ("p2p-error", "P2P error", "Reason for the current Wi-Fi Direct failure",
+                         NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
   g_object_class_install_properties (object_class, PROP_LAST, props);
 
   g_object_class_override_property (object_class, PROP_UUID, "uuid");
@@ -495,6 +506,7 @@ p2p_connected (GObject      *source_object,
         nm_client_deactivate_connection_async (NM_CLIENT (source_object), ac, NULL, NULL, NULL);
       g_clear_object (&ac);
       nd_wfd_p2p_sink_sink_stop_stream_int (sink);
+      sink->p2p_error = "activation";
       sink->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (sink), "state");
       return;
@@ -538,6 +550,7 @@ p2p_connected (GObject      *source_object,
   if (sink->server_source_id == 0)
     {
       nd_wfd_p2p_sink_sink_stop_stream_int (sink);
+      sink->p2p_error = "server";
       sink->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (sink), "state");
       return;
@@ -592,6 +605,17 @@ firewall_ready (GObject      *source_object,
   g_clear_pointer (&self->missing_firewall_zone, g_free);
   if (!firewall_ok)
     {
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ||
+          g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) ||
+          g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT) ||
+          g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT))
+        self->p2p_error = "firewall-timeout";
+      else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
+               g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED) ||
+               g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_AUTH_FAILED))
+        self->p2p_error = "firewall-denied";
+      else
+        self->p2p_error = NULL;
       self->missing_firewall_zone = g_strdup (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)
                                                ? ND_WFD_ZONE : "firewalld-check-failed");
       nd_wfd_p2p_sink_sink_stop_stream_int (self);
@@ -614,6 +638,7 @@ firewall_ready (GObject      *source_object,
       !nm_object_get_path (NM_OBJECT (self->nm_peer)))
     {
       nd_wfd_p2p_sink_sink_stop_stream_int (self);
+      self->p2p_error = "peer";
       self->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (self), "state");
       return;
@@ -681,6 +706,7 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
   g_autoptr(P2PAttempt) attempt = attempt_new (self);
   g_clear_pointer (&self->missing_firewall_zone, g_free);
 
+  self->p2p_error = NULL;
   self->state = ND_SINK_STATE_ENSURE_FIREWALL;
   g_object_notify (G_OBJECT (self), "missing-firewall-zone");
   if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))

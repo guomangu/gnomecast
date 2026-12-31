@@ -320,6 +320,31 @@ stop_cast (NdWindow *self)
   g_object_set (self->meta_provider, "discover", TRUE, NULL);
 }
 
+static const gchar *
+connection_error_detail (NdSink *sink)
+{
+  g_autofree gchar *zone = NULL;
+  g_autofree gchar *reason = NULL;
+  g_object_get (sink, "missing-firewall-zone", &zone, NULL);
+  if (g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "p2p-error"))
+    g_object_get (sink, "p2p-error", &reason, NULL);
+  if (g_strcmp0 (reason, "firewall-timeout") == 0)
+    return _("The firewall check timed out. Ask an administrator to check firewalld and the system bus. No settings were changed.");
+  if (g_strcmp0 (reason, "firewall-denied") == 0)
+    return _("The firewall check was denied. Ask an administrator to verify read access to firewalld. Keep protections enabled.");
+  if (zone)
+    return g_str_equal (zone, "firewalld-check-failed") ?
+      _("The firewall service did not respond in time or denied the check. Try again later. No settings were changed.") :
+      _("The P2P-WiFi-Display zone is missing. Ask the administrator to check the Wi-Fi Direct configuration.");
+  if (g_strcmp0 (reason, "server") == 0)
+    return _("The Miracast server could not start. Close other screen sharing sessions and try again.");
+  if (g_strcmp0 (reason, "disconnected") == 0)
+    return _("The Wi-Fi Direct connection was lost. Reopen screen mirroring on the receiver, then select it again.");
+  if (g_strcmp0 (reason, "activation") == 0 || g_strcmp0 (reason, "peer") == 0)
+    return _("Wi-Fi Direct could not connect. Check Wi-Fi and refresh the list. On Fire TV, keep the display mirroring screen open.");
+  return NULL;
+}
+
 static void
 sync_sink_state (NdWindow *self, NdSink *sink)
 {
@@ -386,14 +411,10 @@ sync_sink_state (NdWindow *self, NdSink *sink)
       clear_diagnostics_timer (self);
       release_capture (self);
       {
-        g_autofree gchar *zone = NULL;
-        g_object_get (sink, "missing-firewall-zone", &zone, NULL);
-        gtk_revealer_set_reveal_child (self->error_firewall_zone, zone != NULL);
-        if (zone)
-          gtk_label_set_text (self->firewall_detail,
-                              g_str_equal (zone, "firewalld-check-failed") ?
-                              _("The firewall service did not respond in time or denied the check. Try again later. No settings were changed.") :
-                              _("The P2P-WiFi-Display zone is missing. Ask the administrator to check the Wi-Fi Direct configuration."));
+        const gchar *detail = connection_error_detail (sink);
+        gtk_revealer_set_reveal_child (self->error_firewall_zone, detail != NULL);
+        if (detail)
+          gtk_label_set_text (self->firewall_detail, detail);
       }
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
@@ -580,9 +601,15 @@ transport_timed_out (gpointer data)
     return G_SOURCE_REMOVE;
 
   update_diagnostics (self);
-  const gchar *reason = transport_is_p2p (self->stream_sink) ?
-    _("Wi-Fi Direct connection timed out. Enable screen mirroring on the receiver and try again.") :
-    _("Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer.");
+  const gchar *reason;
+  if (state == ND_SINK_STATE_ENSURE_FIREWALL)
+    reason = _("The firewall check timed out. Ask an administrator to check firewalld and the system bus. No settings were changed.");
+  else if (!transport_is_p2p (self->stream_sink))
+    reason = _("Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer.");
+  else if (state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
+    reason = _("The receiver did not start Miracast playback in time. Reopen screen mirroring on the receiver and try again.");
+  else
+    reason = _("Wi-Fi Direct connection timed out. On Fire TV, keep display mirroring open. Refresh the list and select the receiver again.");
   g_autofree gchar *message = g_strdup_printf ("%s\n\n%s", reason,
                                                gtk_label_get_text (self->connect_diagnostics));
   capture_failed (self, message);
