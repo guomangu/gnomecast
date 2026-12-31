@@ -34,6 +34,8 @@
 #include "nd-window.h"
 #include "nd-route.h"
 #include "nd-file-player.h"
+#include "nd-file-info.h"
+#include "nd-file-stream.h"
 #include "nd-meta-sink.h"
 #include "nd-go-client.h"
 #include <json-glib/json-glib.h>
@@ -62,6 +64,12 @@ struct _NdWindow
   NdScreenCastSourceType screencast_type;
   gboolean               use_x11;
   gboolean               test_pattern;
+  gboolean               test_file;
+  NdFileStream          *file_stream;
+  GtkButton             *file_pause;
+  GtkWidget             *photo_options;
+  GtkSpinButton         *photo_seconds;
+  gboolean               paused;
 
   NdPulseaudio          *pulse;
 
@@ -263,8 +271,19 @@ stop_cast (NdWindow *self)
 {
   if (self->stream_sink)
     g_signal_handlers_disconnect_by_data (self->stream_sink, self);
+  if (self->file_stream)
+    {
+      g_signal_handlers_disconnect_by_data (self->file_stream, self);
+      /* Release backpressure before tearing down the WFD consumer. */
+      nd_file_stream_stop (self->file_stream);
+    }
+  self->paused = FALSE;
+  gtk_button_set_label (self->file_pause, _("Pause"));
+  gtk_widget_set_visible (GTK_WIDGET (self->file_pause), FALSE);
+  gtk_label_set_text (self->stream_state_label, "");
   g_ptr_array_set_size (self->sink_property_bindings, 0);
   nd_cast_session_stop (self->cast);
+  g_clear_object (&self->file_stream);
   g_clear_object (&self->stream_sink);
   if (self->session)
     {
@@ -326,6 +345,11 @@ sink_notify_state_cb (NdWindow *self, GParamSpec *pspec, NdSink *sink)
       break;
 
     case ND_SINK_STATE_STREAMING:
+      if (self->file_stream)
+        {
+          gtk_widget_set_visible (GTK_WIDGET (self->file_pause), TRUE);
+          gtk_label_set_text (self->stream_state_label, _("Miracast · File"));
+        }
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
       g_list_store_remove_all (self->error_sink_list_model);
@@ -395,17 +419,82 @@ cast_request_window (CastRequest *request)
   return self;
 }
 
+/* The RTSP thread only sees its own generation's stream, never GTK. */
+static GstElement *
+file_video (NdFileStream *stream, NdSink *sink)
+{
+  return nd_file_stream_create_video (stream);
+}
+
+static GstElement *
+file_audio (NdFileStream *stream, NdSink *sink)
+{
+  return nd_file_stream_create_audio (stream);
+}
+
+static void
+file_failure (NdWindow *self, const gchar *message)
+{
+  stop_cast (self);
+  AdwDialog *dialog = adw_alert_dialog_new (_("Miracast playback failed"), message);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static void
+file_ended (NdFileStream *stream, NdWindow *self)
+{
+  if (stream == self->file_stream)
+    stop_cast (self);
+}
+
+static void
+file_error (NdFileStream *stream, const gchar *message, NdWindow *self)
+{
+  if (stream == self->file_stream)
+    file_failure (self, _("The media stream could not be decoded or sent."));
+}
+
+static void
+toggle_pause (NdWindow *self)
+{
+  if (!self->file_stream)
+    return;
+  self->paused = !self->paused;
+  nd_file_stream_set_paused (self->file_stream, self->paused);
+  gtk_button_set_label (self->file_pause, self->paused ? _("Resume") : _("Pause"));
+  gtk_label_set_text (self->stream_state_label, self->paused ? _("Paused") : _("Miracast · File"));
+}
+
 static void
 start_transport (NdWindow *self, guint64 generation)
 {
-  NdSink *sink = nd_cast_session_start (self->cast, generation,
-                                        self->test_pattern ? NULL : G_CALLBACK (sink_create_source_cb),
-                                        self->test_pattern ? NULL : G_CALLBACK (sink_create_audio_source_cb),
-                                        G_OBJECT (self));
+  if (!nd_cast_session_is_current (self->cast, generation))
+    return;
+  NdSourceSpec *source = nd_cast_session_get_source (self->cast);
+  NdSink *sink;
+  if (nd_source_spec_get_kind (source) == ND_SOURCE_FILE)
+    {
+      if (!self->file_stream)
+        return;
+      sink = nd_cast_session_start (self->cast, generation,
+                                    G_CALLBACK (file_video), G_CALLBACK (file_audio),
+                                    G_OBJECT (self->file_stream));
+    }
+  else
+    sink = nd_cast_session_start (self->cast, generation,
+                                  self->test_pattern ? NULL : G_CALLBACK (sink_create_source_cb),
+                                  self->test_pattern ? NULL : G_CALLBACK (sink_create_audio_source_cb),
+                                  G_OBJECT (self));
   if (!sink)
     {
       if (self->cast && !nd_cast_session_get_source (self->cast))
-        stop_cast (self);
+        {
+          if (self->file_stream)
+            file_failure (self, _("The receiver is no longer available."));
+          else
+            stop_cast (self);
+        }
       return;
     }
   self->stream_sink = g_object_ref (sink);
@@ -444,6 +533,27 @@ start_transport (NdWindow *self, guint64 generation)
   g_object_set (self->meta_provider, "discover", FALSE, NULL);
   g_list_store_append (self->connect_sink_list_model, self->stream_sink);
   sink_notify_state_cb (self, NULL, self->stream_sink);
+}
+
+static void
+media_discovered (GObject *object, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(CastRequest) request = data;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(NdFileInfo) info = nd_file_info_discover_finish (result, &error);
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  if (!self)
+    return;
+  if (!info || !(self->file_stream = nd_file_stream_new (info)))
+    {
+      file_failure (self, _("Cannot open this file. Check access permissions and installed decoders."));
+      return;
+    }
+  if (nd_file_info_is_image (info))
+    nd_file_stream_set_photo_seconds (self->file_stream, gtk_spin_button_get_value_as_int (self->photo_seconds));
+  g_signal_connect_object (self->file_stream, "eos", G_CALLBACK (file_ended), self, 0);
+  g_signal_connect_object (self->file_stream, "error", G_CALLBACK (file_error), self, 0);
+  start_transport (self, request->generation);
 }
 
 static void
@@ -572,7 +682,7 @@ static void queue_routes (NdWindow *self);
 static gboolean
 file_mode (NdWindow *self)
 {
-  return !self->test_pattern && !gtk_toggle_button_get_active (self->desktop_source);
+  return self->test_file || (!self->test_pattern && !gtk_toggle_button_get_active (self->desktop_source));
 }
 
 static void
@@ -589,6 +699,7 @@ source_changed (NdWindow *self)
                       _("Select a native device to share your desktop."));
   gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), file);
   gtk_widget_set_visible (GTK_WIDGET (self->conversion_note), file);
+  gtk_widget_set_visible (self->photo_options, file);
   queue_routes (self);
 }
 
@@ -786,6 +897,21 @@ native_protocol (NdSink *sink)
     }
 }
 
+static NdSink *
+file_target (NdWindow *self, NdSink *sink)
+{
+  NdSinkProtocol protocol;
+  if (ND_IS_META_SINK (sink))
+    sink = nd_meta_sink_get_sink (ND_META_SINK (sink));
+  if (!sink)
+    return NULL;
+  g_object_get (sink, "protocol", &protocol, NULL);
+  if (self->test_file)
+    return protocol == ND_SINK_PROTOCOL_DUMMY_WFD_P2P ? sink : NULL;
+  return protocol == ND_SINK_PROTOCOL_WFD_P2P || protocol == ND_SINK_PROTOCOL_WFD_MICE ?
+         sink : NULL;
+}
+
 static gboolean
 render_routes (gpointer data)
 {
@@ -833,10 +959,12 @@ render_routes (gpointer data)
         *iface ? " · " : "", iface);
       if (file_mode (self))
         {
-          gboolean available = g_object_get_data (G_OBJECT (row), "go-route") != NULL;
+          gboolean native_file = file_target (self, sink) != NULL;
+          gboolean available = native_file || g_object_get_data (G_OBJECT (row), "go-route") != NULL;
           gtk_widget_set_sensitive (row, available);
           g_free (subtitle);
-          subtitle = g_strdup_printf ("%s · %s · %s", native_protocol (sink), iface,
+          subtitle = g_strdup_printf ("%s%s%s · %s", native_protocol (sink), *iface ? " · " : "", iface,
+                                      native_file ? _("GND · File") :
                                       available ? _("Go2TV · File") : _("File playback unavailable"));
         }
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
@@ -980,12 +1108,35 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
       show_go_route (self, route);
       return;
     }
-  if (file_mode (self))
-    return;
   NdSink *target = nd_sink_row_get_sink (ND_SINK_ROW (row));
   const gchar *network = selected_network (self);
   if (*network && !nd_route_sink_on_interface (target, network))
     return;
+  if (file_mode (self))
+    {
+      /* Pin the actual WFD sink before asynchronous discovery. A meta sink
+       * may elect a different protocol while the file is being probed. */
+      target = file_target (self, target);
+      if (!target || nd_cast_session_get_source (self->cast))
+        return;
+      if (!self->media)
+        {
+          if (!self->test_file)
+            choose_media (self);
+          else
+            file_failure (self, _("The test requires an absolute file path."));
+          return;
+        }
+      guint64 generation = nd_cast_session_begin (self->cast, target, self->media);
+      if (!generation)
+        return;
+      gtk_label_set_text (self->connect_state_label, _("Checking media…"));
+      gtk_stack_set_visible_child_name (self->step_stack, "connect");
+      nd_file_info_discover_async (nd_source_spec_get_file (self->media),
+                                   nd_cast_session_get_cancellable (self->cast),
+                                   media_discovered, cast_request_new (self, generation));
+      return;
+    }
   g_autoptr(GError) error = NULL;
   g_autoptr(NdSourceSpec) source = self->test_pattern ? nd_source_spec_new_pattern () :
                                                        nd_source_spec_new_desktop ();
@@ -1024,9 +1175,10 @@ gnome_nd_window_constructed (GObject *obj)
 
   NdWindow *self = ND_WINDOW (obj);
 
-  if (self->test_pattern)
+  if (self->test_pattern || self->test_file)
     {
-      g_autoptr(NdDummyProvider) provider = nd_dummy_provider_new_pattern ();
+      g_autoptr(NdDummyProvider) provider = self->test_file ?
+        nd_dummy_provider_new_file () : nd_dummy_provider_new_pattern ();
 
       nd_meta_provider_add_provider (self->meta_provider, ND_PROVIDER (provider));
       return;
@@ -1156,6 +1308,9 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_state_label);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, codec_install_audio);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, codec_install_video);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, file_pause);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_options);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_seconds);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_cancel);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, error_firewall_zone);
@@ -1187,8 +1342,15 @@ gnome_nd_window_init (NdWindow *self)
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
   self->routes = nd_route_store_new ();
   self->player = nd_file_player_new ();
-  self->test_pattern = g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0;
-  if (!self->test_pattern)
+  const gchar *test_path = g_getenv ("NETWORK_DISPLAYS_WFD_FILE");
+  self->test_file = test_path != NULL;
+  self->test_pattern = !self->test_file && g_strcmp0 (g_getenv ("NETWORK_DISPLAYS_WFD_PATTERN"), "1") == 0;
+  if (self->test_file && g_path_is_absolute (test_path))
+    {
+      g_autoptr(GFile) file = g_file_new_for_path (test_path);
+      self->media = nd_source_spec_new_file (file);
+    }
+  if (!self->test_pattern && !self->test_file)
     self->nm_device_registry = nd_nm_device_registry_new (self->meta_provider);
 
   self->connect_sink_list_model = g_list_store_new (ND_TYPE_SINK);
@@ -1214,8 +1376,8 @@ gnome_nd_window_init (NdWindow *self)
   gtk_list_box_set_filter_func (self->find_sink_list, matches_search, self, NULL);
   g_signal_connect_object (self->find_sink_list_model, "items-changed",
                            G_CALLBACK (queue_routes), self, G_CONNECT_SWAPPED);
-  gtk_widget_set_visible (self->route_controls, !self->test_pattern);
-  if (!self->test_pattern)
+  gtk_widget_set_visible (self->route_controls, !self->test_pattern && !self->test_file);
+  if (!self->test_pattern && !self->test_file)
     {
       g_signal_connect_object (self->device_search, "search-changed",
                                G_CALLBACK (filter_devices), self, G_CONNECT_SWAPPED);
@@ -1241,6 +1403,7 @@ gnome_nd_window_init (NdWindow *self)
                            G_CONNECT_SWAPPED);
 
   self->cast = nd_cast_session_new ();
+  g_signal_connect_object (self->file_pause, "clicked", G_CALLBACK (toggle_pause), self, G_CONNECT_SWAPPED);
 
   /* All of these buttons just stop the stream, which will return us
    * to the DISCONNECTED state and the selection page. */
