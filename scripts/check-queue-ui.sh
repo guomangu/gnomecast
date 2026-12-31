@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 podman run --rm -i --network none --security-opt label=disable \
-  -v "$root:/project:ro" -w /project localhost/gnomecast-media:45 bash -es <<'CONTAINER'
+  -v "$root:/project:ro" -w /project "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/run DISPLAY=:78 GDK_BACKEND=x11 GSK_RENDERER=cairo
 export GTK_A11Y=none G_DEBUG=fatal-warnings LC_ALL=C.UTF-8
 gcc -Wall -Werror -Isrc tests/queue-ui.c src/app/nd-queue-dialog.c src/nd-media-queue.c \

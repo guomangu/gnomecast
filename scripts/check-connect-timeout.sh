@@ -5,7 +5,7 @@ set -euo pipefail
 app=$(realpath "${1:?path to GTK executable compiled for the timeout test}")
 test -x "$app"
 podman run --rm -i --network none --security-opt label=disable \
-  -v "$app:/tmp/app:ro" localhost/gnomecast-media:45 bash -es <<'CONTAINER'
+  -v "$app:/tmp/app:ro" "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/runtime DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo
 export GTK_A11Y=none NETWORK_DISPLAYS_WFD_PATTERN=1 G_DEBUG=fatal-criticals
 mkdir -m 700 "$XDG_RUNTIME_DIR"

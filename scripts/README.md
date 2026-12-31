@@ -75,3 +75,5 @@ Le mode `airplay1` de check-pipewire.sh utilise uniquement le récepteur HLS sim
 Les modes fill et suspend utilisent uniquement le générateur vidéo isolé. Le test suspend ne pilote aucun espace de travail GNOME.
 
 Le scénario check-desktop-ui.sh vérifie aussi les trois réponses du dialogue de cadrage d’une fenêtre simulée. Le remplissage est le choix initial, l’affichage en entier désactive le recadrage et l’annulation interdit toute ouverture de flux.
+
+Les contrôles GTK, RTSP et check-revision.sh acceptent GNOMECAST_TEST_IMAGE pour sélectionner une image locale. Pour Fedora 44, utiliser localhost/gnomecast-media:44 du [guide de construction](../build-aux/README.md).

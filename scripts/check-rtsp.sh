@@ -10,7 +10,7 @@ mkdir "$tmp/src" "$tmp/out"
 git archive "$sha" | tar -x -C "$tmp/src"
 podman run --rm -i --network none --security-opt label=disable \
   -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src \
-  localhost/gnomecast-media:45 bash -es <<'INNER'
+  "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'INNER'
 meson setup /tmp/ui -Dbuild_daemon=false
 meson compile -C /tmp/ui -j2
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo

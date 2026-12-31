@@ -8,7 +8,7 @@ podman run --rm -i --network none --security-opt label=disable \
   -v "$app:/tmp/gnome-network-displays:ro" \
   -v "$root/tests/fake-probes.py:/usr/local/libexec/gnd-go2tv:ro" \
   -v "$root/tests/probe-inspector.c:/tmp/inspect.c:ro" \
-  localhost/gnomecast-media:45 bash -es <<'CONTAINER'
+  "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo
 export GTK_A11Y=none G_DEBUG=fatal-criticals LC_ALL=C.UTF-8
 gcc -Wall -Werror -shared -fPIC /tmp/inspect.c -o /tmp/inspect.so $(pkg-config --cflags --libs libadwaita-1)

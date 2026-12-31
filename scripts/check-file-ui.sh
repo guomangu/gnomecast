@@ -10,7 +10,7 @@ trap 'rm -rf -- "$out"' EXIT
 podman run --rm -i --network none --security-opt label=disable \
   -v "$app:/tmp/gnome-network-displays:ro" \
   -v "$root/tests/fake-file-player.py:/usr/local/libexec/gnd-go2tv:ro" \
-  -v "$out:/out:rw" localhost/gnomecast-media:45 bash -es <<'CONTAINER'
+  -v "$out:/out:rw" "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &

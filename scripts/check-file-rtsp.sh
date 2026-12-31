@@ -20,7 +20,7 @@ if [[ -n ${2:-} ]]; then
 fi
 podman run --rm -i --network none --security-opt label=disable \
   "${mounts[@]}" -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src \
-  localhost/gnomecast-media:45 bash -es <<'INNER'
+  "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'INNER'
 set -o pipefail
 if [[ -x /test-app ]]; then
   export APP=/test-app
