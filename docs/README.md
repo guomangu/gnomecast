@@ -1,0 +1,7 @@
+# Documentation de Gnomecast
+
+- [Sources amont](upstream.md) fixe les références utilisées lors du portage.
+- [Parité](parity.md) situe chaque fonction et les vérifications attendues.
+- [Progression](progress.md) rassemble les commandes exécutées, leurs résultats et les limites de la recette.
+
+À chaque mise à jour des sources, vérifier les chemins avec `git cat-file -e <révision>:<chemin>` dans le dépôt concerné. Documenter séparément essais simulés et mesures sur appareils.
