@@ -85,7 +85,7 @@ await_command pair_reply 1
 # priority stop. The second queue run remains entirely automatic.
 await_command stop 1
 capture stopped
-printf '%s\n' hello discover hello start pair_reply pause pause seek seek resume seek stop | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply pause pause seek seek resume volume volume mute seek stop | diff - /out/actions
 click 135 465
 await_command start 3
 capture restarted
@@ -93,7 +93,7 @@ sleep 0.6
 click 130 291
 await_command forget 1
 capture forgotten
-printf '%s\n' hello discover hello start pair_reply pause pause seek seek resume seek stop start start forget | diff - /out/actions
+printf '%s\n' hello discover hello start pair_reply pause pause seek seek resume volume volume mute seek stop start start forget | diff - /out/actions
 xdotool mousemove --window "$window" 451 26 click 1
 timeout 8 tail --pid="$app" -f /dev/null
 wait "$app"
