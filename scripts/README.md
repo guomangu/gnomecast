@@ -38,3 +38,5 @@ puis `meson compile -C build`. Chaque compilation vérifie les fichiers Go
 du moteur et les dépendances sans accès au proxy Go ni téléchargement
 de chaîne. Récréer le module si les sources changent. Meson installe
 `gnd-go2tv` dans libexec. L’option vide conserve la compilation native seule.
+
+`bash scripts/check-go-upstream.sh /chemin/go2tv /chemin/cache-dédié` utilise l’image de test GTK et le cache de modules Go prérempli pour linux-amd64. Préparer Go 1.27.5 via GOTOOLCHAIN et exécuter go mod download, go mod verify dans le dépôt Go2TV. Le test accepte uniquement le drapeau supplémentaire -fno-strict-overflow de libpipewire-0.3. L’absence de route réseau dans le conteneur empêche TestURLtoListenIPandPort, à comparer au résultat hôte. Les essais qui demandent FFmpeg peuvent être ignorés par la suite amont dans cette image.

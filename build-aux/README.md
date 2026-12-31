@@ -4,3 +4,5 @@ Depuis la racine, construire avec `podman build -t localhost/gnomecast:45 -f bui
 L’image locale fournit les dépendances de développement Fedora 45. Elle ne modifie pas les paquets du poste. Le dossier flatpak conserve les manifestes amont.
 
 Pour les tests Go2TV amont, ajouter les en-têtes PipeWire et X11 avec `podman build -f build-aux/Containerfile.go -t localhost/gnomecast-go:45 build-aux`. Préparer Go 1.27.5 et le cache de modules avant les essais hors ligne.
+
+L’image `podman build -f build-aux/Containerfile.ui -t localhost/gnomecast-ui:45 build-aux` ajoute Xvfb, les outils de test GTK et procps-ng. Utiliser un serveur X virtuel, un bus privé et `--network none`. Cette image sans encodeur H.264 permet de tester le diagnostic de codecs absents.
