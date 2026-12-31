@@ -24,8 +24,11 @@ type request struct {
 	Route                      route
 	PIN                        string
 	Source                     sourceSpec
-	Progress                   bool   `json:"progress,omitempty"`
-	PositionMS                 *int64 `json:"position_ms,omitempty"`
+	Mixer                      bool            `json:"mixer,omitempty"`
+	Volume                     json.RawMessage `json:"volume,omitempty"`
+	Mute                       json.RawMessage `json:"mute,omitempty"`
+	Progress                   bool            `json:"progress,omitempty"`
+	PositionMS                 *int64          `json:"position_ms,omitempty"`
 }
 
 type sourceSpec struct {
@@ -153,6 +156,9 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	var controls chan fileCommand
 	var control pendingControl
 	var samples chan mediaProgress
+	var levels chan mixerState
+	var mixer mixerState
+	var knownMixer bool
 	var latest mediaProgress
 	var earlySample bool
 	var active request
@@ -215,6 +221,9 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": kind, "state": state}
 		if desktop && kind == "state" && state == "playing" {
 			m["detail"] = liveDetail
+		}
+		if kind == "mixer" || kind == "mixer_changed" {
+			mixer.fields(m)
 		}
 		if kind == "progress" || kind == "seeked" {
 			m["position_ms"], m["duration_ms"], m["seekable"] = latest.position, latest.duration, latest.seekable
@@ -283,6 +292,16 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			if err := event("control_failed"); err != nil {
 				return err
 			}
+		case level := <-levels:
+			if state == "stopping" || control.command.Mixer != "" || (knownMixer && mixer == level) {
+				continue
+			}
+			mixer, knownMixer = level, true
+			if state == "playing" || state == "paused" {
+				if err := event("mixer"); err != nil {
+					return err
+				}
+			}
 		case sample := <-samples:
 			if state == "connecting" || state == "preparing" {
 				latest = sample
@@ -298,7 +317,14 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			}
 		case confirmed := <-control.command.result:
 			kind := "control_failed"
-			if confirmed && control.command.Seek {
+			if confirmed && control.command.Mixer != "" {
+				select {
+				case mixer = <-control.command.mixed:
+					knownMixer = true
+					kind = "mixer_changed"
+				default:
+				}
+			} else if confirmed && control.command.Seek {
 				select {
 				case latest = <-control.command.confirmed:
 					kind = "seeked"
@@ -324,6 +350,11 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			if err := event("state"); err != nil {
 				return err
 			}
+			if knownMixer {
+				if err := event("mixer"); err != nil {
+					return err
+				}
+			}
 			if earlySample {
 				if err := event("progress"); err != nil {
 					return err
@@ -331,6 +362,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				earlySample = false
 			}
 		case err := <-done:
+			levels = nil
+			knownMixer = false
 			samples = nil
 			control = pendingControl{}
 			controls = nil
@@ -408,7 +441,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				}
 			case !hello:
 				failure = "HELLO_REQUIRED"
-			case r.Op == "start" && desktop && r.Progress:
+			case r.Op == "start" && desktop && (r.Progress || r.Mixer):
 				failure = "UNAVAILABLE"
 			case r.Op == "start":
 				if done != nil {
@@ -419,8 +452,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					start = true
 					reply["session"] = r.Session
 				}
-			case r.Op == "pause" || r.Op == "resume" || r.Op == "seek":
-				failure = control.begin(r, active, state, desktop, controls, latest)
+			case r.Op == "pause" || r.Op == "resume" || r.Op == "seek" || r.Op == "volume" || r.Op == "mute":
+				failure = control.beginMeasured(r, active, state, desktop, controls, latest, mixer)
 			case r.Op == "stop" || r.Op == "cancel" || r.Op == "status":
 				if done != nil && (r.Session != active.Session || r.Generation != active.Generation) {
 					failure = "STALE_SESSION"
@@ -499,6 +532,12 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				session, stop = context.WithCancel(ctx)
 				if !desktop {
 					session, controls = withFileControls(session)
+					mixer = mixerState{Volume: -1}
+					knownMixer = false
+					if active.Mixer {
+						levels = make(chan mixerState)
+						session = context.WithValue(session, mixerKey{}, levels)
+					}
 					latest = newProgress(-1, -1, false)
 					earlySample = false
 					if active.Progress {

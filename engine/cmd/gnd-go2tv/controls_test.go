@@ -128,3 +128,11 @@ func TestSeekControls(t *testing.T) {
 		t.Fatal("unconfirmed jump")
 	}
 }
+
+func (p *pendingControl) begin(r, active request, state string, desktop bool, queue chan fileCommand, latest ...mediaProgress) string {
+	var sample mediaProgress
+	if len(latest) > 0 {
+		sample = latest[0]
+	}
+	return p.beginMeasured(r, active, state, desktop, queue, sample, mixerState{Volume: -1})
+}

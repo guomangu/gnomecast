@@ -12,6 +12,10 @@ type controlKey struct{}
 // No channel is shared with a later generation or a desktop transport.
 type fileCommand struct {
 	Pause, Seek bool
+	Mixer       string
+	Volume      float64
+	Mute        bool
+	mixed       chan mixerState
 	PositionMS  int64
 	confirmed   chan mediaProgress
 	result      chan bool
@@ -41,7 +45,8 @@ type pendingControl struct {
 	expiry   <-chan time.Time
 }
 
-func (p *pendingControl) begin(r, active request, state string, desktop bool, queue chan fileCommand, latest ...mediaProgress) string {
+func (p *pendingControl) beginMeasured(r, active request, state string, desktop bool, queue chan fileCommand, latest mediaProgress, mixer mixerState) string {
+	var cmd fileCommand
 	switch {
 	case desktop:
 		return "UNAVAILABLE"
@@ -49,20 +54,32 @@ func (p *pendingControl) begin(r, active request, state string, desktop bool, qu
 		return "STALE_SESSION"
 	case p.command.result != nil:
 		return "BUSY"
+	case r.Op == "volume" || r.Op == "mute":
+		if state != "playing" && state != "paused" {
+			return "INVALID_STATE"
+		}
+		if !active.Mixer {
+			return "UNAVAILABLE"
+		}
+		if problem := mixer.prepare(r, &cmd); problem != "" {
+			return problem
+		}
 	case r.Op == "seek":
 		if state != "playing" && state != "paused" {
 			return "INVALID_STATE"
 		}
-		if !active.Progress || len(latest) == 0 || !latest[0].seekable {
+		if !active.Progress || !latest.seekable {
 			return "UNAVAILABLE"
 		}
-		if r.PositionMS == nil || *r.PositionMS < 0 || *r.PositionMS >= latest[0].duration {
+		if r.PositionMS == nil || *r.PositionMS < 0 || *r.PositionMS >= latest.duration {
 			return "INVALID_POSITION"
 		}
 	case r.Op == "pause" && state != "playing" || r.Op == "resume" && state != "paused":
 		return "INVALID_STATE"
 	}
-	p.command = fileCommand{Pause: r.Op == "pause", result: make(chan bool, 1)}
+	cmd.result = make(chan bool, 1)
+	cmd.Pause = r.Op == "pause" || (cmd.Mixer != "" && state == "paused")
+	p.command = cmd
 	if r.Op == "seek" {
 		p.command.Seek = true
 		p.command.Pause = state == "paused"
