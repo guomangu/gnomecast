@@ -29,7 +29,8 @@ struct _WfdClient
   WfdConnectionType  connection_type;
   guint              keep_alive_source_id;
 
-  WfdClientInitState init_state;
+  _Atomic WfdClientInitState init_state;
+  _Atomic gboolean closed;
   GWeakRef           encoder_pad;
   WfdParams         *params;
 
@@ -106,11 +107,13 @@ wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags pro
   gint i;
   g_clear_pointer (&self->params->selected_codec, wfd_video_codec_unref);
   g_clear_pointer (&self->params->selected_resolution, wfd_resolution_free);
-  self->params->selected_resolution = wfd_video_codec_select_mode (
+  gint index;
+  self->params->selected_resolution = wfd_video_codec_select_encoder (
     self->params->video_codecs, profile, g_object_get_data (G_OBJECT (self), "nd-economy") != NULL,
-    &self->params->selected_codec);
+    &self->params->selected_codec, wfd_media_factory_probe_profile, &index);
   if (!self->params->selected_resolution)
     return;
+  g_object_set_data (G_OBJECT (self), "wfd-encoder-index", GINT_TO_POINTER (index + 1));
   g_debug ("selected resolution %i, %i @%i", self->params->selected_resolution->width, self->params->selected_resolution->height, self->params->selected_resolution->refresh_rate);
 
   /* We currently only support AAC with two channels  */
@@ -225,7 +228,8 @@ wfd_client_set_params (WfdClient *self)
 static gboolean
 wfd_client_idle_set_params (gpointer user_data)
 {
-  wfd_client_set_params (WFD_CLIENT (user_data));
+  if (!WFD_CLIENT (user_data)->closed)
+    wfd_client_set_params (WFD_CLIENT (user_data));
   g_object_unref (user_data);
 
   return G_SOURCE_REMOVE;
@@ -271,9 +275,12 @@ wfd_client_handle_response (GstRTSPClient * client, GstRTSPContext *ctx)
 
       /* XXX: Pick the better profile if we have an encoder that supports it! */
       wfd_client_select_codec_and_resolution (self, WFD_H264_PROFILE_BASE);
+      if (self->closed)
+        return;
       if (!self->params->selected_codec || !self->params->selected_resolution)
         {
-          g_message ("WfdClient: No progressive video mode in the receiver response");
+          g_object_set_data (G_OBJECT (self), "wfd-encoder-error", GINT_TO_POINTER (1));
+          g_message ("WfdClient: No compatible progressive mode and encoder");
           gst_rtsp_client_close (client);
           return;
         }
@@ -498,6 +505,8 @@ wfd_client_pre_options_request (GstRTSPClient *client, GstRTSPContext *ctx)
            *
            * Also flag the connection as "normal" RTSP and set a selected audio codec.
            */
+          /* The support timer runs on a different thread during probing. */
+          self->init_state = INIT_STATE_DONE;
           self->connection_type = CONNECTION_TYPE_RTSP;
           /* A plain RTSP reader does not send a WFD capability mask. */
           if (g_object_get_data (G_OBJECT (self), "nd-economy"))
@@ -506,12 +515,22 @@ wfd_client_pre_options_request (GstRTSPClient *client, GstRTSPContext *ctx)
               self->params->selected_resolution->height = 720;
             }
 
+          gint index = wfd_media_factory_probe_profile (WFD_H264_PROFILE_BASE,
+                                                        self->params->selected_resolution);
+          if (self->closed)
+            return GST_RTSP_STS_SERVICE_UNAVAILABLE;
+          if (index < 0)
+            {
+              g_object_set_data (G_OBJECT (self), "wfd-encoder-error", GINT_TO_POINTER (1));
+              gst_rtsp_client_close (client);
+              return GST_RTSP_STS_SERVICE_UNAVAILABLE;
+            }
+          g_object_set_data (G_OBJECT (self), "wfd-encoder-index", GINT_TO_POINTER (index + 1));
+
           /* Enable audio with AAC and 2 channels (48kHz), currently hardcoded in the media factory*/
           self->params->selected_audio_codec = wfd_audio_codec_new ();
           self->params->selected_audio_codec->type = WFD_AUDIO_AAC;
           self->params->selected_audio_codec->modes = G_GUINT64_CONSTANT (0x00000001);
-
-          self->init_state = INIT_STATE_DONE;
         }
       else
         g_idle_add (wfd_client_idle_wfd_query_params, g_object_ref (client));
@@ -575,6 +594,12 @@ wfd_client_class_init (WfdClientClass *klass)
 }
 
 static void
+on_client_closed (WfdClient *self, gpointer user_data)
+{
+  self->closed = TRUE;
+}
+
+static void
 wfd_client_init (WfdClient *self)
 {
   /* An expired WFD session must close its control connection so the sink
@@ -585,6 +610,7 @@ wfd_client_init (WfdClient *self)
   self->init_state = INIT_STATE_M0_INVALID;
   self->params = wfd_params_new ();
   g_weak_ref_init (&self->encoder_pad, NULL);
+  g_signal_connect (self, "closed", G_CALLBACK (on_client_closed), NULL);
   g_signal_connect (self, "play-request", G_CALLBACK (on_play_request), NULL);
 }
 
@@ -593,7 +619,7 @@ wfd_client_query_support (WfdClient *self)
 {
   GstRTSPMessage msg = { 0 };
 
-  if (self->init_state != INIT_STATE_M0_INVALID)
+  if (self->closed || self->init_state != INIT_STATE_M0_INVALID)
     return;
 
   self->init_state = INIT_STATE_M1_SOURCE_QUERY_OPTIONS;

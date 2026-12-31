@@ -64,4 +64,12 @@ WfdResolution *
 wfd_video_codec_select_mode (GPtrArray *codecs, WfdH264ProfileFlags profile,
                              gboolean economy, WfdVideoCodec **selected);
 
+typedef gint (*WfdEncoderProbe) (WfdH264ProfileFlags profile, const WfdResolution *mode);
+
+/* Returns an owned resolution and codec. Failure clears both and sets index to -1. */
+WfdResolution *
+wfd_video_codec_select_encoder (GPtrArray *codecs, WfdH264ProfileFlags profile,
+                                gboolean economy, WfdVideoCodec **selected,
+                                WfdEncoderProbe probe, gint *index);
+
 G_END_DECLS
