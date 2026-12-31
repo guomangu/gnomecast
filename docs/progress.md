@@ -199,3 +199,15 @@ Paquet local non signé cfbcf4b. Installation, retrait et aller-retour DNF isol�
 ## Profils après la préversion 12
 
 À c8cf9b1, le profil Économie limite la résolution du moteur Go et du Google Cast natif. Miracast cherche un couple codec et résolution progressive annoncé par le lecteur. Les tests sur Fedora 44 et 45 incluent 24 tests Meson, 10 parcours GTK par version, puis une vérification WFD ciblée après ajout du choix multi-codec. La capture et le moteur Go passent le détecteur de concurrence. Limite à traiter pour les lecteurs High uniquement, la fabrique native peut encore imposer Baseline avec OpenH264. Aucun test sur téléviseur.
+
+### Mesures des profils sur Ultramarine 44
+
+Trois essais successifs par mode avec alternance de l’ordre et une mire 1080p30, moteur Go de 8a652e2, scripts/check-pipewire.sh. Médiane des équivalents cœurs de FFmpeg sur cinq secondes et de sa mémoire résidente finale en Mio. Les deux colonnes de sortie ont été vérifiées par décodage avec audio à 440 Hz.
+
+| Transport simulé | Automatique 1080p, CPU / Mio | Économie 720p, CPU / Mio |
+| --- | --- | --- |
+| DLNA, écran | 1,51 / 145,2 | 0,78 / 111,1 |
+| Google Cast HLS, fenêtre recadrée | 1,40 / 149,0 | 0,83 / 114,6 |
+| AirPlay 1, fenêtre entière | 1,46 / 145,7 | 0,85 / 111,6 |
+
+Le premier prototype 720p avec deux filtres de mise à l’échelle utilisait 2,43 à 2,69 cœurs. Les mesures finales utilisent un redimensionnement bilinéaire unique. La première mire Cast avait planté après déconnexion du récepteur. Les 18 essais retenus isolent ses tampons et contrôlent sa sortie. La charge de fond du poste peut varier. Aucune mesure de batterie ou de latence sur un téléviseur.
