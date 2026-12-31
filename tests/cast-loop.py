@@ -7,6 +7,7 @@ import ssl
 import struct
 import subprocess
 import threading
+import tempfile
 
 from google.protobuf import descriptor_pb2, message_factory
 
@@ -21,6 +22,7 @@ Envelope = message_factory.GetMessages([schema])["Envelope"]
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(20)
+        state = "PLAYING"
         app = None
         media = None
         for _ in range(100):
@@ -53,13 +55,17 @@ class Handler(socketserver.StreamRequestHandler):
             elif ns == "media":
                 if action == "LOAD":
                     media = body["media"]
-                    assert media["streamType"] == "LIVE"
+                    assert media["streamType"] == self.server.stream_type
                     self.server.actions.put(("Play", media["contentId"]))
+                elif action in ("PLAY", "PAUSE"):
+                    assert media and body["mediaSessionId"] == 1
+                    state = "PAUSED" if action == "PAUSE" else "PLAYING"
+                    self.server.actions.put((action.title(), None))
                 elif action == "STOP":
                     self.server.actions.put(("Stop", None))
                     media = None
                 status = dict(mediaSessionId=1, currentTime=1, playbackRate=1,
-                              playerState="PLAYING", media=media)
+                              playerState=state, supportedMediaCommands=3, media=media)
                 reply = dict(type="MEDIA_STATUS", status=[status] if media else [])
             else:
                 continue
@@ -70,14 +76,18 @@ class Handler(socketserver.StreamRequestHandler):
             self.wfile.write(struct.pack(">I", len(raw)) + raw)
 
 
-def receiver(case):
+def receiver(case, stream_type="LIVE"):
+    tmp = tempfile.TemporaryDirectory()
+    case.addCleanup(tmp.cleanup)
+    key, cert = tmp.name + "/local.key", tmp.name + "/local.crt"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-config", "/dev/null", "-subj", "/CN=localhost", "-days", "1",
-                    "-keyout", "/tmp/local.key", "-out", "/tmp/local.crt"],
+                    "-keyout", key, "-out", cert],
                    stderr=subprocess.DEVNULL, timeout=8, check=True)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain("/tmp/local.crt", "/tmp/local.key")
+    ctx.load_cert_chain(cert, key)
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    server.stream_type = stream_type
     server.daemon_threads = True
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     server.server_port = server.server_address[1]

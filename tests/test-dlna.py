@@ -1,5 +1,6 @@
 """Exercise the DLNA helper against a loopback-only MediaRenderer."""
 import argparse
+from xml.sax.saxutils import escape
 import json
 import select
 import http.client
@@ -46,13 +47,20 @@ class Renderer(http.server.BaseHTTPRequestHandler):
             </u:GetTransportInfoResponse></s:Body></s:Envelope>""".replace(b"PLAYING", self.server.transport))
             self.server.probed.set()
         elif method == "GetPositionInfo":
+            track = escape(getattr(self.server, "uri", "")).encode()
             self.wfile.write(b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
             <s:Body><u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
             <Track>1</Track><TrackDuration>00:00:04</TrackDuration><TrackMetaData/>
             <TrackURI/><RelTime>00:00:04</RelTime><AbsTime>00:00:04</AbsTime>
             <RelCount>0</RelCount><AbsCount>0</AbsCount>
-            </u:GetPositionInfoResponse></s:Body></s:Envelope>""")
+            </u:GetPositionInfoResponse></s:Body></s:Envelope>""".replace(
+                b"<TrackURI/>", b"<TrackURI>" + track + b"</TrackURI>"))
         else:
+            if getattr(self.server, "controls", False):
+                if method == "SetAVTransportURI":
+                    self.server.uri = uri
+                elif method in ("Pause", "Play"):
+                    self.server.transport = b"PAUSED_PLAYBACK" if method == "Pause" else b"PLAYING"
             self.server.actions.put((method, uri))
 
 

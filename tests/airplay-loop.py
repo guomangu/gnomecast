@@ -6,6 +6,7 @@ import plistlib
 import queue
 import re
 import threading
+from urllib.parse import parse_qs, urlsplit
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -35,6 +36,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(status=400)
             self.server.session = self.headers["X-Apple-Session-ID"]
             self.server.actions.put(("Play", url))
+        elif self.path.startswith("/rate?") and self.headers.get("X-Apple-Session-ID") == self.server.session:
+            rate = float(parse_qs(urlsplit(self.path).query)["value"][0])
+            assert rate in (0, 1)
+            self.server.rate = rate
+            self.server.actions.put(("Play" if rate else "Pause", None))
         elif self.path == "/stop" and self.headers.get("X-Apple-Session-ID") == self.server.session:
             self.server.actions.put(("Stop", None))
         else:
@@ -43,7 +49,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/playback-info":
-            self.reply(plistlib.dumps(dict(rate=1.0, position=2.0, readyToPlay=True,
+            self.reply(plistlib.dumps(dict(rate=self.server.rate, duration=10.0, position=2.0, readyToPlay=True,
                                            playbackBufferEmpty=False, playbackLikelyToKeepUp=True)))
         elif self.path == "/server-info":
             self.reply(plistlib.dumps(dict(features=0x12BFFEBB, model="AppleTV3,2",
@@ -56,6 +62,7 @@ def receiver(case):
     device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     device.actions = queue.Queue()
     device.session = None
+    device.rate = 1.0
     case.addCleanup(device.server_close)
     threading.Thread(target=device.serve_forever, daemon=True).start()
     case.addCleanup(device.shutdown)

@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise actual file control traffic on loopback with a synthetic MP4."""
+import json
+from pathlib import Path
+import runpy
+import select
+import subprocess
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+dlna = runpy.run_path(str(HERE / "test-dlna.py"))
+cast = runpy.run_path(str(HERE / "cast-loop.py"))
+air = runpy.run_path(str(HERE / "airplay-loop.py"))
+
+
+class Controls(unittest.TestCase):
+    def test_cast(self):
+        self.exercise("cast", cast["receiver"](self, "BUFFERED"))
+
+    def test_airplay(self):
+        self.exercise("airplay", air["receiver"](self))
+
+    def test_replaced_dlna(self):
+        self.dlna_case(True)
+
+    def test_dlna(self):
+        self.dlna_case(False)
+
+    def dlna_case(self, replaced):
+        case = dlna["DLNA"]()
+        self.addCleanup(case.doCleanups)
+        device = case.renderer()
+        device.controls = True
+        self.exercise("dlna", device, replaced)
+
+    def exercise(self, protocol, device, replaced=False):
+        start = json.loads((HERE.parent / "protocol/v1/start.jsonl").read_text())
+        addr = f"127.0.0.1:{device.server_port}"
+        route = start["route"]
+        route.update(protocol=protocol, location=addr, device="fixture")
+        if protocol == "dlna":
+            route.update(location=f"http://{addr}/description.xml", device="uuid:demo")
+        elif protocol == "airplay":
+            route.update(device="02:00:00:00:00:01", airplay1=True, airplay1_hls=True)
+        start["source"]["path"] = str(media.resolve(strict=True))
+        proc = subprocess.Popen([helper, "--ipc"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, bufsize=0)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.stdin.close)
+        self.addCleanup(proc.wait, timeout=5)
+        self.addCleanup(proc.kill)
+
+        def read():
+            self.assertTrue(select.select([proc.stdout], [], [], 15)[0], "IPC timeout")
+            msg = json.loads(proc.stdout.readline(262145))
+            self.assertEqual(msg["v"], 1)
+            return msg
+
+        def send(req, ok=True):
+            proc.stdin.write(json.dumps(req).encode() + b"\n")
+            reply = read()
+            self.assertEqual(reply.get("reply"), req["id"], reply)
+            self.assertIs(reply["ok"], ok, reply)
+            return reply
+
+        def command(i, op, gen=1):
+            return send(dict(v=1, id=str(i), session="s1", generation=gen, op=op), gen == 1)
+
+        def state(expected):
+            msg = read()
+            self.assertEqual((msg.get("event"), msg.get("state")), ("state", expected), msg)
+            self.assertEqual((msg["session"], msg["generation"]), ("s1", 1))
+
+        def wire(action):
+            self.assertEqual(device.actions.get(timeout=5)[0], action)
+
+        send(dict(v=1, id="1", op="hello", features=["files"]))
+        send(start)
+        state("connecting")
+        msg = read()
+        if msg.get("state") == "preparing":
+            msg = read()
+        if msg.get("state") == "connecting":
+            msg = read()
+        self.assertEqual(msg.get("state"), "playing", msg)
+        if protocol == "dlna":
+            wire("SetAVTransportURI")
+        wire("Play")
+        self.assertEqual(command(8, "pause", 2)["error"], "STALE_SESSION")
+        self.assertTrue(device.actions.empty())
+        if replaced:
+            device.uri = "http://127.0.0.1/other.mp4"
+            command(9, "pause")
+            failure = read()
+            self.assertEqual(failure.get("event"), "control_failed", failure)
+            self.assertEqual(failure["code"], "CONTROL_FAILED")
+            self.assertEqual(failure["state"], "playing")
+            self.assertTrue(device.actions.empty())
+        else:
+            self.toggle(command, state, wire)
+        command(12, "stop")
+        self.assertEqual(read()["event"], "ended")
+        if not replaced:
+            wire("Stop")
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertTrue(device.actions.empty(), list(device.actions.queue))
+
+    @staticmethod
+    def toggle(command, state, wire):
+        for i, op, action, result in ((9, "pause", "Pause", "paused"),
+                                      (10, "resume", "Play", "playing"),
+                                      (11, "pause", "Pause", "paused")):
+            command(i, op)
+            state(result)
+            wire(action)
+
+
+if __name__ == "__main__":
+    helper, media = sys.argv.pop(1), Path(sys.argv.pop(1))
+    unittest.main()
