@@ -27,3 +27,24 @@ Les quatre activations sont acceptées. Les journaux indiquent user-requested, q
 ## Recette suivante
 
 Faire un seul essai depuis l’écran Duplication fraîchement ouvert, sans fermer Gnomecast jusqu’au message final. Comparer le rôle annoncé, la raison NetworkManager et la première phase atteinte. Si possible, comparer le même PC sur un second récepteur Miracast et le même Stick avec un émetteur Miracast déjà fonctionnel. Une détection via une autre technologie ne valide pas Miracast. Ne vérifier DHCP et adressage qu’à partir de ip-config, puis le port RTSP 7236 après activation. Aucun changement de pare-feu, aucun privilège supplémentaire et aucune capture de contenu pendant cet audit.
+
+## Règle de sortie OpenSnitch 1.8.0 pour ce poste
+
+Le [service Wi-Fi génère le nom de groupe](https://android.googlesource.com/platform/external/wpa_supplicant_8/+/master/wpa_supplicant/p2p_supplicant.c#2243) avec un compteur. Le champ [connection.interface-name](https://networkmanager.dev/docs/api/latest/settings-connection.html) lie un profil à une interface. Il ne permet pas d’imposer le nom de cette interface de groupe. La zone firewalld reste stable.
+
+Dans l’éditeur OpenSnitch, combiner dans une même règle de sortie le chemin de processus exact `/usr/bin/gnomecast` et le champ Interface réseau `^p2p-wlo1-[0-9]+$`. Le nom de l’interface Wi-Fi principale doit être adapté sur un autre poste. L’éditeur installé reconnaît automatiquement le motif. Sa branche de conversion a été exécutée en isolation. Elle produit le type regexp et l’opérande iface.out. Le [service 1.8.0](https://github.com/evilsocket/opensnitch/blob/v1.8.0/daemon/rule/operator.go#L376-L384) récupère le nom de sortie par son index. Voir aussi les [règles OpenSnitch](https://github.com/evilsocket/opensnitch/wiki/Rules).
+
+Exemple de conditions combinées, sans activation automatique ni changement des priorités existantes.
+
+```json
+{
+  "type": "list",
+  "operand": "list",
+  "list": [
+    {"type": "simple", "operand": "process.path", "data": "/usr/bin/gnomecast", "sensitive": true},
+    {"type": "regexp", "operand": "iface.out", "data": "^p2p-wlo1-[0-9]+$", "sensitive": true}
+  ]
+}
+```
+
+Ce motif englobe les groupes P2P de cette carte. Le chemin du programme limite la portée. Une autorisation de sortie ne valide ni le trafic entrant ni les flux d’autres processus. Vérifier les refus réels avant de modifier les règles. Aucun test sur le filtrage en production.
