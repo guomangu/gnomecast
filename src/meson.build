@@ -235,7 +235,7 @@ if go2tv_module != ''
 endif
 
 test('route', executable('test-route',
-  '../tests/test-route.c', 'nd-route.c', gnome_nd_common_sources,
+  '../tests/test-route.c', 'app/nd-sink-list-model.c', 'nd-route.c', gnome_nd_common_sources,
   include_directories: include_directories('.'),
   dependencies: gnome_nd_common_deps,
   link_with: [wfd_server, cc_cast_channel],
