@@ -20,6 +20,7 @@ void nd_route_free (NdRoute *route);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (NdRoute, nd_route_free)
 
 gboolean nd_route_matches_sink (const NdRoute *route, NdSink *sink);
+gboolean nd_route_p2p_interface_matches (const gchar *device, const gchar *selected);
 gboolean nd_route_sink_on_interface (NdSink *sink, const gchar *interface);
 
 #define ND_TYPE_ROUTE_STORE (nd_route_store_get_type ())

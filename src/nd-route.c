@@ -191,6 +191,18 @@ effective_sink (NdSink *sink)
 }
 
 gboolean
+nd_route_p2p_interface_matches (const gchar *device, const gchar *selected)
+{
+  const gchar prefix[] = "p2p-dev-";
+
+  if (!device || !*device || !selected || !*selected)
+    return FALSE;
+  return g_str_equal (device, selected) ||
+         (g_str_has_prefix (device, prefix) &&
+          g_str_equal (device + sizeof (prefix) - 1, selected));
+}
+
+gboolean
 nd_route_sink_on_interface (NdSink *sink, const gchar *interface)
 {
   gint index = 0;
@@ -202,7 +214,7 @@ nd_route_sink_on_interface (NdSink *sink, const gchar *interface)
   if (ND_IS_WFD_P2P_SINK (sink))
     {
       NMDevice *device = nd_wfd_p2p_sink_get_device (ND_WFD_P2P_SINK (sink));
-      return device && g_strcmp0 (nm_device_get_iface (device), interface) == 0;
+      return device && nd_route_p2p_interface_matches (nm_device_get_iface (device), interface);
     }
   if (g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "interface"))
     g_object_get (sink, "interface", &index, NULL);
