@@ -47,11 +47,15 @@ class Controls(unittest.TestCase):
     def test_seek_dlna(self):
         self.dlna_case(False, seek=True)
 
-    def dlna_case(self, replaced, seek=False):
+    def test_read_only_dlna(self):
+        self.dlna_case(False, seek=True, no_seek=True)
+
+    def dlna_case(self, replaced, seek=False, no_seek=False):
         case = dlna["DLNA"]()
         self.addCleanup(case.doCleanups)
         device = case.renderer()
         device.controls = True
+        device.no_seek = no_seek
         self.exercise("dlna", device, replaced, seek=seek)
 
     def exercise(self, protocol, device, replaced=False, stop_now=False, seek=False):
@@ -124,7 +128,16 @@ class Controls(unittest.TestCase):
         wire("Play")
         self.assertEqual(command(8, "pause", 2)["error"], "STALE_SESSION")
         self.assertTrue(device.actions.empty())
-        if seek:
+        if getattr(device, "no_seek", False):
+            progress = updates.pop(0) if updates else receive()
+            self.assertEqual(progress.get("event"), "progress", progress)
+            self.assertEqual(progress["duration_ms"], 120000)
+            self.assertFalse(progress["seekable"])
+            self.assertEqual(progress["code"], "SEEK_UNAVAILABLE")
+            req = dict(v=1, id="26", op="seek", session="s1", generation=1, position_ms=15000)
+            self.assertEqual(send(req, False)["error"], "UNAVAILABLE")
+            self.assertTrue(device.actions.empty())
+        elif seek:
             for _ in range(8):
                 progress = updates.pop(0) if updates else receive()
                 self.assertEqual(progress.get("event"), "progress", progress)
@@ -186,7 +199,7 @@ class Controls(unittest.TestCase):
             self.assertTrue(device.actions.empty())
         else:
             self.toggle(command, state, wire)
-            if seek:
+            if seek and not getattr(device, "no_seek", False):
                 jump(25, 31000, playback="paused")
         command(12, "stop")
         self.assertEqual(read()["event"], "ended")

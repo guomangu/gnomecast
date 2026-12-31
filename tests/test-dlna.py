@@ -47,7 +47,9 @@ class Renderer(http.server.BaseHTTPRequestHandler):
             </u:GetTransportInfoResponse></s:Body></s:Envelope>""".replace(b"PLAYING", self.server.transport))
             self.server.probed.set()
         elif method == "GetCurrentTransportActions":
-            actions = b"Play,Pause,Stop,Seek" if hasattr(self.server, "position") else b"Play,Pause,Stop"
+            actions = b"Play,Pause,Stop"
+            if hasattr(self.server, "position") and not getattr(self.server, "no_seek", False):
+                actions += b",Seek"
             self.wfile.write(b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
             <s:Body><u:GetCurrentTransportActionsResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
             <Actions>VALUES</Actions>
