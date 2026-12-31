@@ -10,11 +10,14 @@ podman run --rm -i --network none --security-opt label=disable \
   -v "$root/tests/fake-desktop-portal.c:/tmp/portal.c:ro" \
   localhost/gnomecast-media:45 bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
-gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --cflags --libs libportal gtk4)
+gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --cflags --libs libportal gtk4 libadwaita-1)
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
-for mode in deny accept; do
+for mode in deny accept native; do
+  if [ "$mode" = native ]; then
+    export NETWORK_DISPLAYS_DUMMY=1 NATIVE_RETRY=1 XDG_SESSION_TYPE=x11
+  fi
   : > /tmp/actions; : > /tmp/coords
   if [ "$mode" = deny ]; then export DENY=1; else unset DENY; fi
   dbus-run-session -- bash -es <<'ACTIONS'
@@ -28,7 +31,17 @@ sleep 1
 timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
 read -r x y < /tmp/coords
 echo "$x $y"; xdotool mousemove 2 2 sleep .1 mousemove --window "$window" "$x" "$y" sleep .2 click 1
-if [ -n "${DENY:-}" ]; then
+if [ -n "${NATIVE_RETRY:-}" ]; then
+  for attempt in 1 2 3; do
+    timeout 8 bash -c 'until [ "$(grep -c ^alert$ /tmp/actions)" = "$1" ]; do sleep .1; done' bash "$attempt"
+    xdotool key Escape sleep .6
+    if [ "$attempt" != 3 ]; then
+      read -r x y < /tmp/coords
+      xdotool mousemove --window "$window" "$x" "$y" sleep .2 click 1
+    fi
+  done
+  printf '%s\n' discover create deny alert create accept alert create accept invalid-fd alert | diff - /tmp/actions
+elif [ -n "${DENY:-}" ]; then
   sleep 2
   printf '%s\n' discover create deny | diff - /tmp/actions
 else

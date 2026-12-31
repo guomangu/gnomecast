@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <libportal/portal.h>
 #include <stdio.h>
+#include <adwaita.h>
+static guint attempt;
 #include <unistd.h>
 
 static void
@@ -25,6 +27,7 @@ xdp_portal_create_screencast_session (XdpPortal *portal, XdpOutputType outputs,
                                       GCancellable *cancel, GAsyncReadyCallback cb, gpointer data)
 {
   g_assert_cmpint (outputs, ==, XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW);
+  attempt++;
   record ("create");
   g_autoptr (GTask) task = g_task_new (portal, cancel, cb, data);
   /* Uninitialized libportal internals cannot run real finalizers. */
@@ -44,8 +47,9 @@ xdp_session_start (XdpSession *session, XdpParent *parent, GCancellable *cancel,
 {
   g_assert_nonnull (parent);
   g_autoptr (GTask) task = g_task_new (session, cancel, cb, data);
-  record (g_getenv ("DENY") ? "deny" : "accept");
-  if (g_getenv ("DENY"))
+  gboolean denied = g_getenv ("DENY") || (g_getenv ("NATIVE_RETRY") && attempt == 1);
+  record (denied ? "deny" : "accept");
+  if (denied)
     g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Test refusal");
   else
     g_task_return_boolean (task, TRUE);
@@ -61,7 +65,8 @@ GVariant *
 xdp_session_get_streams (XdpSession *session)
 {
   GVariant *v = g_variant_ref_sink (g_variant_parse (G_VARIANT_TYPE ("a(ua{sv})"),
-                                                   "[(42, {})]", NULL, NULL, NULL));
+                                                   g_getenv ("NATIVE_RETRY") && attempt == 2 ?
+                                                   "[(42, {}), (43, {})]" : "[(42, {})]", NULL, NULL, NULL));
   g_object_set_data_full (G_OBJECT (session), "streams", v, (GDestroyNotify) g_variant_unref);
   return v;
 }
@@ -79,6 +84,11 @@ close_session (gpointer data)
 int
 xdp_session_open_pipewire_remote (XdpSession *session)
 {
+  if (g_getenv ("NATIVE_RETRY"))
+    {
+      record ("invalid-fd");
+      return -1;
+    }
   int fds[2];
   g_assert_cmpint (pipe (fds), ==, 0);
   g_assert_cmpint (write (fds[1], "test", 4), ==, 4);
@@ -100,7 +110,10 @@ static gboolean
 locate_row (GtkWidget *widget, GtkWidget *window)
 {
   if (GTK_IS_LIST_BOX_ROW (widget) && gtk_widget_get_mapped (widget) &&
-      g_object_get_data (G_OBJECT (widget), "go-route"))
+      (g_getenv ("NATIVE_RETRY") ?
+       (ADW_IS_PREFERENCES_ROW (widget) &&
+        g_strcmp0 (adw_preferences_row_get_title (ADW_PREFERENCES_ROW (widget)), "Dummy WFD Sink") == 0) :
+       g_object_get_data (G_OBJECT (widget), "go-route") != NULL))
     {
       graphene_rect_t rect;
       if (!gtk_widget_compute_bounds (widget, window, &rect) || rect.size.height < 10)
@@ -174,6 +187,16 @@ locate (gpointer data)
   g_autoptr (GList) windows = gtk_window_list_toplevels ();
   for (GList *w = windows; w; w = w->next)
     {
+      if (g_getenv ("NATIVE_RETRY") && ADW_IS_APPLICATION_WINDOW (w->data))
+        {
+          AdwDialog *dialog = adw_application_window_get_visible_dialog (w->data);
+          if (ADW_IS_ALERT_DIALOG (dialog) && !g_object_get_data (G_OBJECT (dialog), "seen"))
+            {
+              g_object_set_data (G_OBJECT (dialog), "seen", GINT_TO_POINTER (1));
+              g_assert_nonnull (adw_alert_dialog_get_body (ADW_ALERT_DIALOG (dialog)));
+              record ("alert");
+            }
+        }
       inspect_diagnostics (w->data);
       locate_row (w->data, w->data);
     }
