@@ -1,11 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <libportal/portal.h>
 #include <stdio.h>
+#include <pulse/context.h>
+#include <dlfcn.h>
 #include <sys/socket.h>
 #include <glib-unix.h>
 #include <adwaita.h>
 static guint attempt;
 #include <unistd.h>
+
+/* Reject PulseAudio initialization in the muted native retry scenario.
+ * Forward unrelated calls unchanged in the other scenarios. */
+pa_context *
+pa_context_new_with_proplist (pa_mainloop_api *api, const char *name, const pa_proplist *props)
+{
+  if (g_getenv ("NATIVE_RETRY") && g_getenv ("MUTE_AUDIO"))
+    g_error ("Muted native capture attempted to open PulseAudio");
+  pa_context *(*next) (pa_mainloop_api *, const char *, const pa_proplist *) =
+    dlsym (RTLD_NEXT, "pa_context_new_with_proplist");
+  g_assert_nonnull (next);
+  return next (api, name, props);
+}
 
 static void
 record (const char *event)
@@ -225,6 +240,28 @@ press_button (GtkWidget *widget, const gchar *label)
 }
 
 static gboolean
+configure_audio (GtkWidget *widget)
+{
+  if (GTK_IS_CHECK_BUTTON (widget) && gtk_widget_get_mapped (widget) &&
+      g_strcmp0 (gtk_buildable_get_buildable_id (GTK_BUILDABLE (widget)), "system_audio") == 0)
+    {
+      GtkCheckButton *button = GTK_CHECK_BUTTON (widget);
+      g_assert_true (gtk_check_button_get_active (button));
+      if (g_getenv ("MUTE_AUDIO"))
+        {
+          g_assert_true (gtk_widget_activate (widget));
+          g_assert_false (gtk_check_button_get_active (button));
+        }
+      return TRUE;
+    }
+  for (GtkWidget *child = gtk_widget_get_first_child (widget); child;
+       child = gtk_widget_get_next_sibling (child))
+    if (configure_audio (child))
+      return TRUE;
+  return FALSE;
+}
+
+static gboolean
 locate (gpointer data)
 {
   if (!gtk_is_initialized ())
@@ -260,7 +297,11 @@ locate (gpointer data)
             }
         }
       inspect_diagnostics (w->data);
-      locate_row (w->data, w->data);
+      static gboolean configured;
+      if (!configured)
+        configured = configure_audio (w->data);
+      if (configured)
+        locate_row (w->data, w->data);
     }
   return G_SOURCE_CONTINUE;
 }

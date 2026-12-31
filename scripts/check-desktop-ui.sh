@@ -19,9 +19,10 @@ gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --c
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 25 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
-for mode in deny accept cancel fit fill virtual-airplay virtual-cast virtual-dlna native; do
+for mode in deny accept muted cancel fit fill virtual-airplay virtual-cast virtual-dlna native; do
   echo "GTK portal test $mode"
-  unset VIRTUAL PROTOCOL
+  unset VIRTUAL PROTOCOL MUTE_AUDIO
+  case $mode in muted|fill|native) export MUTE_AUDIO=1 ;; esac
   case $mode in virtual-*) export VIRTUAL=1 PROTOCOL="${mode#virtual-}" ;; esac
   rm -f /tmp/seen-* /tmp/playing /tmp/sending-issued
   unset WINDOW_MODE
