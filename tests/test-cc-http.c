@@ -344,6 +344,27 @@ test_fill (void)
     }
 }
 
+static void
+test_software (void)
+{
+  g_autoptr(CcMediaFactory) factory = cc_media_factory_new ();
+  g_auto(GStrv) video = NULL;
+  g_auto(GStrv) audio = NULL;
+  /* Replace a failed VA candidate without probing or emitting create-source
+   * on the desktop factory. VP8 must work when x264 isn't installed. */
+  factory->factory_profile = 0;
+  g_assert_true (cc_media_factory_is_hardware (factory));
+  g_assert_true (cc_media_factory_select_software (factory, &video, &audio));
+  g_assert_false (cc_media_factory_is_hardware (factory));
+  const gchar *name = cc_media_factory_encoder_name (factory);
+  g_assert_true (g_str_equal (name, "x264enc") || g_str_equal (name, "vp8enc"));
+  g_assert_null (factory->pipeline);
+  g_assert_true (cc_media_factory_lookup_encoders (factory, PROFILE_BASE_VP8, &video, &audio));
+  g_assert_cmpstr (cc_media_factory_encoder_name (factory), ==, "vp8enc");
+  g_assert_true (cc_media_factory_probe (factory->factory_profile, TRUE));
+  g_assert_null (factory->pipeline);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -353,5 +374,6 @@ main (int argc, char **argv)
   g_test_add_func ("/cc/http/loopback", test_http);
   g_test_add_func ("/cc/http/vp8", test_vp8);
   g_test_add_func ("/cc/fill", test_fill);
+  g_test_add_func ("/cc/software", test_software);
   return g_test_run ();
 }
