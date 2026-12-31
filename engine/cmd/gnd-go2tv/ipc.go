@@ -7,17 +7,18 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"time"
 	"unicode/utf8"
 )
 
 const maxLine = 256 * 1024
 
 type request struct {
-	V               int
-	ID, Op, Session string
-	Generation      uint64
-	Route           struct{ Protocol, Location, Interface string }
-	Source          struct{ Kind, Path string }
+	V                          int
+	ID, Op, Session, Interface string
+	Generation                 uint64
+	Route                      struct{ Protocol, Location, Interface string }
+	Source                     struct{ Kind, Path string }
 }
 
 type message map[string]any
@@ -67,6 +68,22 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 	var playing chan struct{}
 	state := "idle"
 	hello := false
+	var incoming <-chan announcement
+	var halt func()
+	routes := make(shelf)
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	defer func() {
+		if halt != nil {
+			halt()
+		}
+	}()
+	publish := func(a announcement, now time.Time) error {
+		if m := routes.update(a, now); m != nil {
+			return enc.Encode(m)
+		}
+		return nil
+	}
 	defer func() {
 		if done != nil {
 			stop()
@@ -85,6 +102,18 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case a := <-incoming:
+			if err := publish(a, time.Now()); err != nil {
+				return err
+			}
+		case now := <-tick.C:
+			for _, e := range routes {
+				if !now.Before(e.expires) {
+					if err := publish(announcement{route: e.route}, now); err != nil {
+						return err
+					}
+				}
+			}
 		case <-playing:
 			playing = nil
 			state = "playing"
@@ -141,8 +170,25 @@ func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
 					state = "stopping"
 				}
 			case r.Op == "stop_discovery":
-				// Already stopped.
-			case r.Op == "discover" || r.Op == "pair_reply":
+				if halt != nil {
+					halt()
+					incoming, halt = nil, nil
+					for _, e := range routes {
+						if err := publish(announcement{route: e.route}, time.Now()); err != nil {
+							return err
+						}
+					}
+				}
+			case r.Op == "discover":
+				if halt != nil {
+					failure = "BUSY"
+				} else {
+					incoming, halt = discover(ctx, r.Interface)
+					if halt == nil {
+						failure = "INTERFACE_UNAVAILABLE"
+					}
+				}
+			case r.Op == "pair_reply":
 				failure = "UNAVAILABLE"
 			default:
 				failure = "UNKNOWN_OP"

@@ -16,7 +16,7 @@ func TestMessages(t *testing.T) {
 		`{"v":1,"id":"4","op":"stop"}`,
 		`{"v":1,"id":"5","op":"cancel"}`,
 		`{"v":1,"id":"6","op":"start","session":"s","generation":1,"source":{"kind":"file","path":"/tmp/x"},"route":{"protocol":"dlna","location":"http://192.0.2.1:80/x"}}`,
-		`{"v":1,"id":"7","op":"discover"}`,
+		`{"v":1,"id":"7","op":"discover","interface":"invalid/test"}`,
 		`{"v":1,"id":"8","op":"pair_reply"}`,
 		`{"v":1,"id":"9","op":"status"}`,
 		strings.Repeat("x", maxLine+2),
@@ -26,7 +26,7 @@ func TestMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := json.NewDecoder(&out)
-	for i, want := range []string{"IPC_MISMATCH", "HELLO_REQUIRED", "", "", "", "UNSUPPORTED_ROUTE", "UNAVAILABLE", "UNAVAILABLE", "", "INVALID_REQUEST"} {
+	for i, want := range []string{"IPC_MISMATCH", "HELLO_REQUIRED", "", "", "", "UNSUPPORTED_ROUTE", "INTERFACE_UNAVAILABLE", "UNAVAILABLE", "", "INVALID_REQUEST"} {
 		var got struct {
 			OK           bool
 			Error, State string

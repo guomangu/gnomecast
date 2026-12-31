@@ -6,6 +6,14 @@ Seule la boucle locale IPv4 est admise. Le service AVTransport doit partager l�
 
 ## Mode privé
 
-`--ipc` utilise JSONL v1 sur les flux standard. Après `hello`, une session accepte un fichier local absolu et une route DLNA sur 127.0.0.1 (interface vide ou `lo`). La réponse à `start` précède `connecting`. Seul un GetTransportInfo indiquant PLAYING confirme `playing`. Utiliser la session et sa génération pour `status`, `cancel` ou `stop`, puis attendre `ended` avant de réutiliser le processus. EOF arrête la session. La découverte et l’appairage renvoient UNAVAILABLE.
+`--ipc` utilise JSONL v1 sur les flux standard. Après `hello`, une session accepte un fichier local absolu et une route DLNA sur 127.0.0.1 (interface vide ou `lo`). La réponse à `start` précède `connecting`. Seul un GetTransportInfo indiquant PLAYING confirme `playing`. Utiliser la session et sa génération pour `status`, `cancel` ou `stop`, puis attendre `ended` avant de réutiliser le processus. EOF arrête la session. L’appairage renvoie UNAVAILABLE.
 
 La file admet huit commandes. Au-delà de 256 Kio, une ligne peut interrompre la lecture du flux. Vérifier avec `go test -race ./cmd/gnd-go2tv` depuis le module préparé.
+
+### Découverte
+
+`discover` accepte `interface` (nom exact ou chaîne vide pour la sélection automatique). Les sondes IPv4 utilisent la première adresse de chaque interface active multicast hors boucle locale, avec au plus 32 sockets. Elles émettent des requêtes SSDP et mDNS toutes les sept secondes et reçoivent les réponses unicast sur port éphémère. Le système filtre les réponses par interface entrante. Les requêtes ne partent qu’après commande explicite.
+
+La route comprend protocole, identifiant, interface, nom, adresse et indicateur audio seul. DLNA conserve l’UUID USN et l’URL HTTP du même hôte. Cast conserve le TXT id et AirPlay le deviceid. Les deux utilisent l’IP source et le port SRV. Les réponses mDNS doivent fournir TXT et SRV dans le même paquet. Les annonces spontanées, mandataires mDNS et IPv6 restent à qualifier. Un indicateur audio seul faux ne garantit pas la lecture vidéo.
+
+La file accepte 32 annonces et le catalogue 256 routes distinctes. Les TTL sont plafonnés à une heure, avec retrait à expiration ou à réception d’un TTL nul complet. `stop_discovery` ferme les sockets puis retire les routes avant la réponse. Les tests emploient des trames construites en mémoire et une interface inexistante.
