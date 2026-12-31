@@ -121,3 +121,7 @@ Trois passages de scripts/check-pipewire.sh (ba87759) sur le moteur extrait du R
 ## Échecs de capture native après la préversion 8
 
 À 67886a2, Fedora 45 avec démon, 17/17 avec Go et 16/16 sans. Cinq essais de préparation et libération de sources PipeWire et X11 dans l’image runtime. Sous Xvfb, la même fenêtre reste utilisable après refus, réponse avec plusieurs flux, descripteur invalide et révocation pendant l’ouverture. Le test confirme la fermeture du descripteur. Les deux essais RTSP en boucle locale ont décodé les pistes H.264/AAC de la mire et du fichier. Le portail GNOME réel et les récepteurs ne sont pas qualifiés.
+
+## Matrice de compilation hors ligne
+
+scripts/check-matrix.sh sur la révision 4e8fbfa sous Fedora 45 a terminé les huit variantes Avahi ou resolved, démon présent ou absent, moteur présent ou absent. Quatre suites de 14 tests Meson sans moteur et quatre de 15 avec moteur réussies. Les quatre variantes Go ont chacune passé six scénarios DLNA et trente cycles du même moteur. Matrice antérieure au renforcement du test cc-http et aux corrections de fermeture des lots 8b et 8c. Les contrôles ciblés des révisions suivantes sont séparés ci-dessus.
