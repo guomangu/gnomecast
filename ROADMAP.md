@@ -1,6 +1,6 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T21:38:53+01:00_
+_Dernière mise à jour : 2026-12-31T21:42:22+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
@@ -14,5 +14,3 @@ Cette page contient uniquement les objectifs ouverts. L'historique détaillé se
   - rapport de parité, isolation des sessions, arrêt indépendant, aucun serveur facultatif actif par défaut
 - [ ] **Lot 10 — Paquets, campagnes matérielles, documentation et contrôle des licences** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - installation propre, mise à jour, retour arrière, rapport final et artefacts reproductibles
-- [ ] **Préversion RPM après lot 5** (`IN_PROGRESS` — 2026-12-31T21:38:52+01:00)
-  - Paquet fc44 livré, test installation fc45 en cours.
