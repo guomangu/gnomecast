@@ -31,3 +31,9 @@ Essai DLNA local réussi avec et sans vendor. Le récepteur simulé contrôle le
 Le checkout amont 2b26c90 réussit 5/5 avec Avahi, avec puis sans démon. Avec resolved, GCC échoue sur un appel à nd_nm_device_registry_update_has_adapters sans définition. Le commit 602fa5a le supprime car NdMetaProvider notifie déjà has-providers lors des ajouts et retraits. Le dérivé réussit ensuite 7/7 dans les deux variantes resolved.
 
 Au commit dcb7f63, sous Fedora 45 sans réseau, `meson setup /tmp/b && meson compile -C /tmp/b -j2 && meson test -C /tmp/b --print-errorlogs --num-processes 2` réussit 9/9 avec Avahi et démon. Les tests couvrent la politique de refus, les générations obsolètes, les sinks effectifs et deux pannes PulseAudio consécutives. L’arrêt audio attend encore jusqu’à 250 ms pour confirmer le déchargement. Dialogue Wayland réel, B1 et B2 matériels restent à qualifier. Étape suivante, auxiliaire JSON et mode natif sans moteur.
+
+## Contrôle indépendant des bases
+
+`scripts/check-revision.sh 30bf06b` réussit 8/8 dans chacune des quatre variantes Meson Fedora 45. Cet instantané précède les derniers changements PulseAudio. Les 32 exécutions couvrent huit tests distincts.
+
+Avec FFmpeg 8.1.4 sur le poste et Go2TV v3.0.0 intact, TestTorrentCaptionRegistrationWithMediaOrigin échoue en transcodage initial et après recherche. Le premier sous-titre apparaît à 5,023 s en AAC et 5,007 s en Opus au lieu des 5 s attendues. Reproduire par `GOTOOLCHAIN=go1.27.5 go test -count=1 ./internal/castsubtitles -run TestTorrentCaptionRegistrationWithMediaOrigin` dans Go2TV. Ne pas déduire une correction de l’absence de FFmpeg dans un conteneur. Reprendre ce cas lors de l’intégration des sous-titres.
