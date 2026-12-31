@@ -235,7 +235,7 @@ func playAirPlay1Accepted(ctx context.Context, r request, mediaURL string, playi
 	if wantsProgress(ctx) {
 		v.progress = &remoteProgress{seek: v.seek}
 	}
-	return monitorWithProgress(ctx, playing, v.status, interval, v.setPaused, v.progress)
+	return monitorWithProgress(ctx, playing, v.status, interval, v.setPaused, v.progress, nil)
 }
 
 func (v *legacyVideo) seek(ctx context.Context, positionMS int64, paused bool) error {
