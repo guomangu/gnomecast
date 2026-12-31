@@ -299,6 +299,14 @@
                                   </object>
                                 </child>
                                 <child>
+                                  <object class="GtkLabel" id="p2p_help">
+                                    <property name="visible">False</property>
+                                    <property name="xalign">0</property>
+                                    <property name="wrap">True</property>
+                                    <property name="label" translatable="yes">If prompted, check the network authorization request. On Fire TV, keep display mirroring open. Allow up to 45 seconds for pairing and 15 seconds for playback to start. You can cancel at any time.</property>
+                                  </object>
+                                </child>
+                                <child>
                                   <object class="GtkLabel" id="connect_diagnostics">
                                     <property name="visible">False</property>
                                     <property name="xalign">0</property>

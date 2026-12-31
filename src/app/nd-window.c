@@ -80,6 +80,7 @@ struct _NdWindow
 
   NdSink                *stream_sink;
   gulong                 state_handler;
+  gulong                 phase_handler;
 
   GPtrArray             *sink_property_bindings;
 
@@ -120,10 +121,12 @@ struct _NdWindow
   GListStore      *connect_sink_list_model;
 
   GtkLabel        *connect_state_label;
+  GtkWidget       *p2p_help;
   GtkLabel        *connect_diagnostics;
   GtkLabel        *stream_diagnostics;
   guint            diagnostic_timer;
   guint            transport_timeout;
+  guint            p2p_stage;
   gint64           diagnostic_started;
   const gchar     *diagnostic_protocol;
   const gchar     *diagnostic_phase;
@@ -292,14 +295,27 @@ release_capture (NdWindow *self)
 }
 
 static void
+set_native_discovery (NdWindow *self, gboolean enabled)
+{
+  gboolean current;
+  g_object_get (self->meta_provider, "discover", &current, NULL);
+  if (current != enabled)
+    g_object_set (self->meta_provider, "discover", enabled, NULL);
+}
+
+static void
 stop_cast (NdWindow *self)
 {
   clear_diagnostics_timer (self);
   g_clear_pointer (&self->desktop_route, nd_route_free);
   g_clear_handle_id (&self->file_drain, g_source_remove);
   gtk_widget_set_visible (GTK_WIDGET (self->queue_edit), FALSE);
+  gtk_widget_set_visible (self->p2p_help, FALSE);
   if (self->stream_sink)
-    g_clear_signal_handler (&self->state_handler, self->stream_sink);
+    {
+      g_clear_signal_handler (&self->phase_handler, self->stream_sink);
+      g_clear_signal_handler (&self->state_handler, self->stream_sink);
+    }
   if (self->file_stream)
     {
       g_signal_handlers_disconnect_by_data (self->file_stream, self);
@@ -319,7 +335,7 @@ stop_cast (NdWindow *self)
   g_list_store_remove_all (self->stream_sink_list_model);
   g_list_store_remove_all (self->error_sink_list_model);
   gtk_stack_set_visible_child_name (self->step_stack, "find");
-  g_object_set (self->meta_provider, "discover", TRUE, NULL);
+  set_native_discovery (self, TRUE);
 }
 
 static const gchar *
@@ -338,6 +354,12 @@ connection_error_detail (NdSink *sink)
     return g_str_equal (zone, "firewalld-check-failed") ?
       _("The firewall service did not respond in time or denied the check. Try again later. No settings were changed.") :
       _("The P2P-WiFi-Display zone is missing. Ask the administrator to check the Wi-Fi Direct configuration.");
+  if (g_strcmp0 (reason, "activation-denied") == 0)
+    return _("NetworkManager denied Wi-Fi Direct activation. Check your network permissions and try again.");
+  if (g_strcmp0 (reason, "config-failed") == 0)
+    return _("Wi-Fi Direct setup stopped before IP configuration. On Fire TV, reopen display mirroring, refresh the list and try again.");
+  if (g_strcmp0 (reason, "ip-failed") == 0)
+    return _("Wi-Fi Direct IP configuration failed. Reopen display mirroring and check the NetworkManager connection details.");
   if (g_strcmp0 (reason, "server") == 0)
     return _("The Miracast server could not start. Close other screen sharing sessions and try again.");
   if (g_strcmp0 (reason, "disconnected") == 0)
@@ -347,8 +369,31 @@ connection_error_detail (NdSink *sink)
   return NULL;
 }
 
+static const gchar *
+pairing_phase (NdSink *sink)
+{
+  g_autofree gchar *phase = NULL;
+  if (g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "p2p-phase"))
+    g_object_get (sink, "p2p-phase", &phase, NULL);
+  if (g_strcmp0 (phase, "authorization") == 0)
+    return _("Waiting for network authorization…");
+  if (g_strcmp0 (phase, "prepare") == 0)
+    return _("Preparing Wi-Fi Direct…");
+  if (g_strcmp0 (phase, "config") == 0)
+    return _("Pairing via Wi-Fi Direct…");
+  if (g_strcmp0 (phase, "ip-config") == 0)
+    return _("Waiting for an IP address…");
+  if (g_strcmp0 (phase, "ip-check") == 0)
+    return _("Checking the IP connection…");
+  if (g_strcmp0 (phase, "activated") == 0)
+    return _("Starting the RTSP server…");
+  return _("Making P2P connection");
+}
+
+static void update_p2p_deadline (NdWindow *self, NdSink *sink, NdSinkState state, guint64 generation);
+
 static void
-sync_sink_state (NdWindow *self, NdSink *sink)
+sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
 {
   NdSinkState state;
 
@@ -356,6 +401,12 @@ sync_sink_state (NdWindow *self, NdSink *sink)
     update_diagnostics (self);
   g_object_get (sink, "state", &state, NULL);
   g_debug ("Streaming sink state %d", state);
+  gboolean p2p = g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "p2p-phase") != NULL;
+  if (p2p)
+    update_p2p_deadline (self, sink, state, generation);
+  gtk_widget_set_visible (self->p2p_help, p2p &&
+                          (state == ND_SINK_STATE_ENSURE_FIREWALL || state == ND_SINK_STATE_WAIT_P2P ||
+                           state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING));
 
   switch (state)
     {
@@ -367,22 +418,21 @@ sync_sink_state (NdWindow *self, NdSink *sink)
       break;
 
     case ND_SINK_STATE_WAIT_P2P:
-      gtk_label_set_text (self->connect_state_label,
-                          _("Making P2P connection"));
+      gtk_label_set_text (self->connect_state_label, pairing_phase (sink));
 
       gtk_stack_set_visible_child_name (self->step_stack, "connect");
       break;
 
     case ND_SINK_STATE_WAIT_SOCKET:
       gtk_label_set_text (self->connect_state_label,
-                          _("Establishing connection to sink"));
+                          p2p ? _("Waiting for the RTSP connection…") : _("Establishing connection to sink"));
 
       gtk_stack_set_visible_child_name (self->step_stack, "connect");
       break;
 
     case ND_SINK_STATE_WAIT_STREAMING:
       gtk_label_set_text (self->connect_state_label,
-                          _("Starting to stream"));
+                          p2p ? _("Negotiating Miracast playback…") : _("Starting to stream"));
 
       gtk_stack_set_visible_child_name (self->step_stack, "connect");
       break;
@@ -425,6 +475,7 @@ sync_sink_state (NdWindow *self, NdSink *sink)
       g_list_store_append (self->error_sink_list_model, self->stream_sink);
 
       gtk_stack_set_visible_child_name (self->step_stack, "error");
+      set_native_discovery (self, TRUE);
       break;
 
     case ND_SINK_STATE_DISCONNECTED:
@@ -485,7 +536,7 @@ dispatch_sink_state (gpointer data)
 {
   g_autoptr(NdWindow) self = cast_request_window (data);
   if (self && self->stream_sink)
-    sync_sink_state (self, self->stream_sink);
+    sync_sink_state (self, self->stream_sink, ((CastRequest *) data)->generation);
   return G_SOURCE_REMOVE;
 }
 
@@ -585,6 +636,41 @@ transport_is_p2p (NdSink *sink)
   return protocol == ND_SINK_PROTOCOL_WFD_P2P || protocol == ND_SINK_PROTOCOL_DUMMY_WFD_P2P;
 }
 
+/* The firewall read has its own D-Bus deadline. Once negotiation starts,
+ * ignore repeated or regressing notifications within this generation. */
+static gboolean transport_timed_out (gpointer data);
+
+static void
+update_p2p_deadline (NdWindow *self, NdSink *sink, NdSinkState state, guint64 generation)
+{
+  guint stage;
+  if (state == ND_SINK_STATE_WAIT_P2P)
+    {
+      g_autofree gchar *phase = NULL;
+      g_object_get (sink, "p2p-phase", &phase, NULL);
+      stage = g_strcmp0 (phase, "activated") == 0 ? 2 : 1;
+    }
+  else if (state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
+    stage = 2;
+  else
+    return;
+  if (stage <= self->p2p_stage)
+    return;
+  self->p2p_stage = stage;
+  self->diagnostic_started = g_get_monotonic_time ();
+  if (self->diagnostic_timer)
+    update_diagnostics (self);
+  g_clear_handle_id (&self->transport_timeout, g_source_remove);
+#ifdef ND_TEST_CONNECT_MS
+  guint delay = ND_TEST_CONNECT_MS;
+#else
+  guint delay = stage == 1 ? 45000 : 15000;
+#endif
+  self->transport_timeout = g_timeout_add_full (G_PRIORITY_DEFAULT, delay, transport_timed_out,
+                                                cast_request_new (self, generation),
+                                                (GDestroyNotify) cast_request_free);
+}
+
 static gboolean
 transport_timed_out (gpointer data)
 {
@@ -602,19 +688,32 @@ transport_timed_out (gpointer data)
       state == ND_SINK_STATE_DISCONNECTED)
     return G_SOURCE_REMOVE;
 
-  update_diagnostics (self);
+  if (self->p2p_stage == 1)
+    {
+      update_p2p_deadline (self, self->stream_sink, state, ((CastRequest *) data)->generation);
+      if (self->p2p_stage == 2)
+        return G_SOURCE_REMOVE;
+    }
+  if (self->diagnostic_timer)
+    update_diagnostics (self);
   const gchar *reason;
   if (state == ND_SINK_STATE_ENSURE_FIREWALL)
     reason = _("The firewall check timed out. Ask an administrator to check firewalld and the system bus. No settings were changed.");
   else if (!transport_is_p2p (self->stream_sink))
     reason = _("Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer.");
-  else if (state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
+  else if (self->p2p_stage == 2 || state == ND_SINK_STATE_WAIT_SOCKET || state == ND_SINK_STATE_WAIT_STREAMING)
     reason = _("The receiver did not start Miracast playback in time. Reopen screen mirroring on the receiver and try again.");
   else
     reason = _("Wi-Fi Direct connection timed out. On Fire TV, keep display mirroring open. Refresh the list and select the receiver again.");
-  g_autofree gchar *message = g_strdup_printf ("%s\n\n%s", reason,
-                                               gtk_label_get_text (self->connect_diagnostics));
-  capture_failed (self, message);
+  g_autoptr(GString) message = g_string_new (reason);
+  if (self->p2p_stage)
+    g_string_append_printf (message, "\n\n%s", gtk_label_get_text (self->connect_state_label));
+  if (self->diagnostic_timer)
+    g_string_append_printf (message, "\n\n%s", gtk_label_get_text (self->connect_diagnostics));
+  if (self->file_stream)
+    file_failure (self, message->str);
+  else
+    capture_failed (self, message->str);
   return G_SOURCE_REMOVE;
 }
 
@@ -625,10 +724,15 @@ start_transport (NdWindow *self, guint64 generation)
     return;
   NdSourceSpec *source = nd_cast_session_get_source (self->cast);
   NdSink *sink;
+  if ((nd_source_spec_get_kind (source) == ND_SOURCE_FILE && !self->file_stream) ||
+      (nd_source_spec_get_kind (source) == ND_SOURCE_DESKTOP && !self->capture))
+    return;
+  /* Stop native scans before NetworkManager starts negotiating the group. */
+  set_native_discovery (self, FALSE);
+  if (!self->cast || !nd_cast_session_is_current (self->cast, generation))
+    return;
   if (nd_source_spec_get_kind (source) == ND_SOURCE_FILE)
     {
-      if (!self->file_stream)
-        return;
       sink = nd_cast_session_start (self->cast, generation,
                                     G_CALLBACK (file_video), G_CALLBACK (file_audio),
                                     G_OBJECT (self->file_stream));
@@ -637,8 +741,6 @@ start_transport (NdWindow *self, guint64 generation)
     sink = nd_cast_session_start (self->cast, generation, NULL, NULL, NULL);
   else
     {
-      if (!self->capture)
-        return;
       sink = nd_cast_session_start (self->cast, generation,
                                     G_CALLBACK (capture_video), G_CALLBACK (capture_audio),
                                     G_OBJECT (self->capture));
@@ -667,12 +769,21 @@ start_transport (NdWindow *self, guint64 generation)
 #else
   guint deadline_ms = self->capture ? (transport_is_p2p (sink) ? 45000 : 15000) : 0;
 #endif
-  if (deadline_ms)
+  self->p2p_stage = 0;
+  gboolean phased = g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "p2p-phase") != NULL;
+  if (deadline_ms && !phased)
     self->transport_timeout = g_timeout_add_full (G_PRIORITY_DEFAULT, deadline_ms,
                                                   transport_timed_out,
                                                   cast_request_new (self, generation),
                                                   (GDestroyNotify) cast_request_free);
 
+  if (phased)
+    {
+      self->diagnostic_started = g_get_monotonic_time ();
+      self->phase_handler =
+        g_signal_connect_data (sink, "notify::p2p-phase", G_CALLBACK (sink_state_changed),
+                               cast_request_new (self, generation), release_state_request, 0);
+    }
   self->state_handler =
     g_signal_connect_data (self->stream_sink, "notify::state", G_CALLBACK (sink_state_changed),
                            cast_request_new (self, generation), release_state_request, 0);
@@ -691,9 +802,9 @@ start_transport (NdWindow *self, guint64 generation)
                                                          "codecs",
                                                          G_BINDING_SYNC_CREATE)));
 
-  g_object_set (self->meta_provider, "discover", FALSE, NULL);
+
   g_list_store_append (self->connect_sink_list_model, self->stream_sink);
-  sync_sink_state (self, self->stream_sink);
+  sync_sink_state (self, self->stream_sink, generation);
 }
 
 static void
@@ -1817,6 +1928,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, p2p_help);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_cancel);
