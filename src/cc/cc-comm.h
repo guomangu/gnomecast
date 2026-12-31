@@ -44,11 +44,14 @@ struct _CcComm
   GIOStream     *con;
   GCancellable  *cancellable;
   CcCommClosure *closure;
+  guint          interface_index;
 
   /*< private >*/
   gchar   *sender_id;
   gchar   *local_address;
   GSource *input_source;
+  GByteArray *incoming;
+  guint32 expected;
 };
 
 typedef struct _CcComm CcComm;
