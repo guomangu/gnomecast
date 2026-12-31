@@ -14,7 +14,10 @@ gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --c
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
-for mode in deny accept cancel fit fill native; do
+for mode in deny accept cancel fit fill virtual-airplay virtual-cast virtual-dlna native; do
+  echo "GTK portal test $mode"
+  unset VIRTUAL PROTOCOL
+  case $mode in virtual-*) export VIRTUAL=1 PROTOCOL="${mode#virtual-}" ;; esac
   rm -f /tmp/seen-* /tmp/playing /tmp/sending-issued
   unset WINDOW_MODE
   case $mode in cancel|fit|fill) export WINDOW_MODE="$mode" ;; esac
@@ -35,15 +38,15 @@ timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
 read -r x y < /tmp/coords
 echo "$x $y"; xdotool mousemove 2 2 sleep .1 mousemove --window "$window" "$x" "$y" sleep .2 click 1
 if [ -n "${NATIVE_RETRY:-}" ]; then
-  for attempt in 1 2 3 4; do
+  for attempt in 1 2 3 4 5; do
     timeout 8 bash -c 'until [ "$(grep -c ^alert$ /tmp/actions)" = "$1" ]; do sleep .1; done' bash "$attempt"
     xdotool key Escape sleep .6
-    if [ "$attempt" != 4 ]; then
+    if [ "$attempt" != 5 ]; then
       read -r x y < /tmp/coords
       xdotool mousemove --window "$window" "$x" "$y" sleep .2 click 1
     fi
   done
-  printf '%s\n' discover create deny alert create accept alert create accept invalid-fd alert create accept revoked fd-closed alert | diff - /tmp/actions
+  printf '%s\n' discover create deny alert create accept alert create accept invalid-fd alert create accept revoked fd-closed alert create unavailable alert | diff - /tmp/actions
 elif [ "${WINDOW_MODE:-}" = cancel ]; then
   timeout 6 bash -c 'until grep -qx cancel /tmp/actions; do sleep .1; done'
   sleep .8

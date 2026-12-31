@@ -65,3 +65,5 @@ Avec `GND_MEDIA_FIXTURES` défini, le test `/subtitle/pixels` compare cinq image
 Avec `--subtitles`, le script `check-audio-selection.py` utilise un fond noir, la piste audio 2 et deux répliques. La mesure à 20 images/s contrôle apparition et disparition en DLNA simulé pour MKV intégré, SRT +200 ms, VTT −200 ms, ASS et SSA. Vérifier séparément la lisibilité des glyphes.
 
 Le test `capture-crop` utilise uniquement des trames BGRx synthétiques dont chaque pixel encode sa position et son numéro de trame. Il vérifie le changement de rectangle, le rejet des zones invalides et la restitution de l’image complète sans métadonnée. Le pont intervideo doit reproduire 40 fois les pixels recadrés quand le producteur suspend ses envois. Cette simulation ne couvre pas le comportement du compositeur lors d’un changement de bureau.
+
+cast-loop.py répond aux commandes Cast V2 sur la boucle locale du test PipeWire. Le scénario cast vérifie la demande de direct et décode le segment HLS. Aucun appareil Google ni service externe ne participe.

@@ -23,7 +23,6 @@
 #include "gnome-network-displays-config.h"
 #include "nd-codec-install.h"
 #include "nd-cast-session.h"
-#include "nd-capture-policy.h"
 #include "nd-capture-source.h"
 #include "nd-source-spec.h"
 #include "nd-dummy-provider.h"
@@ -417,7 +416,6 @@ typedef struct
   guint64 generation;
   guint32 node;
   guint32 source_type;
-  gboolean x11;
 } CastRequest;
 
 static CastRequest *
@@ -732,41 +730,32 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
   if (!self)
     return;
 
-  int fd = -1;
-  if (!request->x11)
+  if (!self->session)
+    return;
+  g_autoptr(XdpSession) session = g_object_ref (self->session);
+  int fd = xdp_session_open_pipewire_remote (session);
+  if (!self->cast || self->session != session ||
+      !nd_cast_session_is_current (self->cast, request->generation))
     {
-      if (!self->session)
-        return;
-      g_autoptr(XdpSession) session = g_object_ref (self->session);
-      fd = xdp_session_open_pipewire_remote (session);
-      if (!self->cast || self->session != session ||
-          !nd_cast_session_is_current (self->cast, request->generation))
-        {
-          if (fd >= 0)
-            close (fd);
-          return;
-        }
-      if (fd < 0)
-        {
-          capture_failed (self, _("The PipeWire connection could not be opened."));
-          return;
-        }
+      if (fd >= 0)
+        close (fd);
+      return;
+    }
+  if (fd < 0)
+    {
+      capture_failed (self, _("The PipeWire connection could not be opened."));
+      return;
     }
 
-  /* Both constructors consume the optional audio element, even on failure.
-   * The PipeWire constructor also takes ownership of the remote descriptor. */
+  /* The constructor consumes the audio element and remote descriptor. */
   GstElement *audio = self->pulse ? nd_pulseaudio_get_source (self->pulse) : NULL;
   self->video_only = audio == NULL;
   g_autoptr(GError) capture_error = NULL;
-  self->capture = request->x11 ?
-    nd_capture_source_new_x11 (audio, &capture_error) :
-    nd_capture_source_new_pipewire (fd, request->node, request->source_type,
-                                    audio, &capture_error);
+  self->capture = nd_capture_source_new_pipewire (fd, request->node, request->source_type,
+                                                    audio, &capture_error);
   if (!self->capture)
     {
-      capture_failed (self, request->x11 ?
-                      _("Cannot prepare X11 capture. Check the GStreamer ximagesrc and inter plugins, then try again.") :
-                      _("Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."));
+      capture_failed (self, _("Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."));
       return;
     }
   if (request->source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW)
@@ -775,10 +764,9 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
 }
 
 static void
-prepare_audio (NdWindow *self, guint64 generation, gboolean x11, guint32 node, guint32 type)
+prepare_audio (NdWindow *self, guint64 generation, guint32 node, guint32 type)
 {
   CastRequest *request = cast_request_new (self, generation);
-  request->x11 = x11;
   request->node = node;
   request->source_type = type;
   g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new (ND_APPLICATION_NAME,
@@ -832,7 +820,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   update_diagnostics (self);
   if (!self->desktop_route)
     {
-      prepare_audio (self, request->generation, FALSE, node, type);
+      prepare_audio (self, request->generation, node, type);
       return;
     }
   if (!desktop_route_present (self))
@@ -895,8 +883,7 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
     }
   guint32 node = 0, type = 0;
   GVariant *streams = xdp_session_get_streams (self->session);
-  if (!streams || !nd_capture_source_parse_streams (streams, &node, &type, &error) ||
-      (self->desktop_route && type == ND_SCREEN_CAST_SOURCE_TYPE_VIRTUAL))
+  if (!streams || !nd_capture_source_parse_streams (streams, &node, &type, &error))
     {
       capture_failed (self, _("The portal did not return a usable PipeWire stream."));
       return;
@@ -927,20 +914,6 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
 }
 
 static void
-portal_unavailable (NdWindow *self, guint64 generation, GError *error)
-{
-  GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (self));
-  if (!self->desktop_route && g_strcmp0 (G_OBJECT_TYPE_NAME (display), "GdkX11Display") == 0 &&
-      nd_capture_can_fallback_x11 (g_getenv ("XDG_SESSION_TYPE"), error))
-    {
-      self->diagnostic_phase = _("Connecting to receiver");
-      prepare_audio (self, generation, TRUE, 0, 0);
-      return;
-    }
-  capture_failed (self, _("The screen sharing portal could not create a session."));
-}
-
-static void
 portal_created (GObject *object, GAsyncResult *result, gpointer data)
 {
   g_autoptr(CastRequest) request = data;
@@ -957,7 +930,7 @@ portal_created (GObject *object, GAsyncResult *result, gpointer data)
     }
   if (!session)
     {
-      portal_unavailable (self, request->generation, error);
+      capture_failed (self, _("The screen sharing portal could not create a session."));
       return;
     }
   self->session = g_steal_pointer (&session);
@@ -978,12 +951,12 @@ request_portal (NdWindow *self, guint64 generation)
     self->portal = xdp_portal_initable_new (&error);
   if (!self->portal)
     {
-      portal_unavailable (self, generation, error);
+      capture_failed (self, _("The screen sharing portal could not create a session."));
       return;
     }
   xdp_portal_create_screencast_session (self->portal,
                                         XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW |
-                                        (self->desktop_route ? 0 : XDP_OUTPUT_VIRTUAL),
+                                        XDP_OUTPUT_VIRTUAL,
                                         XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
                                         XDP_PERSIST_MODE_NONE, NULL,
                                         nd_cast_session_get_cancellable (self->cast),
@@ -1892,6 +1865,10 @@ gnome_nd_window_init (NdWindow *self)
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
+      const gchar *help = _("Select a receiver, then choose a screen or window in the GNOME portal. Numbered workspaces are not separate sources. A virtual monitor is available only if the portal offers one.");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->desktop_source), help);
+      gtk_accessible_update_property (GTK_ACCESSIBLE (self->desktop_source),
+                                      GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, help, -1);
       g_signal_connect_object (self->desktop_source, "toggled",
                                G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->choose_file, "clicked",

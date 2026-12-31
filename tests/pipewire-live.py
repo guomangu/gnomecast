@@ -106,7 +106,9 @@ def run():
                 "-ac", "2", "test.wav"], check=True)
     sp.Popen(["pw-play", "--target", "SimOutput", "test.wav"])
     mode = os.environ.get("GND_TEST_END", "stop")
-    padding = ["videobox", "top=-60", "bottom=-60", "!"] if mode == "fill" else []
+    fill = mode == "fill" or mode.endswith("-fill")
+    transport = mode.removesuffix("-fill")
+    padding = ["videobox", "top=-60", "bottom=-60", "!"] if fill else []
     generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
               "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
@@ -118,8 +120,9 @@ def run():
         proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
                         stdout=sp.PIPE, bufsize=0)
     case = runpy.run_path("/renderer.py")["DLNA"]()
-    air = runpy.run_path("/airplay-loop.py") if mode == "airplay1" else None
-    device = air["receiver"](case) if air else case.renderer()
+    hls = runpy.run_path("/airplay-loop.py") if transport in ("cast", "airplay1") else None
+    receiver = runpy.run_path("/cast-loop.py") if transport == "cast" else hls
+    device = receiver["receiver"](case) if receiver else case.renderer()
 
     def send(**fields):
         proc.stdin.write(json.dumps({"v": 1, **fields}).encode() + b"\n")
@@ -133,10 +136,12 @@ def run():
     send(op="hello", id="1", features=["desktop"])
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
-    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if mode == "fill" else {})),
+    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if fill else {})),
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
-         if air else dict(protocol="dlna", device="uuid:test", interface="lo",
+         if transport == "airplay1" else dict(protocol="cast", device="fixture", interface="lo",
+                    location=f"127.0.0.1:{device.server_port}")
+         if transport == "cast" else dict(protocol="dlna", device="uuid:test", interface="lo",
                     location=f"http://127.0.0.1:{device.server_port}/description.xml"))
     assert receive()["ok"]
     for _ in range(6):
@@ -146,7 +151,7 @@ def run():
     else:
         raise AssertionError("no live listener")
     method, url = device.actions.get(timeout=8)
-    if air:
+    if hls:
         assert method == "Play"
     else:
         assert method == "SetAVTransportURI"
@@ -179,8 +184,8 @@ def run():
         case.doCleanups()
         print(f"PASS PipeWire → DLNA: {mode}, encoder exit and port closure")
         return
-    if air:
-        data = air["read_hls"](source)
+    if hls:
+        data = hls["read_hls"](source)
     else:
         reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
         reader.request("GET", source.path)
@@ -200,8 +205,12 @@ def run():
         else:
             data = reply.read(188 * 600)
     assert encoders()
-    send(op="stop", id="3", **session)
     events = []
+    for _ in range(8):
+        events.append(receive())
+        if events[-1].get("detail") == "live":
+            break
+    send(op="stop", id="3", **session)
     for _ in range(12):
         event = receive()
         events.append(event)
@@ -213,16 +222,16 @@ def run():
     assert device.actions.get(timeout=6)[0] == "Stop"
     proc.stdin.close()
     assert proc.wait(timeout=6) == 0
-    if not air:
+    if not hls:
         reader.close()
     case.doCleanups()
     with socket.socket() as probe:
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
-    if not air:
+    if not hls:
         data = complete_sample(data)
     verify(data)
-    if mode in ("fill", "suspend"):
+    if fill or mode == "suspend":
         pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
             "-pix_fmt", "gray", "-f", "rawvideo", "-"], input=data, timeout=12)
         size = 64 * 36
