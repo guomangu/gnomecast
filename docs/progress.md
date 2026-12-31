@@ -257,3 +257,7 @@ Code à 61fe2ac et simulations à 7b5837f. Fedora 44 et 45 ont chacune validé h
 Produit 61fe2ac. Les archives hors ligne incluent les tests de sélection d’encodeur et réussissent la comparaison du moteur reconstruit. RPM local non signé, empreintes vérifiées. DNF en environnement isolé avec installation, suppression, mises à jour et retours depuis les versions 5, 7, 8, 10, 11, 12 et 13. Simulation RPM sur le poste sans installation.
 
 Les 24 tests Meson et 30 répétitions cc-http passent. Sur les binaires extraits, dix scénarios GTK Bureau, 39 essais PipeWire, sept commandes ou remplacements de média, douze choix audio et cinq contrôles de sous-titres réussissent. RTSP local et négociation simulée 720p avec AAC et H.264 Baseline contraint ou High, mode incompatible refusé. Le guide et les fragments nftables accompagnent le RPM. La liaison réelle Fire TV reste à qualifier avec cette version.
+
+## Progression et déplacement dans les fichiers après la préversion 14
+
+À 99d4db9, dix tests Meson ciblés et parcours GTK sur Fedora 44 et 45. Onze essais du moteur Go instrumenté avec -race sur boucle locale, dont DLNA en lecture seule, avance, retour à zéro, maintien de la pause et commande non confirmée. Reconstruction hors ligne identique à f667cb3, suivie uniquement de changements documentaires. Cast estime la capacité avant confirmation, AirPlay 2 utilise des secondes entières. AirPlay 1, DLNA et Cast ont été simulés. La recherche sur le transport Miracast reste à intégrer.

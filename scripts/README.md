@@ -113,3 +113,5 @@ Pour vérifier le choix d’accélération dans la bulle PipeWire, combiner `dln
 `scripts/check-p2p-ui.sh` couvre également la saisie IPv4 manuelle et le retour au mode automatique sur récepteur simulé. Il contrôle la distinction entre nom de groupe et motif nftables dans le diagnostic GTK.
 
 Le contrôle check-file-ui.sh vérifie aussi la barre de position, le déplacement en pause et son refus. Pour les moteurs mis à jour, relancer bind-portal.py sur le module préparé afin d’installer les deux adaptateurs de session Cast puis vérifier avec --check.
+
+`scripts/check-p2p-nft.sh` vérifie les compteurs TCP entrant et UDP sortant sur deux noms successifs, puis un nom exclu. Il faut Bash, Python 3, util-linux, iproute, nft et les espaces de noms utilisateur Linux autorisés. Le script isole les interfaces et les règles du poste. Ne pas le lancer avec sudo. Voir [l’audit](../docs/audit-fire-tv.md).
