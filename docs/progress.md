@@ -117,3 +117,7 @@ RPM x86_64 locaux non signés. Les images Fedora 44 et 45 passent 16 tests Meson
 Les deux archives de sources sont identiques. Après extraction, le moteur reconstruit avec les mêmes outils est identique octet par octet au moteur avant traitement RPM. Les deux suites Go -race passent dans le module extrait. Les 23 composants recensés comprennent la chaîne Go et le module principal. L’audit de chaque source et licence reste à compléter.
 
 Trois passages de scripts/check-pipewire.sh (ba87759) sur le moteur extrait du RPM fc44 ont reçu un flux MPEG-TS avec vingt images animées H.264 640×360 décodées et une tonalité de 440 Hz décodée depuis AAC. Le socket de session PipeWire vient du serveur isolé, le lecteur DLNA est simulé. La commande Stop, la fin du processus et la fermeture du port sont vérifiées. Ni boîte GNOME réelle, ni sortie sonore physique, ni écran utilisateur, ni Freebox ne participent au test. Les améliorations du portail natif du lot 8c sont postérieures aux deux RPM.
+
+## Échecs de capture native après la préversion 8
+
+À 67886a2, Fedora 45 avec démon, 17/17 avec Go et 16/16 sans. Cinq essais de préparation et libération de sources PipeWire et X11 dans l’image runtime. Sous Xvfb, la même fenêtre reste utilisable après refus, réponse avec plusieurs flux, descripteur invalide et révocation pendant l’ouverture. Le test confirme la fermeture du descripteur. Les deux essais RTSP en boucle locale ont décodé les pistes H.264/AAC de la mire et du fichier. Le portail GNOME réel et les récepteurs ne sont pas qualifiés.
