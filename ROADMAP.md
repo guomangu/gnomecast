@@ -1,13 +1,11 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T21:42:22+01:00_
+_Dernière mise à jour : 2026-12-31T21:47:03+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
-- [ ] **Lot 6 — Finaliser F1 à partir du prototype et du lot 2** (`IN_PROGRESS` — 2026-12-31T21:38:53+01:00)
-  - Source GStreamer autonome fichier, son, photo, arrêt et pause via Miracast.
-- [ ] **Lot 7 — Extraire Cast Desktop pour B3 et B4 puis secours B2** (`PENDING` — 2026-12-31T20:59:44+01:00)
-  - un seul portail, audio validé, refus respecté, retard mesuré
+- [ ] **Lot 7 — Extraire Cast Desktop pour B3 et B4 puis secours B2** (`IN_PROGRESS` — 2026-12-31T21:47:03+01:00)
+  - Un portail GTK, son système, DLNA TS et AirPlay HLS, option Cast.
 - [ ] **Lot 8 — Réaliser P1, réglages, diagnostics et accélération** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - matrice des pistes, formats et profils complétée, repli logiciel prouvé
 - [ ] **Lot 9 — Réaliser P2 puis P3 par fonctionnalités indépendantes, derrière options si nécessaire** (`PENDING` — 2026-12-31T20:59:44+01:00)
