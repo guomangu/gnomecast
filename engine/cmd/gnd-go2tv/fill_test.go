@@ -88,3 +88,28 @@ func TestSourceEconomy(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopSoftware(t *testing.T) {
+	for _, tc := range []struct {
+		src          string
+		valid, force bool
+	}{
+		{`{"kind":"desktop","node":42}`, true, false},
+		{`{"kind":"desktop","node":42,"software":false}`, true, false},
+		{`{"kind":"desktop","node":42,"software":true,"audio":false,"economy":true}`, true, true},
+		{`{"kind":"desktop","software":null}`, false, false},
+		{`{"kind":"desktop","software":0}`, false, false},
+		{`{"kind":"desktop","software":"true"}`, false, false},
+		{`{"kind":"file","software":true}`, false, false},
+		{`{"kind":"file","software":false}`, false, false},
+	} {
+		var s sourceSpec
+		err := json.Unmarshal([]byte(tc.src), &s)
+		if (err == nil) != tc.valid || s.Software != tc.force {
+			t.Fatal(tc.src)
+		}
+		if s.Software && (!s.Economy || s.desktopAudio() || s.Node != 42) {
+			t.Fatal("lost desktop options")
+		}
+	}
+}

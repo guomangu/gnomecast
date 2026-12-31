@@ -15,6 +15,8 @@ type remote struct {
 	node     uint32
 	consumed bool
 	monitor  bool
+	software bool
+	encoder  string
 	economy  bool
 	fill     bool
 	gate     *pipewire.WindowGate
@@ -66,6 +68,11 @@ func BindPortalWithWindow(fd int, node uint32, fill, window bool) (func(), error
 
 // BindPortalWithEconomy limits the encoded desktop size for this grant only.
 func BindPortalWithEconomy(fd int, node uint32, fill, window, economy bool) (func(), error) {
+	return BindPortalWithEncoder(fd, node, fill, window, economy, false)
+}
+
+// BindPortalWithEncoder keeps the selection policy scoped to this one grant.
+func BindPortalWithEncoder(fd int, node uint32, fill, window, economy, software bool) (func(), error) {
 	if fd < 3 || node == 0 || node == ^uint32(0) {
 		return nil, ErrInvalidOptions
 	}
@@ -86,7 +93,7 @@ func BindPortalWithEconomy(fd int, node uint32, fill, window, economy bool) (fun
 		return nil, errors.New("portal already bound")
 	}
 	syscall.CloseOnExec(fd)
-	r := &remote{fd: fd, node: node, fill: fill, economy: economy}
+	r := &remote{fd: fd, node: node, fill: fill, economy: economy, software: software}
 	if window {
 		r.gate = &pipewire.WindowGate{}
 	}
@@ -131,4 +138,34 @@ func HasMonitor() bool {
 	binding.Lock()
 	defer binding.Unlock()
 	return binding.current != nil && binding.current.monitor
+}
+
+// DesktopEncoderOptions returns a grant-bound callback. A late probe cannot
+// overwrite the next session's codec or disclose a device path in a label.
+func DesktopEncoderOptions() (bool, func(string)) {
+	binding.Lock()
+	defer binding.Unlock()
+	grant := binding.current
+	return grant != nil && grant.software, func(codec string) {
+		binding.Lock()
+		defer binding.Unlock()
+		if grant == nil || binding.current != grant {
+			return
+		}
+		switch codec {
+		case "libx264", "libopenh264", "h264_vaapi", "h264_qsv", "h264_nvenc", "h264_v4l2m2m":
+			grant.encoder = codec
+		default:
+			grant.encoder = ""
+		}
+	}
+}
+
+func DesktopEncoder() string {
+	binding.Lock()
+	defer binding.Unlock()
+	if binding.current == nil {
+		return ""
+	}
+	return binding.current.encoder
 }

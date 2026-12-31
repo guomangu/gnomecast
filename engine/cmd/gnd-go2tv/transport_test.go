@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"go2tv.app/screencast/capture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -117,5 +119,35 @@ func TestTransportFailureAndConcurrency(t *testing.T) {
 	group.Wait()
 	if len(trace.events) != 3 {
 		t.Fatal("missing transition")
+	}
+}
+
+func TestSendingEncoder(t *testing.T) {
+	socks, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(socks[1])
+	release, err := capture.BindPortalWithEncoder(socks[0], 42, false, false, false, true)
+	if err != nil {
+		syscall.Close(socks[0])
+		t.Fatal(err)
+	}
+	defer release()
+	_, report := capture.DesktopEncoderOptions()
+	report("libx264")
+	trace := newTransportTrace()
+	trace.listen(8765)
+	trace.advance(true)
+	release()
+	for _, want := range []string{"", "", "libx264"} {
+		select {
+		case p := <-trace.events:
+			if p.encoder != want {
+				t.Fatal(p.phase, p.encoder)
+			}
+		default:
+			t.Fatal("missing transport event")
+		}
 	}
 }

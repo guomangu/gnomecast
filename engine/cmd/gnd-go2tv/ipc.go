@@ -33,6 +33,7 @@ type sourceSpec struct {
 	Subtitle   *subtitleSpec `json:"subtitle,omitempty"`
 	AudioTrack int           `json:"audio_track,omitempty"`
 	Fill       bool          `json:"fill,omitempty"`
+	Software   bool          `json:"software,omitempty"`
 	Economy    bool          `json:"economy,omitempty"`
 	Window     bool          `json:"window,omitempty"`
 }
@@ -46,6 +47,7 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 		Subtitle   json.RawMessage `json:"subtitle"`
 		AudioTrack json.RawMessage `json:"audio_track"`
 		Fill       json.RawMessage `json:"fill"`
+		Software   json.RawMessage `json:"software"`
 		Economy    json.RawMessage `json:"economy"`
 		Window     json.RawMessage `json:"window"`
 	}
@@ -88,6 +90,12 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 		}
 		wire.plain.Economy = string(wire.Economy) == "true"
 	}
+	if wire.Software != nil {
+		if wire.Kind != "desktop" || (string(wire.Software) != "true" && string(wire.Software) != "false") {
+			return errors.New("software requires a desktop source and a boolean")
+		}
+		wire.plain.Software = string(wire.Software) == "true"
+	}
 	*s = sourceSpec(wire.plain)
 	return nil
 }
@@ -120,7 +128,7 @@ func readCommands(ctx context.Context, in io.Reader, out chan<- request) {
 
 func validStart(r request) bool {
 	_, err := destination(r.Route)
-	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && r.Source.Audio == nil && !r.Source.Fill && !r.Source.Window && !r.Source.Economy && filepath.IsAbs(r.Source.Path)
+	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && r.Source.Audio == nil && !r.Source.Fill && !r.Source.Window && !r.Source.Economy && !r.Source.Software && filepath.IsAbs(r.Source.Path)
 }
 
 func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
@@ -176,7 +184,11 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	}()
 	emitTransport := func(p transportPhase) error {
 		seq++
-		return enc.Encode(message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": "transport", "port": p.port, "phase": p.phase})
+		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": "transport", "port": p.port, "phase": p.phase}
+		if p.phase == "sending" && p.encoder != "" {
+			m["encoder"] = p.encoder
+		}
+		return enc.Encode(m)
 	}
 	drainTransport := func() error {
 		for {
