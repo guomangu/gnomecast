@@ -185,3 +185,9 @@ Fedora 44 et 45 passent chacune 22 tests Meson et 10 scénarios GTK simulés. Ad
 ## RPM Fedora 44 préversion 11
 
 À 5622522, contrôle des empreintes, installation et retrait DNF isolés, mise à niveau et retour arrière depuis les préversions 5, 7, 8 et 10. Sur les binaires extraits, 24 essais PipeWire et 10 scénarios GTK, 12 sélections audio et 5 essais de sous-titres réussis. Aucun flash transmis en mode fenêtre dans les trois simulations. RTSP local 1080p avec son, 150 images et 235 blocs audio après reprise, aucune perte RTP. Ce test commence après ouverture du serveur et ne mesure pas la négociation Wi-Fi Direct.
+
+## Fire TV et Wi-Fi Direct
+
+Deux tentatives avant la correction ont quitté la phase de configuration après 32,6 s et 28,7 s avec le motif NetworkManager user-requested, sans attribution IP observée. Ce motif ne permet pas de distinguer un arrêt de l’application d’une action humaine. Les rejets de balayage apparaissent à la fin des essais et entre les tentatives. Aucune cause unique établie.
+
+À cfbcf4b, trois exécutions du contrôle C sur le service local ont identifié la zone en 37 à 50 ms sans dialogue. La méthode et la politique dépendent du système, voir les [références](upstream.md). Les tests de profil et d’activation utilisent des objets simulés. Fedora 44 et 45 passent chacune 24 tests Meson et 10 parcours GTK. Le mot de passe, la négociation radio et le rendu sur le Fire Stick restent hors simulation.
