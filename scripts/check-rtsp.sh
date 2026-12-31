@@ -28,8 +28,11 @@ dbus-run-session -- bash -ec '
   sleep 1
   xdotool mousemove --window "$window" 160 146 click 1
   sleep 2
+  # Stop on complete access units even when the UDP capture ends mid-PES.
   timeout -s INT 9 gst-launch-1.0 -e -q rtspsrc location=rtsp://127.0.0.1:7236/wfd1.0 \
-    protocols=udp latency=150 ! rtpmp2tdepay ! filesink location=/out/pattern.ts || test $? = 124
+    protocols=udp latency=150 ! rtpmp2tdepay ! tsdemux name=demux \
+    demux. ! queue ! h264parse ! mux. demux. ! queue ! aacparse ! mux. \
+    mpegtsmux name=mux ! filesink location=/out/pattern.ts || test $? = 124
   kill -0 "$app"
   sleep 1
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")
