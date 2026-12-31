@@ -117,6 +117,9 @@ func playRemote(ctx context.Context, r request, mediaURL, mime string, playing c
 
 func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime string, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache) error {
 	rt := r.Route
+	if rt.AirPlay1 {
+		return playAirPlay1(ctx, r, mediaURL, playing, a.interval)
+	}
 	_, err := destination(rt)
 	if err != nil {
 		return err
