@@ -116,6 +116,7 @@ struct _NdWindow
   GtkLabel        *connect_diagnostics;
   GtkLabel        *stream_diagnostics;
   guint            diagnostic_timer;
+  guint            transport_timeout;
   gint64           diagnostic_started;
   const gchar     *diagnostic_protocol;
   const gchar     *diagnostic_phase;
@@ -207,6 +208,7 @@ update_diagnostics (gpointer data)
 static void
 clear_diagnostics_timer (NdWindow *self)
 {
+  g_clear_handle_id (&self->transport_timeout, g_source_remove);
   g_clear_handle_id (&self->diagnostic_timer, g_source_remove);
   g_clear_pointer (&self->diagnostic_interface, g_free);
   self->diagnostic_port = 0;
@@ -348,6 +350,7 @@ sync_sink_state (NdWindow *self, NdSink *sink)
       break;
 
     case ND_SINK_STATE_STREAMING:
+      g_clear_handle_id (&self->transport_timeout, g_source_remove);
       if (self->video_only)
         gtk_label_set_text (self->stream_state_label, _("Live · No system audio"));
       if (self->file_stream)
@@ -524,6 +527,45 @@ toggle_pause (NdWindow *self)
 
 static void capture_failed (NdWindow *self, const gchar *detail);
 
+static gboolean
+transport_is_p2p (NdSink *sink)
+{
+  NdSinkProtocol protocol;
+  if (ND_IS_META_SINK (sink))
+    sink = nd_meta_sink_get_sink (ND_META_SINK (sink));
+  if (!sink)
+    return FALSE;
+  g_object_get (sink, "protocol", &protocol, NULL);
+  return protocol == ND_SINK_PROTOCOL_WFD_P2P || protocol == ND_SINK_PROTOCOL_DUMMY_WFD_P2P;
+}
+
+static gboolean
+transport_timed_out (gpointer data)
+{
+  g_autoptr(NdWindow) self = cast_request_window (data);
+  if (!self)
+    return G_SOURCE_REMOVE;
+  self->transport_timeout = 0;
+  if (!self->stream_sink)
+    return G_SOURCE_REMOVE;
+
+  /* A state notification from the transport thread may still be queued. */
+  NdSinkState state;
+  g_object_get (self->stream_sink, "state", &state, NULL);
+  if (state == ND_SINK_STATE_STREAMING || state == ND_SINK_STATE_ERROR ||
+      state == ND_SINK_STATE_DISCONNECTED)
+    return G_SOURCE_REMOVE;
+
+  update_diagnostics (self);
+  const gchar *reason = transport_is_p2p (self->stream_sink) ?
+    _("Wi-Fi Direct connection timed out. Enable screen mirroring on the receiver and try again.") :
+    _("Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer.");
+  g_autofree gchar *message = g_strdup_printf ("%s\n\n%s", reason,
+                                               gtk_label_get_text (self->connect_diagnostics));
+  capture_failed (self, message);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 start_transport (NdWindow *self, guint64 generation)
 {
@@ -566,6 +608,18 @@ start_transport (NdWindow *self, guint64 generation)
       return;
     }
   self->stream_sink = g_object_ref (sink);
+
+  /* The portal decision and audio preparation have already completed. */
+#ifdef ND_TEST_CONNECT_MS
+  guint deadline_ms = self->file_stream ? 0 : ND_TEST_CONNECT_MS;
+#else
+  guint deadline_ms = self->capture ? (transport_is_p2p (sink) ? 45000 : 15000) : 0;
+#endif
+  if (deadline_ms)
+    self->transport_timeout = g_timeout_add_full (G_PRIORITY_DEFAULT, deadline_ms,
+                                                  transport_timed_out,
+                                                  cast_request_new (self, generation),
+                                                  (GDestroyNotify) cast_request_free);
 
   self->state_handler =
     g_signal_connect_data (self->stream_sink, "notify::state", G_CALLBACK (sink_state_changed),
