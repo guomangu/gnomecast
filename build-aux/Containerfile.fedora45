@@ -1,0 +1,2 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y --setopt=install_weak_deps=False install gcc meson ninja-build gettext glib2-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-rtsp-server-devel gtk4-devel NetworkManager-libnm-devel libportal-gtk4-devel pulseaudio-libs-devel libadwaita-devel systemd-devel avahi-devel avahi-gobject-devel json-glib-devel protobuf-c-devel libsoup3-devel desktop-file-utils libsecret-devel gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-ugly-free rpm-build && dnf clean all
