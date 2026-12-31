@@ -138,6 +138,117 @@ exercise (gconstpointer data)
   gst_element_set_state (pipeline, GST_STATE_NULL);
 }
 
+/* Poison hidden pixels, shared chroma, unused bytes and row padding. */
+static void
+check_region (GstElement *source, GstElement *sink, GstVideoFormat format,
+              guint width, guint height, Rect r, guint index)
+{
+  GstVideoInfo in, out;
+  g_assert_true (gst_video_info_set_format (&in, format, width, height));
+  g_assert_true (gst_video_info_set_format (&out, format, r.width, r.height));
+  in.fps_n = 30;
+  in.fps_d = 1;
+  g_autoptr(GstCaps) caps = gst_video_info_to_caps (&in);
+  gst_app_src_set_caps (GST_APP_SRC (source), caps);
+  g_autoptr(GstBuffer) buffer = gst_buffer_new_allocate (NULL, in.size, NULL);
+  g_autofree guint8 *expected = g_malloc0 (out.size);
+  GstMapInfo map;
+  g_assert_true (gst_buffer_map (buffer, &map, GST_MAP_WRITE));
+  memset (map.data, 0xee, map.size);
+  for (guint c = 0; c < GST_VIDEO_INFO_N_COMPONENTS (&in); c++)
+    {
+      gboolean chroma = c > 0 && GST_VIDEO_INFO_IS_YUV (&in);
+      guint left = chroma ? (r.x + 1) / 2 : r.x;
+      guint top = chroma ? (r.y + 1) / 2 : r.y;
+      guint right = r.x + r.width, bottom = r.y + r.height;
+      if (chroma)
+        {
+          right = (right + (right == width)) / 2;
+          bottom = (bottom + (bottom == height)) / 2;
+        }
+      for (guint y = top; y < bottom; y++)
+        for (guint x = left; x < right; x++)
+          {
+            guint8 *row = map.data + GST_VIDEO_INFO_COMP_OFFSET (&in, c) +
+                          y * GST_VIDEO_INFO_COMP_STRIDE (&in, c);
+            row[x * GST_VIDEO_INFO_COMP_PSTRIDE (&in, c)] =
+              1 + (x + 13 * y + 59 * c + 7 * index) % 210;
+          }
+      for (gint y = 0; y < GST_VIDEO_INFO_COMP_HEIGHT (&out, c); y++)
+        for (gint x = 0; x < GST_VIDEO_INFO_COMP_WIDTH (&out, c); x++)
+          {
+            guint8 sample = 128;
+            if (right > left && bottom > top)
+              {
+                guint sx = MIN (left + x, right - 1);
+                guint sy = MIN (top + y, bottom - 1);
+                sample = 1 + (sx + 13 * sy + 59 * c + 7 * index) % 210;
+              }
+            guint8 *row = expected + GST_VIDEO_INFO_COMP_OFFSET (&out, c) +
+                          y * GST_VIDEO_INFO_COMP_STRIDE (&out, c);
+            row[x * GST_VIDEO_INFO_COMP_PSTRIDE (&out, c)] = sample;
+          }
+    }
+  if (format == GST_VIDEO_FORMAT_RGBx || format == GST_VIDEO_FORMAT_xRGB)
+    for (gsize i = format == GST_VIDEO_FORMAT_RGBx ? 3 : 0; i < out.size; i += 4)
+      expected[i] = 255;
+  gst_buffer_unmap (buffer, &map);
+  GstVideoCropMeta *meta = gst_buffer_add_video_crop_meta (buffer);
+  meta->x = r.x;
+  meta->y = r.y;
+  meta->width = r.width;
+  meta->height = r.height;
+  GST_BUFFER_PTS (buffer) = index * GST_SECOND / 30;
+  GST_BUFFER_DURATION (buffer) = GST_SECOND / 30;
+  g_assert_cmpint (gst_app_src_push_buffer (GST_APP_SRC (source), g_steal_pointer (&buffer)),
+                   ==, GST_FLOW_OK);
+  g_autoptr(GstSample) sample = gst_app_sink_try_pull_sample (GST_APP_SINK (sink), 2 * GST_SECOND);
+  g_assert_nonnull (sample);
+  GstVideoInfo actual;
+  g_assert_true (gst_video_info_from_caps (&actual, gst_sample_get_caps (sample)));
+  g_assert_cmpint (actual.width, ==, out.width);
+  g_assert_cmpint (actual.height, ==, out.height);
+  g_assert_cmpint (GST_VIDEO_INFO_FORMAT (&actual), ==, format);
+  GstBuffer *result = gst_sample_get_buffer (sample);
+  g_assert_null (gst_buffer_get_video_crop_meta (result));
+  g_assert_cmpuint (GST_BUFFER_PTS (result), ==, index * GST_SECOND / 30);
+  g_assert_true (gst_buffer_map (result, &map, GST_MAP_READ));
+  g_assert_cmpuint (map.size, ==, out.size);
+  for (gsize i = 0; i < out.size; i++)
+    if (map.data[i] != expected[i])
+      g_error ("Frame %u byte %zu: got %u expected %u", index, i, map.data[i], expected[i]);
+  gst_buffer_unmap (result, &map);
+}
+
+static void
+test_resize (void)
+{
+  g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
+  GstElement *source = gst_element_factory_make ("appsrc", NULL);
+  GstElement *crop = nd_capture_source_new_crop ();
+  GstElement *sink = gst_element_factory_make ("appsink", NULL);
+  g_object_set (source, "format", GST_FORMAT_TIME, "is-live", TRUE, NULL);
+  g_object_set (sink, "sync", FALSE, "async", FALSE, NULL);
+  gst_bin_add_many (GST_BIN (pipeline), source, crop, sink, NULL);
+  g_assert_true (gst_element_link_many (source, crop, sink, NULL));
+  g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  guint n = 0;
+  check_region (source, sink, GST_VIDEO_FORMAT_RGB, 43, 97, (Rect) { 5, 7, 33, 81 }, n++);
+  check_region (source, sink, GST_VIDEO_FORMAT_RGB, 257, 51, (Rect) { 3, 2, 249, 45 }, n++);
+  check_region (source, sink, GST_VIDEO_FORMAT_RGBx, 65, 45, (Rect) { 1, 3, 63, 41 }, n++);
+  check_region (source, sink, GST_VIDEO_FORMAT_xRGB, 65, 45, (Rect) { 2, 4, 63, 41 }, n++);
+  const GstVideoFormat formats[] = { GST_VIDEO_FORMAT_I420, GST_VIDEO_FORMAT_NV12,
+                                     GST_VIDEO_FORMAT_YV12, GST_VIDEO_FORMAT_NV21 };
+  for (guint i = 0; i < G_N_ELEMENTS (formats); i++)
+    {
+      check_region (source, sink, formats[i], 16, 12, (Rect) { 3, 1, 8, 6 }, n++);
+      check_region (source, sink, formats[i], 16, 12, (Rect) { 2, 2, 7, 5 }, n++);
+      check_region (source, sink, formats[i], 16, 12, (Rect) { 1, 1, 1, 1 }, n++);
+      check_region (source, sink, formats[i], 17, 13, (Rect) { 2, 2, 15, 11 }, n++);
+    }
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -145,5 +256,6 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   g_test_add_data_func ("/capture/crop", GINT_TO_POINTER (FALSE), exercise);
   g_test_add_data_func ("/capture/hold", GINT_TO_POINTER (TRUE), exercise);
+  g_test_add_func ("/capture/resize-privacy", test_resize);
   return g_test_run ();
 }
