@@ -293,3 +293,10 @@ test('firewalld', executable('test-firewalld',
   include_directories: include_directories('.'),
   dependencies: dependency('gio-2.0'),
   build_by_default: false), timeout: 35)
+
+test('media-queue', executable('test-media-queue',
+  '../tests/test-media-queue.c', 'nd-media-queue.c',
+  include_directories: include_directories('.'),
+  dependencies: dependency('gio-2.0'),
+  build_by_default: false),
+  env: ['G_DEBUG=fatal-criticals'])
