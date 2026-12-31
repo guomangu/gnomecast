@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -85,13 +83,43 @@ func monitorRemote(ctx context.Context, playing chan<- struct{}, status remoteSt
 	}
 }
 
+type castSession interface {
+	ConnectContext(context.Context) error
+	LoadMediaContext(context.Context, castprotocol.LoadRequest) error
+	GetStatus() (*castprotocol.CastStatus, error)
+	StopAndClose(time.Duration)
+	ForceClose() error
+}
+type airSession interface {
+	Connect(context.Context) error
+	Load(context.Context, airplaycast.LoadRequest) error
+	GetStatus(context.Context) (airplaycast.Status, error)
+	Stop() error
+	Finish() error
+	ForceClose() error
+}
+type remoteAdapters struct {
+	cast     func(string) (castSession, error)
+	air      func(airplaycast.Config) airSession
+	pair     func(context.Context, airplaycast.PairConfig) (airplaycreds.Record, error)
+	interval time.Duration
+}
+
 func playRemote(ctx context.Context, r request, mediaURL, mime string, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache) error {
+	adapters := remoteAdapters{
+		cast:     func(addr string) (castSession, error) { return castprotocol.NewCastClient(addr) },
+		air:      func(cfg airplaycast.Config) airSession { return airplaycast.New(cfg) },
+		pair:     airplaycast.Pair,
+		interval: time.Second,
+	}
+	return adapters.play(ctx, r, mediaURL, mime, playing, askPIN, keys)
+}
+
+func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime string, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache) error {
 	rt := r.Route
-	host, port, err := net.SplitHostPort(rt.Location)
-	n, e := strconv.ParseUint(port, 10, 16)
-	ip := net.ParseIP(host)
-	if err != nil || e != nil || n == 0 || ip == nil || !ip.IsGlobalUnicast() || rt.Device == "" || rt.Interface == "" {
-		return errors.New("invalid receiver route")
+	_, err := destination(rt)
+	if err != nil {
+		return err
 	}
 	if rt.AudioOnly && !strings.HasPrefix(mime, "audio/") {
 		return errors.New("audio receiver requires audio")
@@ -100,7 +128,7 @@ func playRemote(ctx context.Context, r request, mediaURL, mime string, playing c
 	defer cancel()
 	switch rt.Protocol {
 	case "cast":
-		c, err := castprotocol.NewCastClient("cast://" + rt.Location)
+		c, err := a.cast("cast://" + rt.Location)
 		if err != nil {
 			return err
 		}
@@ -126,7 +154,7 @@ func playRemote(ctx context.Context, r request, mediaURL, mime string, playing c
 				return "", "", e
 			}
 			return s.PlayerState, s.IdleReason, nil
-		}, time.Second)
+		}, a.interval)
 		if err != nil {
 			shutdown()
 		}
@@ -134,11 +162,11 @@ func playRemote(ctx context.Context, r request, mediaURL, mime string, playing c
 	case "airplay":
 		store := airplaycreds.NewPrefsStore(keys, rt.Interface+"\x00"+rt.Device+"\x00"+rt.Location)
 		log := slog.New(slog.DiscardHandler)
-		c := airplaycast.New(airplaycast.Config{Addr: rt.Location, DeviceID: rt.Device, AudioOnly: rt.AudioOnly, Store: store, Logger: log, SenderName: "Gnomecast"})
+		c := a.air(airplaycast.Config{Addr: rt.Location, DeviceID: rt.Device, AudioOnly: rt.AudioOnly, Store: store, Logger: log, SenderName: "Gnomecast"})
 		defer c.ForceClose()
 		err = c.Connect(setup)
 		if errors.Is(err, airplaycast.ErrPairingRequired) && !errors.Is(err, airplay.ErrPasswordRequired) && askPIN != nil {
-			_, err = airplaycast.Pair(setup, airplaycast.PairConfig{Addr: rt.Location, DeviceID: rt.Device, Store: store, PIN: askPIN, Logger: log, SenderName: "Gnomecast"})
+			_, err = a.pair(setup, airplaycast.PairConfig{Addr: rt.Location, DeviceID: rt.Device, Store: store, PIN: askPIN, Logger: log, SenderName: "Gnomecast"})
 			if err == nil {
 				err = c.Connect(setup)
 			}
@@ -165,7 +193,7 @@ func playRemote(ctx context.Context, r request, mediaURL, mime string, playing c
 		err = monitorRemote(ctx, playing, func(p context.Context) (string, string, error) {
 			s, e := c.GetStatus(p)
 			return s.PlayerState, s.IdleReason, e
-		}, time.Second)
+		}, a.interval)
 		if err == nil {
 			return c.Finish()
 		}
