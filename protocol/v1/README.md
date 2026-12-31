@@ -86,3 +86,19 @@ Le champ booléen facultatif `progress` à la racine de `start` active les évé
 Les positions sont absolues, en millisecondes entières. Une valeur de −1 représente une mesure inconnue. Si `seekable=false`, le code `SEEK_UNAVAILABLE` signale une capacité absente ou non vérifiable. Les événements portent la session, la génération, la séquence et l’état courant.
 
 Envoyer `seek` seulement en lecture ou en pause, lorsque le lecteur a signalé la capacité. La cible doit être positive ou nulle et strictement inférieure à la durée. Les erreurs immédiates incluent `INVALID_POSITION`, `INVALID_STATE`, `UNAVAILABLE`, `BUSY` et `STALE_SESSION`. Après acceptation, attendre `seeked` avec la position effectivement observée ou `control_failed` avec `CONTROL_FAILED`. Une différence allant jusqu’à 1 500 ms est admise pour les arrondis du lecteur et la progression naturelle. Arrêt et fin de session annulent cette attente.
+
+## Volume et sourdine du récepteur
+
+Sur un fichier, ajouter `"mixer":true` à la racine de `start` pour demander une lecture du niveau et des capacités. Aucune écriture à l’ouverture ou à la reprise. Sans cette option, le moteur ne publie aucun événement audio et refuse les commandes correspondantes.
+
+```json
+{"v":1,"event":"mixer","session":"s1","generation":1,"seq":7,"state":"playing","volume":0.4,"mute":false,"can_volume":true,"can_mute":true}
+{"v":1,"id":"8","op":"mute","session":"s1","generation":1,"mute":true}
+{"v":1,"reply":"8","ok":true}
+{"v":1,"event":"mixer_changed","session":"s1","generation":1,"seq":8,"state":"playing","volume":0.4,"mute":true,"can_volume":true,"can_mute":true}
+{"v":1,"id":"9","op":"volume","session":"s1","generation":1,"volume":0}
+```
+
+Chaque commande modifie un seul champ. Le niveau est un nombre entre 0 et 1 inclus, la sourdine un booléen. Une mesure de volume inconnue vaut −1. Vérifier séparément `can_volume` et `can_mute`, sans déduire une capacité du niveau. Si aucune opération n’est disponible, le code est `MIXER_UNAVAILABLE`.
+
+Les réponses négatives comprennent `INVALID_VOLUME`, `INVALID_MUTE`, `UNAVAILABLE`, `BUSY`, `INVALID_STATE` et `STALE_SESSION`. Après acceptation, attendre `mixer_changed` avec la mesure relue, ou `control_failed`. Une nouvelle mesure `mixer` peut ensuite désactiver la commande refusée. L’arrêt interrompt toute attente.

@@ -104,3 +104,5 @@ Le test d’accélération PipeWire simule une liste d’encodeurs FFmpeg et fai
 Pour la position de lecture, test-controls.py compare les commandes réelles et les événements JSONL de récepteurs simulés. La doublure GTK de check-file-ui.sh couvre la capacité indisponible, le refus, la pause maintenue, la reprise et l’arrêt pendant une demande.
 
 Pour le saut RTSP fichier, `seek-file-ui.c` pilote la barre GTK dans le conteneur. `check-seek-media.py` mesure les changements de couleur et de fréquence dans le flux reçu. Lancer `GND_TEST_FILE_SEEK=1 scripts/check-file-rtsp.sh HEAD` depuis la racine. Le test ne couvre pas la négociation Wi-Fi Direct. La variante `GND_TEST_FILE_SEEK=reverse` vérifie aussi le retour en arrière, la reprise des deux pistes et la présence d’une image clé à chaque transition.
+
+Pour les fichiers Go2TV, check-file-ui.sh vérifie l’absence de commande audio automatique, un refus de changement de niveau, sa confirmation et les capacités distinctes de la sourdine. test-controls.py contrôle le niveau zéro, la sourdine conservée et le remplacement du média sur les lecteurs simulés.

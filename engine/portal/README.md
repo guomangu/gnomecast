@@ -19,3 +19,5 @@ Seul le paramètre `window=true` active le filtrage des éclairs noirs. Après u
 `BindPortalWithEncoder` ajoute le choix logiciel à la même autorisation. Le script adapte la sélection avant toute énumération de GPU et copie `encoder_test.go.in` dans le paquet pipeline. Tester aussi `go test -mod=vendor -race go2tv.app/screencast/internal/pipeline` pour vérifier le repli et le nombre de sondes simulées. Le codec est associé à l’autorisation courante, sans étiquette de périphérique.
 
 Les deux modèles cast_seek.go.in et cast_application_seek.go.in ajoutent à Cast une commande de déplacement portant explicitement le numéro de session média et le mode de reprise. scripts/bind-portal.py contrôle les empreintes des fichiers amont avant installation dans castprotocol et castprotocol/v2/application. Le mode --check vérifie aussi ces deux ajouts.
+
+Les modèles cast_mixer.go.in et cast_application_mixer.go.in exposent le niveau et la sourdine confirmés par le récepteur. Les champs optionnels distinguent un niveau zéro d’un niveau absent. La commande transmet uniquement le réglage demandé.

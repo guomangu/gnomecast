@@ -59,6 +59,8 @@ Cliquez sur le bouton de sélection de fichier, ouvrez une courte vidéo MP4 H.2
 
 **Avancer ou reculer dans un fichier.** Sur DLNA, Google Cast et AirPlay, déplacez le curseur si le lecteur indique une durée et permet le déplacement. Attendez la confirmation du lecteur. En pause, le fichier reste en pause. Certains appareils arrondissent à la seconde. Si le lecteur refuse, la barre revient à la dernière position connue. Vous pouvez toujours arrêter la diffusion. Sur Miracast, la même barre déplace la lecture locale sans rouvrir la connexion. En pause, la nouvelle image reste fixe et le son est silencieux. Le curseur est désactivé pour les photos, les sources de durée inconnue ou non positionnables et les sous-titres externes incrustés par le lecteur Miracast. Le partage du bureau ne possède pas de barre de lecture.
 
+**Volume du récepteur.** Pendant la lecture d’un fichier sur Google Cast ou DLNA, le curseur indique le niveau mesuré sur le récepteur. Le réglage peut concerner l’ensemble du téléviseur. Le bouton de sourdine agit séparément. L’ouverture et la reprise ne changent pas le volume. Si une commande reste grisée, utilisez la télécommande du récepteur. AirPlay ne fournit pas ici de confirmation fiable du niveau. Ces commandes ne règlent ni le son du PC ni le partage du bureau ou la diffusion Miracast native.
+
 ## Interpréter les diagnostics
 
 | Symptôme | Vérification utile |
