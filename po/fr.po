@@ -531,3 +531,9 @@ msgstr "Impossible de préparer la capture X11. Vérifiez les greffons GStreamer
 
 msgid "Cannot prepare screen capture. Check PipeWire and the GStreamer pipewiresrc and inter plugins, then try again."
 msgstr "Impossible de préparer la capture d’écran. Vérifiez PipeWire et les greffons GStreamer pipewiresrc et inter, puis réessayez."
+
+msgid "Wi-Fi Direct connection timed out. Enable screen mirroring on the receiver and try again."
+msgstr "Le délai de connexion Wi-Fi Direct a expiré. Activez la duplication d’écran sur le récepteur et réessayez."
+
+msgid "Local network connection timed out. Check that both devices are on the same network and the receiver can reach this computer."
+msgstr "Le délai de connexion au réseau local a expiré. Vérifiez que les deux appareils sont sur le même réseau et que le récepteur peut joindre cet ordinateur."
