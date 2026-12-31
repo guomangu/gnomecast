@@ -201,7 +201,10 @@ wfd_video_codec_copy (WfdVideoCodec *self)
   copy->profile = self->profile;
   copy->level   = self->level;
   copy->latency = self->latency;
-  copy->native = wfd_resolution_copy (self->native);
+  if (self->native)
+    copy->native = wfd_resolution_copy (self->native);
+  copy->frame_skipping_allowed = self->frame_skipping_allowed;
+  copy->min_slice_size = self->min_slice_size;
 
   return copy;
 }
@@ -212,6 +215,7 @@ wfd_video_codec_free (WfdVideoCodec *self)
   g_assert (self);
   g_assert_cmpint (self->ref_count, ==, 0);
 
+  g_clear_pointer (&self->native, wfd_resolution_free);
   g_slice_free (WfdVideoCodec, self);
 }
 
@@ -539,36 +543,105 @@ wfd_video_codec_select_resolution (WfdVideoCodec *codec, gboolean economy)
   return best ? wfd_resolution_copy (best) : NULL;
 }
 
+typedef struct
+{
+  WfdVideoCodec *codec;
+  WfdResolution *mode;
+  WfdH264ProfileFlags profile;
+  guint order;
+  gint rank;
+  gint distance;
+} Candidate;
+
+static gint
+compare_candidates (gconstpointer a, gconstpointer b)
+{
+  const Candidate *left = a, *right = b;
+  if (left->rank != right->rank)
+    return right->rank - left->rank;
+  if (left->codec->level != right->codec->level)
+    return right->codec->level - left->codec->level;
+  if (left->order != right->order)
+    return (gint) left->order - (gint) right->order;
+  if (left->distance != right->distance)
+    return left->distance - right->distance;
+  return ABS (left->mode->refresh_rate - 30) - ABS (right->mode->refresh_rate - 30);
+}
+
+WfdResolution *
+wfd_video_codec_select_encoder (GPtrArray *codecs, WfdH264ProfileFlags profile,
+                                gboolean economy, WfdVideoCodec **selected,
+                                WfdEncoderProbe probe, gint *index)
+{
+  g_autoptr(GArray) candidates = g_array_new (FALSE, FALSE, sizeof (Candidate));
+  Candidate *failed[8];
+  guint attempts = 0;
+  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
+  *selected = NULL;
+  *index = -1;
+
+  /* Bound work even for a receiver repeating the same capability records.
+   * Mode pointers refer to the immutable CEA, VESA and HH tables. */
+  for (guint i = 0; i < MIN (codecs->len, 64u); i++)
+    {
+      WfdVideoCodec *codec = g_ptr_array_index (codecs, i);
+      g_autoptr(GList) modes = wfd_video_codec_get_resolutions (codec);
+      for (GList *item = modes; item; item = item->next)
+        {
+          WfdResolution *mode = item->data;
+          if (mode->interlaced)
+            continue;
+          gboolean small = economy && mode->width <= 1280 && mode->height <= 720;
+          gint dx = mode->width - 1920, dy = mode->height - 1080;
+          for (guint bit = WFD_H264_PROFILE_BASE; bit <= WFD_H264_PROFILE_HIGH; bit <<= 1)
+            if (codec->profile & bit)
+              {
+                Candidate candidate = {
+                  codec, mode, bit, i, (small ? 2 : 0) + (profile == bit),
+                  small ? -mode->width * mode->height : dx * dx + dy * dy
+                };
+                g_array_append_val (candidates, candidate);
+              }
+        }
+    }
+
+  g_array_sort (candidates, compare_candidates);
+  for (guint i = 0; i < candidates->len && attempts < G_N_ELEMENTS (failed); i++)
+    {
+      Candidate *choice = &g_array_index (candidates, Candidate, i);
+      gboolean duplicate = FALSE;
+      for (guint j = 0; j < attempts; j++)
+        if (failed[j]->profile == choice->profile && failed[j]->mode == choice->mode)
+          duplicate = TRUE;
+      if (duplicate)
+        continue;
+
+      if (g_get_monotonic_time () >= deadline)
+        break;
+      gint encoder = probe ? probe (choice->profile, choice->mode) : 0;
+      if (encoder < 0)
+        {
+          failed[attempts++] = choice;
+          continue;
+        }
+
+      *index = encoder;
+      if (choice->profile == choice->codec->profile)
+        *selected = wfd_video_codec_ref (choice->codec);
+      else
+        {
+          *selected = wfd_video_codec_copy (choice->codec);
+          (*selected)->profile = choice->profile;
+        }
+      return wfd_resolution_copy (choice->mode);
+    }
+  return NULL;
+}
+
 WfdResolution *
 wfd_video_codec_select_mode (GPtrArray *codecs, WfdH264ProfileFlags profile,
                              gboolean economy, WfdVideoCodec **selected)
 {
-  g_autoptr(WfdResolution) best = NULL;
-  WfdVideoCodec *codec = NULL;
-  gint priority = -1;
-
-  for (guint i = 0; i < codecs->len; i++)
-    {
-      WfdVideoCodec *candidate = g_ptr_array_index (codecs, i);
-      g_autoptr(WfdResolution) mode = wfd_video_codec_select_resolution (candidate, economy);
-      if (!mode)
-        continue;
-
-      /* Prefer a real economy mode over any automatic fallback. Within
-       * each group retain the requested profile, then the highest level. */
-      gint rank = candidate->profile == profile;
-      if (economy && mode->width <= 1280 && mode->height <= 720)
-        rank += 2;
-      if (!codec || rank > priority ||
-          (rank == priority && candidate->profile == codec->profile && candidate->level > codec->level))
-        {
-          priority = rank;
-          codec = candidate;
-          g_clear_pointer (&best, wfd_resolution_free);
-          best = g_steal_pointer (&mode);
-        }
-    }
-
-  *selected = codec ? wfd_video_codec_ref (codec) : NULL;
-  return g_steal_pointer (&best);
+  gint index;
+  return wfd_video_codec_select_encoder (codecs, profile, economy, selected, NULL, &index);
 }
