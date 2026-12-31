@@ -169,3 +169,7 @@ RPM local non signé, empreinte SHA-256 1c93b9d5bca76c18b1141afe0e3e57801f2eab4f
 ## Choix du son système
 
 À 3655a26, Fedora 44 et 45 passent chacune 22 tests Meson, 10 scénarios GTK de partage et le parcours fichiers avec reprise. Un avertissement GDK de synchronisation est apparu sous Fedora 45 sans échec du parcours. Le test Go avec détection de concurrence passe. La source silencieuse native est vérifiée à 48 kHz. Les trois transports du moteur Go passent le décodage vidéo seule en présence d’une tonalité locale de 440 Hz. Les sources et les récepteurs sont simulés.
+
+## Fenêtres de dimensions impaires
+
+À 3bd3b3c, 22 tests par Fedora et 30 contrôles répétés réussis au total sur Fedora 44 et 45. Le recadrage appliqué au redimensionnement et celui de FFmpeg utilisent la même origine entière. Les deux mires de test ne présentent plus les 499 pixels noirs observés sur chacune. Les essais natifs vérifient les proportions et la reprise du mouvement. Aucun téléviseur physique.
