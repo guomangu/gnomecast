@@ -58,4 +58,6 @@ nd_cc_normalize_id (const gchar *id)
   return g_strdup (hex);
 }
 
+guint nd_cc_sink_listening_port (NdCCSink *self);
+
 G_END_DECLS

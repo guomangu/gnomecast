@@ -465,3 +465,12 @@ nd_dummy_wfd_sink_new_file (void)
   sink->file = TRUE;
   return sink;
 }
+
+guint
+nd_dummy_wfd_sink_listening_port (NdDummyWFDSink *self)
+{
+  if (!self->server_source_id || !self->server)
+    return 0;
+  gint port = gst_rtsp_server_get_bound_port (GST_RTSP_SERVER (self->server));
+  return port > 0 ? (guint) port : 0;
+}

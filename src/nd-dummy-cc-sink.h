@@ -11,4 +11,6 @@ G_DECLARE_FINAL_TYPE (NdDummyCCSink, nd_dummy_cc_sink, ND, DUMMY_CC_SINK, GObjec
 NdDummyCCSink * nd_dummy_cc_sink_new (void);
 NdDummyCCSink * nd_dummy_cc_sink_from_uri (gchar *uri);
 
+guint nd_dummy_cc_sink_listening_port (NdDummyCCSink *self);
+
 G_END_DECLS

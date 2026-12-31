@@ -801,3 +801,12 @@ nd_wfd_p2p_sink_from_uri (gchar *uri)
 
   return nd_wfd_p2p_sink_new (client, device, peer);
 }
+
+guint
+nd_wfd_p2p_sink_listening_port (NdWFDP2PSink *self)
+{
+  if (!self->server_source_id || !self->server)
+    return 0;
+  gint port = gst_rtsp_server_get_bound_port (GST_RTSP_SERVER (self->server));
+  return port > 0 ? (guint) port : 0;
+}

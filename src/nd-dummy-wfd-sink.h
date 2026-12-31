@@ -15,4 +15,6 @@ NdDummyWFDSink * nd_dummy_wfd_sink_new_pattern (void);
 
 NdDummyWFDSink * nd_dummy_wfd_sink_new_file (void);
 
+guint nd_dummy_wfd_sink_listening_port (NdDummyWFDSink *self);
+
 G_END_DECLS

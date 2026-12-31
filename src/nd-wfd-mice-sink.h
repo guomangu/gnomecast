@@ -35,4 +35,6 @@ GSocketClient *  nd_wfd_mice_sink_get_signalling_client (NdWFDMiceSink *sink);
 
 NdWFDMiceSink * nd_wfd_mice_sink_from_uri (gchar *uri);
 
+guint nd_wfd_mice_sink_listening_port (NdWFDMiceSink *self);
+
 G_END_DECLS

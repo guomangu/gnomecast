@@ -124,9 +124,9 @@ wrote_headers_cb (SoupServerMessage *msg, CcHttpServer *self)
   if (!cc_media_factory_set_pipeline_state (CC_MEDIA_FACTORY (self), GST_STATE_PLAYING))
     return;
 
-  g_main_context_invoke (NULL,
-                         G_SOURCE_FUNC (set_ui_streaming_state_cb),
-                         self);
+  g_main_context_invoke_full (NULL, G_PRIORITY_DEFAULT,
+                              G_SOURCE_FUNC (set_ui_streaming_state_cb),
+                              g_object_ref (self), g_object_unref);
 }
 
 static void
@@ -157,7 +157,7 @@ server_callback (SoupServer        *server,
       return;
     }
 
-  inet_addr = g_inet_socket_address_get_address (inet_sock_addr);
+  inet_addr = g_object_ref (g_inet_socket_address_get_address (inet_sock_addr));
   remote_address = g_inet_address_to_string (inet_addr);
 
   /* TODO: debugging */
@@ -181,7 +181,7 @@ server_callback (SoupServer        *server,
                                          NULL);
   soup_server_message_set_status (msg, SOUP_STATUS_OK, NULL);
 
-  g_signal_connect (G_OBJECT (msg), "wrote-headers", G_CALLBACK (wrote_headers_cb), self);
+  g_signal_connect_object (msg, "wrote-headers", G_CALLBACK (wrote_headers_cb), self, 0);
 }
 
 /* PUBLIC FUNCTIONS */
@@ -251,7 +251,25 @@ cc_http_server_new (gchar *remote_address)
   return g_steal_pointer (&self);
 }
 
-void
+guint
+cc_http_server_listening_port (CcHttpServer *self)
+{
+  if (!self->server)
+    return 0;
+  g_autoptr (GSList) listeners = soup_server_get_listeners (self->server);
+  for (GSList *item = listeners; item; item = item->next)
+    {
+      GSocket *socket = item->data;
+      if (g_socket_is_closed (socket))
+        continue;
+      g_autoptr (GSocketAddress) address = g_socket_get_local_address (socket, NULL);
+      if (G_IS_INET_SOCKET_ADDRESS (address))
+        return g_inet_socket_address_get_port (G_INET_SOCKET_ADDRESS (address));
+    }
+  return 0;
+}
+
+static void
 cc_http_server_finalize (GObject *object)
 {
   CcHttpServer *self;
@@ -261,7 +279,11 @@ cc_http_server_finalize (GObject *object)
   self = CC_HTTP_SERVER (object);
 
   if (SOUP_IS_SERVER (self->server))
-    soup_server_remove_handler (self->server, NULL);
+    {
+      soup_server_remove_handler (self->server, NULL);
+      soup_server_disconnect (self->server);
+      g_clear_object (&self->server);
+    }
 
   g_clear_pointer (&self->remote_address, g_free);
 

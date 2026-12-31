@@ -563,12 +563,10 @@ cc_media_factory_create_pipeline (CcMediaFactory *self)
 
   bus = gst_element_get_bus (self->pipeline);
   gst_bus_add_signal_watch (bus);
+  g_signal_connect_object (bus, "message",
+                           G_CALLBACK (cc_media_factory_gst_bus_message_cb),
+                           self, 0);
   gst_object_unref (bus);
-
-  g_signal_connect (G_OBJECT (bus),
-                    "message",
-                    G_CALLBACK (cc_media_factory_gst_bus_message_cb),
-                    self);
 
   return cc_media_factory_set_pipeline_state (self, GST_STATE_READY);
 }

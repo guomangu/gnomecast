@@ -42,6 +42,6 @@ void cc_http_server_set_pipeline_state (CcHttpServer *self,
 
 gboolean cc_http_server_start_server (CcHttpServer *self,
                                       GError      **error);
-void cc_http_server_finalize (GObject *object);
+guint cc_http_server_listening_port (CcHttpServer *self);
 
 G_END_DECLS

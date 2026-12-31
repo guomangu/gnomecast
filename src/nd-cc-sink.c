@@ -244,11 +244,12 @@ static void
 nd_cc_sink_sink_stop_stream_int (NdCCSink *self)
 {
   cc_ctrl_finish (&self->ctrl);
+  self->ctrl.http_server = NULL;
 
   if (self->http_server)
     {
-      cc_http_server_finalize (G_OBJECT (self->http_server));
-      self->http_server = NULL;
+      g_signal_handlers_disconnect_by_data (self->http_server, self);
+      g_clear_object (&self->http_server);
     }
 }
 
@@ -541,4 +542,10 @@ nd_cc_sink_from_uri (gchar *uri)
     }
 
   return nd_cc_sink_new (client, name, ip, NULL, 0);
+}
+
+guint
+nd_cc_sink_listening_port (NdCCSink *self)
+{
+  return self->http_server ? cc_http_server_listening_port (self->http_server) : 0;
 }
