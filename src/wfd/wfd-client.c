@@ -127,6 +127,8 @@ wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags pro
     self->params->selected_codec = wfd_video_codec_ref (codec);
   self->params->selected_resolution = wfd_video_codec_select_resolution (
     codec, g_object_get_data (G_OBJECT (self), "nd-economy") != NULL);
+  if (!self->params->selected_resolution)
+    return;
   g_debug ("selected resolution %i, %i @%i", self->params->selected_resolution->width, self->params->selected_resolution->height, self->params->selected_resolution->refresh_rate);
 
   /* We currently only support AAC with two channels  */
@@ -287,9 +289,9 @@ wfd_client_handle_response (GstRTSPClient * client, GstRTSPContext *ctx)
 
       /* XXX: Pick the better profile if we have an encoder that supports it! */
       wfd_client_select_codec_and_resolution (self, WFD_H264_PROFILE_BASE);
-      if (!self->params->selected_codec)
+      if (!self->params->selected_codec || !self->params->selected_resolution)
         {
-          g_message ("WfdClient: No usable video codec in the receiver response");
+          g_message ("WfdClient: No progressive video mode in the receiver response");
           gst_rtsp_client_close (client);
           return;
         }

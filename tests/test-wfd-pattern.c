@@ -127,9 +127,17 @@ test_economy (void)
     { 0xe1, 0, 0, TRUE, 1280, 720, 30 },
     { 0xc0, 0, 0, TRUE, 1280, 720, 60 },
     { 0x8400, 0, 0, TRUE, 1280, 720, 25 },
-    { 0x14, 0, 0, TRUE, 1920, 1080, 30 },
+    { 0x14, 0, 0, TRUE, 0, 0, 0 },
+    { 0x220, 0, 0, FALSE, 1280, 720, 30 },
+    { 0x20, 0, 0, FALSE, 1280, 720, 30 },
+    { 0x1000, 0, 0, FALSE, 1920, 1080, 25 },
+    { 0x1000, 0, 0, TRUE, 1920, 1080, 25 },
+    { 0x1120, 0, 0, FALSE, 1920, 1080, 25 },
+    { 0x10000, 0, 0, FALSE, 1920, 1080, 24 },
+    { 0x200, 0, 0, FALSE, 0, 0, 0 },
+    { 0, 0, 0, FALSE, 0, 0, 0 },
     { 0x80, 0, 0, TRUE, 1920, 1080, 30 },
-    { 0, 0, 0, TRUE, 1920, 1080, 30 },
+    { 0, 0, 0, TRUE, 0, 0, 0 },
     { 0x15, 0, 0, TRUE, 640, 480, 60 },
     { 0x80, 5, 0, TRUE, 800, 600, 30 },
     { 0x80, 1, 0x100, TRUE, 960, 540, 30 },
@@ -139,10 +147,21 @@ test_economy (void)
       WfdVideoCodec codec = { .cea_sup = cases[i].cea, .vesa_sup = cases[i].vesa,
                               .hh_sup = cases[i].hh };
       g_autoptr(WfdResolution) mode = wfd_video_codec_select_resolution (&codec, cases[i].economy);
+      if (!cases[i].width)
+        {
+          g_assert_null (mode);
+          continue;
+        }
+      g_assert_nonnull (mode);
       g_assert_cmpint (mode->width, ==, cases[i].width);
       g_assert_cmpint (mode->height, ==, cases[i].height);
       g_assert_cmpint (mode->refresh_rate, ==, cases[i].rate);
       g_assert_false (mode->interlaced);
+      if (cases[i].cea == 0x10000)
+        {
+          g_autofree gchar *desc = wfd_video_codec_get_descriptor_for_resolution (&codec, mode);
+          g_assert_nonnull (strstr (desc, "00010000 00000000 00000000"));
+        }
       if (i == 1)
         {
           g_autofree gchar *desc = wfd_video_codec_get_descriptor_for_resolution (&codec, mode);
