@@ -14,5 +14,7 @@ GstElement *nd_file_stream_create_audio (NdFileStream *self);
 void nd_file_stream_set_paused (NdFileStream *self, gboolean paused);
 /* Set before playback. Default 10 seconds, range 1..3600. */
 void nd_file_stream_set_photo_seconds (NdFileStream *self, guint seconds);
+/* Before playback only. External content is checked on the worker thread. */
+gboolean nd_file_stream_set_subtitle (NdFileStream *self, guint track, GFile *external, gint offset_ms);
 void nd_file_stream_stop (NdFileStream *self);
 G_END_DECLS

@@ -23,6 +23,9 @@ const char *nd_file_info_get_video_id (NdFileInfo *self);
 guint nd_file_info_audio_count (NdFileInfo *self);
 const gchar *nd_file_info_audio_language (NdFileInfo *self, guint track);
 gboolean nd_file_info_select_audio (NdFileInfo *self, guint track);
+guint nd_file_info_subtitle_count (NdFileInfo *self);
+const gchar *nd_file_info_subtitle_language (NdFileInfo *self, guint track);
+const gchar *nd_file_info_subtitle_id (NdFileInfo *self, guint track);
 gboolean nd_file_info_is_image (NdFileInfo *self);
 
 G_END_DECLS

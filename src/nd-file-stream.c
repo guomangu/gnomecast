@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "nd-file-stream.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <string.h>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 
@@ -19,6 +23,10 @@ struct _NdFileStream {
   GObject parent;
   NdFileInfo *info;
   gchar *audio_id;
+  gchar *external;
+  const gchar *subtitle_id;
+  GstElement *overlay;
+  gint offset_ms;
   GMainContext *context;
   Track tracks[N_TRACKS];
   gint started, stopped, paused, photo_seconds;
@@ -34,12 +42,159 @@ track_id (NdFileStream *self, guint index)
                         : self->audio_id;
 }
 
+#define SUBTITLE_LIMIT (8u * 1024 * 1024)
+
+/* External ASS/SSA dialogue is rendered as plain text. Ignore styles,
+ * embedded files, fonts and positioning commands. Both formats put start
+ * and end after the first field, followed by six fields before text. */
+static gchar *
+dialogue_srt (gchar *data)
+{
+  g_autoptr (GString) result = g_string_new (NULL);
+  g_autoptr (GRegex) timestamp = g_regex_new ("^([0-9]{1,2}):([0-5][0-9]):([0-5][0-9])[.]([0-9]{2})$", 0, 0, NULL);
+  g_autoptr (GRegex) styles = g_regex_new ("[{][^}]*[}]", 0, 0, NULL);
+  guint count = 0;
+  for (gchar *line = strtok_r (data, "\r\n", &data); line; line = strtok_r (NULL, "\r\n", &data))
+    {
+      if (!g_str_has_prefix (line, "Dialogue:"))
+        continue;
+      if (strlen (line) > 32768)
+        return NULL;
+      g_auto (GStrv) fields = g_strsplit (line, ",", 10);
+      if (g_strv_length (fields) != 10)
+        return NULL;
+      g_string_append_printf (result, "%u\n", ++count);
+      for (guint i = 1; i <= 2; i++)
+        {
+          gchar *ts = g_strstrip (fields[i]);
+          if (!g_regex_match (timestamp, ts, 0, NULL))
+            return NULL;
+          *strchr (ts, '.') = ',';
+          g_string_append_printf (result, "%s%s0%s", ts[1] == ':' ? "0" : "", ts,
+                                  i == 1 ? " --> " : "\n");
+        }
+      g_autofree gchar *plain = g_regex_replace_literal (styles, fields[9], -1, 0, "", 0, NULL);
+      if (!plain)
+        return NULL;
+      for (gchar *c = plain; *c; c++)
+        {
+          if (*c == '\\' && (c[1] == 'N' || c[1] == 'n'))
+            {
+              g_string_append_c (result, '\n');
+              c++;
+            }
+          else
+            g_string_append_c (result, *c);
+        }
+      g_string_append (result, "\n\n");
+      if (result->len > SUBTITLE_LIMIT)
+        return NULL;
+    }
+  return count ? g_string_free (g_steal_pointer (&result), FALSE) : NULL;
+}
+
+static gchar *
+read_subtitles (NdFileStream *self)
+{
+  struct stat st;
+  int fd = open (self->external, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+  if (fd < 0)
+    return NULL;
+  if (fstat (fd, &st) < 0 || !S_ISREG (st.st_mode) || st.st_size <= 0 || st.st_size > SUBTITLE_LIMIT)
+    {
+      close (fd);
+      return NULL;
+    }
+  g_autofree gchar *data = g_malloc (st.st_size + 1);
+  gsize length = 0;
+  while (length < (gsize) st.st_size && !g_atomic_int_get (&self->stopped))
+    {
+      ssize_t n = read (fd, data + length, MIN (st.st_size - length, 65536));
+      if (n <= 0)
+        break;
+      length += n;
+    }
+  close (fd);
+  if (length != (gsize) st.st_size || !g_utf8_validate (data, length, NULL))
+    return NULL;
+  data[length] = 0;
+  const gchar *ext = strrchr (self->external, '.');
+  if (!g_ascii_strcasecmp (ext, ".ass") || !g_ascii_strcasecmp (ext, ".ssa"))
+    return dialogue_srt (data);
+  return strstr (data, "-->") ? g_steal_pointer (&data) : NULL;
+}
+
+static gboolean
+add_subtitles (NdFileStream *self, GstElement *pipeline)
+{
+  self->overlay = gst_element_factory_make ("subtitleoverlay", NULL);
+  if (!self->overlay)
+    return FALSE;
+  gst_bin_add (GST_BIN (pipeline), self->overlay);
+  g_object_set (self->overlay, "subtitle-ts-offset", (gint64) self->offset_ms * G_GINT64_CONSTANT (1000000), NULL);
+  if (!gst_element_link (self->overlay, self->tracks[VIDEO].branch))
+    return FALSE;
+  if (!self->external)
+    return TRUE;
+
+  g_autofree gchar *data = read_subtitles (self);
+  if (!data)
+    return FALSE;
+  GstElement *src = gst_element_factory_make ("appsrc", NULL);
+  if (!src)
+    return FALSE;
+  gst_bin_add (GST_BIN (pipeline), src);
+  GstElement *parser = gst_element_factory_make ("subparse", NULL);
+  if (!parser)
+    return FALSE;
+  gst_bin_add (GST_BIN (pipeline), parser);
+  if (!gst_element_link (src, parser) ||
+      !gst_element_link_pads (parser, "src", self->overlay, "subtitle_sink"))
+    return FALSE;
+  const gchar *ext = strrchr (self->external, '.');
+  g_autoptr (GstCaps) caps = gst_caps_new_empty_simple (!g_ascii_strcasecmp (ext, ".vtt") ?
+                                                        "application/x-subtitle-vtt" : "application/x-subtitle");
+  gst_app_src_set_caps (GST_APP_SRC (src), caps);
+  gsize length = strlen (data);
+  GstBuffer *buffer = gst_buffer_new_wrapped (g_steal_pointer (&data), length);
+  return gst_app_src_push_buffer (GST_APP_SRC (src), buffer) == GST_FLOW_OK &&
+         gst_app_src_end_of_stream (GST_APP_SRC (src)) == GST_FLOW_OK;
+}
+
+gboolean
+nd_file_stream_set_subtitle (NdFileStream *self, guint track, GFile *external, gint offset_ms)
+{
+  if (g_atomic_int_get (&self->started) || g_atomic_int_get (&self->stopped) ||
+      offset_ms < -600000 || offset_ms > 600000 || (track && external) ||
+      track > nd_file_info_subtitle_count (self->info) ||
+      ((track || external) && (!track_id (self, VIDEO) || nd_file_info_is_image (self->info))))
+    return FALSE;
+  g_autofree gchar *path = NULL;
+  if (external)
+    {
+      if (!g_file_is_native (external))
+        return FALSE;
+      path = g_file_get_path (external);
+      const gchar *ext = path ? strrchr (path, '.') : NULL;
+      if (!ext || !g_utf8_validate (path, -1, NULL) ||
+          (g_ascii_strcasecmp (ext, ".srt") && g_ascii_strcasecmp (ext, ".vtt") &&
+           g_ascii_strcasecmp (ext, ".ass") && g_ascii_strcasecmp (ext, ".ssa")))
+        return FALSE;
+    }
+  g_free (self->external);
+  self->external = g_steal_pointer (&path);
+  self->subtitle_id = nd_file_info_subtitle_id (self->info, track);
+  self->offset_ms = offset_ms;
+  return TRUE;
+}
+
 static gint
 select_stream (GstElement *decoder, GstStreamCollection *collection,
                GstStream *stream, NdFileStream *self)
 {
   const char *id = gst_stream_get_stream_id (stream);
-  return id && (g_strcmp0 (id, track_id (self, VIDEO)) == 0 ||
+  return id && (g_strcmp0 (id, self->subtitle_id) == 0 ||
+                g_strcmp0 (id, track_id (self, VIDEO)) == 0 ||
                 g_strcmp0 (id, track_id (self, AUDIO)) == 0);
 }
 
@@ -52,6 +207,15 @@ pad_added (GstElement *decoder, GstPad *pad, NdFileStream *self)
     caps = gst_pad_query_caps (pad, NULL);
   if (!id || !caps || gst_caps_is_empty (caps) || gst_caps_is_any (caps))
     return;
+  if (self->overlay && (g_strcmp0 (id, self->subtitle_id) == 0 ||
+                        g_strcmp0 (id, track_id (self, VIDEO)) == 0))
+    {
+      const gchar *name = g_strcmp0 (id, self->subtitle_id) == 0 ? "subtitle_sink" : "video_sink";
+      g_autoptr (GstPad) target = gst_element_get_static_pad (self->overlay, name);
+      if (!target || gst_pad_link (pad, target) != GST_PAD_LINK_OK)
+        GST_ELEMENT_ERROR (decoder, STREAM, FAILED, ("Subtitle link failed"), (NULL));
+      return;
+    }
   for (guint i = 0; i < N_TRACKS; i++)
     {
       Track *t = &self->tracks[i];
@@ -101,6 +265,8 @@ build (NdFileStream *self, GstElement *pipeline)
       if (!t->sink)
         return FALSE;
     }
+  if ((self->subtitle_id || self->external) && !add_subtitles (self, pipeline))
+    return FALSE;
   g_signal_connect (decoder, "select-stream", G_CALLBACK (select_stream), self);
   g_signal_connect (decoder, "pad-added", G_CALLBACK (pad_added), self);
   return TRUE;
@@ -310,6 +476,7 @@ nd_file_stream_finalize (GObject *object)
     gst_clear_object (&self->tracks[i].src);
   g_clear_object (&self->info);
   g_free (self->audio_id);
+  g_free (self->external);
   g_main_context_unref (self->context);
   G_OBJECT_CLASS (nd_file_stream_parent_class)->finalize (object);
 }

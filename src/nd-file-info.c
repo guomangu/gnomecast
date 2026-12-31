@@ -9,6 +9,8 @@ struct _NdFileInfo
   const gchar *audio_id;
   GPtrArray *audio_ids;
   GPtrArray *languages;
+  GPtrArray *subtitle_ids;
+  GPtrArray *subtitle_languages;
   gchar *video_id;
   gboolean image;
 };
@@ -23,6 +25,8 @@ nd_file_info_finalize (GObject *object)
   g_free (self->uri);
   g_ptr_array_unref (self->audio_ids);
   g_ptr_array_unref (self->languages);
+  g_ptr_array_unref (self->subtitle_ids);
+  g_ptr_array_unref (self->subtitle_languages);
   g_free (self->video_id);
   G_OBJECT_CLASS (nd_file_info_parent_class)->finalize (object);
 }
@@ -38,6 +42,8 @@ nd_file_info_init (NdFileInfo *self)
 {
   self->audio_ids = g_ptr_array_new_with_free_func (g_free);
   self->languages = g_ptr_array_new_with_free_func (g_free);
+  self->subtitle_ids = g_ptr_array_new_with_free_func (g_free);
+  self->subtitle_languages = g_ptr_array_new_with_free_func (g_free);
 }
 
 const char *
@@ -87,6 +93,26 @@ nd_file_info_select_audio (NdFileInfo *self, guint track)
   return TRUE;
 }
 
+guint
+nd_file_info_subtitle_count (NdFileInfo *self)
+{
+  return self->subtitle_ids->len;
+}
+
+const gchar *
+nd_file_info_subtitle_language (NdFileInfo *self, guint track)
+{
+  return track && track <= self->subtitle_languages->len ?
+         g_ptr_array_index (self->subtitle_languages, track - 1) : NULL;
+}
+
+const gchar *
+nd_file_info_subtitle_id (NdFileInfo *self, guint track)
+{
+  return track && track <= self->subtitle_ids->len ?
+         g_ptr_array_index (self->subtitle_ids, track - 1) : NULL;
+}
+
 static gint
 stream_order (gconstpointer a, gconstpointer b)
 {
@@ -112,6 +138,13 @@ select_streams (NdFileInfo *self, GstDiscovererInfo *info)
           const gchar *lang = gst_discoverer_audio_info_get_language (GST_DISCOVERER_AUDIO_INFO (stream));
           g_ptr_array_add (self->audio_ids, g_strdup (id));
           g_ptr_array_add (self->languages, lang && *lang && g_utf8_validate (lang, -1, NULL) ?
+                           g_strdup (lang) : NULL);
+        }
+      if (GST_IS_DISCOVERER_SUBTITLE_INFO (stream) && self->subtitle_ids->len < 64)
+        {
+          const gchar *lang = gst_discoverer_subtitle_info_get_language (GST_DISCOVERER_SUBTITLE_INFO (stream));
+          g_ptr_array_add (self->subtitle_ids, g_strdup (id));
+          g_ptr_array_add (self->subtitle_languages, lang && *lang && g_utf8_validate (lang, -1, NULL) ?
                            g_strdup (lang) : NULL);
         }
       if (GST_IS_DISCOVERER_VIDEO_INFO (stream) && (!self->video_id || self->image))
