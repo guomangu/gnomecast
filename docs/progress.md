@@ -137,3 +137,7 @@ La preview7 fc44 est installée au moment du retour. L’utilisateur confirme un
 ## Connexion et délais après le retour sur Fire TV
 
 48549fa, Fedora 45 avec démon, 19/19 avec moteur et 18/18 sans, Go -race. La lecture firewalld est asynchrone, annulable, sans écriture ni configuration automatique. Le délai est porté à 25 s. Six cas sur bus privé et une réponse tardive ne pouvant activer la tentative suivante sont testés. Délais de connexion de 15 s en LAN et 45 s en Wi-Fi Direct, hors sélection et saisie du code. Deux expirations Xvfb sans reprise automatique. En environnement isolé, vérification du serveur HTTP et de FFmpeg à la lecture, en absence de GET, après EOF et après terminaison forcée du moteur. Le Fire TV reste à réessayer sur matériel.
+
+## Cadrage et reprise
+
+Préversion 9, code f1006da. Le dialogue de fenêtre a été testé sous Xvfb pour les deux cadrages et l’annulation. Meson Fedora 45 avec démon, 19/19 avec Go et 18/18 sans Go. Tests Go avec détection des courses. En complément du recadrage 16/9, le moteur Go exploite VideoCrop de [Mutter 50.7](https://raw.githubusercontent.com/GNOME/mutter/50.7/src/backends/meta-screen-cast-window-stream-src.c) consulté le 31 décembre 2026. Les images signalées vides sont ignorées. La pause de trois secondes du générateur synthétique conserve une image puis le mouvement reprend. Si le compositeur envoie des pixels noirs valides, ceux-ci sont retransmis. Le changement réel de bureau reste à tester.
