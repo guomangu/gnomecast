@@ -143,7 +143,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		if err = c.ConnectContext(setup); err != nil {
 			return err
 		}
-		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{MediaURL: mediaURL, ContentType: mime, Live: r.Source.Kind == "desktop"}); err != nil {
+		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{SubtitleURL: r.SubtitleURL, MediaURL: mediaURL, ContentType: mime, Live: r.Source.Kind == "desktop"}); err != nil {
 			return err
 		}
 		shutdown := sync.OnceFunc(func() { c.StopAndClose(time.Second) })

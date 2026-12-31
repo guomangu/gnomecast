@@ -97,7 +97,7 @@ func readSubtitle(path string) ([]byte, error) {
 
 // Force the external demuxer and pipe protocol. Only the bounded ASS output
 // reaches libass, whose filename is independent of both input paths.
-func (sub subtitleSpec) renderInput(ctx context.Context, media *os.File, dir string) (*os.File, error) {
+func (sub subtitleSpec) extract(ctx context.Context, media *os.File, format string) ([]byte, error) {
 	probe, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	flags := []string{"-nostdin", "-v", "error", "-xerror"}
@@ -114,7 +114,7 @@ func (sub subtitleSpec) renderInput(ctx context.Context, media *os.File, dir str
 		index = sub.Track - 1
 		flags = append(flags, "-protocol_whitelist", "file", "-format_whitelist", localFormats, "-i", "/proc/self/fd/3")
 	}
-	flags = append(flags, "-map", "0:s:"+strconv.Itoa(index), "-map_metadata", "-1", "-abort_on", "empty_output_stream", "-c:s", "ass", "-f", "ass", "pipe:1")
+	flags = append(flags, "-map", "0:s:"+strconv.Itoa(index), "-map_metadata", "-1", "-abort_on", "empty_output_stream", "-c:s", format, "-f", format, "pipe:1")
 	cmd := exec.CommandContext(probe, "ffmpeg", flags...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
@@ -123,14 +123,21 @@ func (sub subtitleSpec) renderInput(ctx context.Context, media *os.File, dir str
 	}
 	out := &mediaOutput{limit: maxSubtitle}
 	cmd.Stdout = out
-	if runMediaTool(probe, cmd) != nil || !utf8.Valid(out.buf.Bytes()) || !bytes.Contains(out.buf.Bytes(), []byte("\nDialogue:")) {
+	if runMediaTool(probe, cmd) != nil || !utf8.Valid(out.buf.Bytes()) {
+		return nil, errSubtitle
+	}
+	return out.buf.Bytes(), nil
+}
+func (sub subtitleSpec) renderInput(ctx context.Context, media *os.File, dir string) (*os.File, error) {
+	data, err := sub.extract(ctx, media, "ass")
+	if err != nil || !bytes.Contains(data, []byte("\nDialogue:")) {
 		return nil, errSubtitle
 	}
 	file, err := os.CreateTemp(dir, "subtitle-")
 	if err != nil {
 		return nil, errSubtitle
 	}
-	if _, err = file.Write(out.buf.Bytes()); err != nil {
+	if _, err = file.Write(data); err != nil {
 		file.Close()
 		return nil, errSubtitle
 	}
