@@ -134,7 +134,10 @@ func (v *legacyVideo) status(ctx context.Context) (string, string, error) {
 	if hasPos {
 		v.previous = pos
 	}
-	if v.started && (len(fields) == 0 || (fields["duration"] > 0 && pos >= fields["duration"] && rate == 0)) {
+	if v.started && len(fields) == 0 {
+		return "", "", errUnconfirmedEnd
+	}
+	if v.started && fields["duration"] > 0 && pos >= fields["duration"] && rate == 0 {
 		return "IDLE", "FINISHED", nil
 	}
 	if rate > 0 || (!hasRate && advancing) {
