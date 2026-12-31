@@ -786,7 +786,7 @@ update_p2p_deadline (NdWindow *self, NdSink *sink, NdSinkState state, guint64 ge
 #ifdef ND_TEST_CONNECT_MS
   guint delay = ND_TEST_CONNECT_MS;
 #else
-  guint delay = stage == P2P_ASSOCIATION ? 75000 : stage == P2P_IP ? 45000 : 15000;
+  guint delay = stage == P2P_ASSOCIATION ? 75000 : stage == P2P_IP ? 60000 : 15000;
 #endif
   self->p2p_expires = g_get_monotonic_time () + (gint64) delay * 1000;
   self->transport_timeout = g_timeout_add_full (G_PRIORITY_DEFAULT, delay, transport_timed_out,
