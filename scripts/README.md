@@ -46,7 +46,7 @@ de chaîne. Récréer le module si les sources changent. Meson installe
 
 `scripts/check-rtsp.sh HEAD` exécute la mire GTK sous Xvfb dans l’image media isolée, sélectionne la ligne de test à 360×480 puis reçoit le flux UDP par RTSP pendant neuf secondes. Adapter les coordonnées si la disposition change. FFmpeg et ffprobe sur l’hôte contrôlent le TS temporaire supprimé à la sortie. Ce récepteur local utilise la branche RTSP standard de WfdClient, sans négociation Miracast.
 
-`scripts/check-queue-ui.sh` compile le dialogue sous Fedora, génère un MP4 bilingue de test et vérifie sous Xvfb le verrouillage du média actif, le choix de la piste audio 2 pour un élément futur, son déplacement et sa suppression.
+`scripts/check-queue-ui.sh` compile le dialogue sous Fedora, génère un MKV bilingue de test avec du texte français et arabe et vérifie sous Xvfb le verrouillage du média actif, le choix de la piste audio 2 pour un élément futur, son déplacement et sa suppression. Le même scénario contrôle l’annulation, le consentement à l’incrustation, le décalage et la désactivation des sous-titres sans perdre le choix audio.
 
 `scripts/check-file-ui.sh /chemin/build/src/gnome-network-displays` lance le binaire construit pour le préfixe /usr/local sous Xvfb, sans réseau. Il vérifie dans une fenêtre de 480 × 680 l’ajout d’un dossier, la sélection audio du second fichier et sa transmission par IPC à la seule lecture correspondante, la demande de code simulée, le rejet d’une notification périmée, l’arrêt explicite, la relance, le passage au second fichier puis l’oubli. Le test clique à des coordonnées fixes et contrôle la suite des commandes envoyées à la doublure. Il n’utilise ni récepteur ni média personnel.
 

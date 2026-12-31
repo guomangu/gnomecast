@@ -91,6 +91,10 @@ test_pixels (void)
   } cases[] = {
     { NULL, NULL, 0, "11011" },
     { NULL, NULL, 500, "01101" },
+    /* The first cue starts before zero. Keep only the visible tail.
+     * At -2100 ms the entire first cue must disappear. */
+    { NULL, NULL, -900, "10110" },
+    { "légendes.srt", NULL, -2100, "11000" },
     { "légendes.srt", NULL, 500, "01101" },
     { "été.vtt", "WEBVTT\n\n00:00:00.500 --> 00:00:02.000\nÉcran été\n\n"
                  "00:00:02.500 --> 00:00:03.750\nاختبار العرض\n\n", 0, "11011" },
