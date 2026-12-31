@@ -16,7 +16,7 @@ if [[ -n ${2:-} ]]; then
   echo "Using supplied binary $app (revision not checked)"
 fi
 podman run --rm -i --network none --security-opt label=disable \
-  -e GND_RTSP_RESUME="${GND_RTSP_RESUME:-0}" "${mounts[@]}" -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src \
+  -e GND_WFD_PROFILE="${GND_WFD_PROFILE:-}" -e GND_RTSP_RESUME="${GND_RTSP_RESUME:-0}" "${mounts[@]}" -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src \
   "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'INNER'
 set -o pipefail
 if [[ -x /test-app ]]; then
@@ -45,7 +45,11 @@ dbus-run-session -- bash -ec '
     sleep .1
   done
   ss -H -ltn "sport = :7236" | grep -q . || { echo "No RTSP listener" >&2; exit 1; }
-  timeout -k 2 25 python3 tests/rtsp-start.py
+  if [[ -n "$GND_WFD_PROFILE" ]]; then
+    timeout -k 2 25 python3 tests/wfd-receiver.py
+  else
+    timeout -k 2 25 python3 tests/rtsp-start.py
+  fi
   kill -0 "$app"
   sleep 1
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n "s/^WIDTH=//p")
@@ -54,12 +58,17 @@ dbus-run-session -- bash -ec '
   wait "$app"
 '
 INNER
+if [[ ${GND_WFD_PROFILE:-} == reject ]]; then exit 0; fi
 # The timer can cut the final UDP packet mid-frame. Require at least six
 # seconds of both streams, and strictly decode the first five seconds.
-ffprobe -v error -count_packets -show_entries stream=codec_type,codec_name,width,height,duration,nb_read_packets -of json "$tmp/out/pattern.ts" |
+ffprobe -v error -count_packets -show_entries stream=codec_type,codec_name,profile,width,height,duration,nb_read_packets -of json "$tmp/out/pattern.ts" |
 python3 -c '
-import json,sys
+import json,sys,os
 streams={s["codec_type"]:s for s in json.load(sys.stdin)["streams"]}
+if wanted := os.getenv("GND_WFD_PROFILE"):
+    video=streams["video"]
+    assert (video["width"],video["height"]) == (1280,720), video
+    assert video["profile"].lower().endswith(wanted), video
 for kind, codec in [("audio","aac"),("video","h264")]:
     stream=streams[kind]
     print(stream)
