@@ -24,7 +24,8 @@ for line in sys.stdin:
         emit(event="device_added", route=dict(device="synthetic", name="Salon",
              interface="test0", protocol="airplay", audio_only=False, location="192.0.2.1:7000"))
     elif op == "start":
-        assert request["progress"] is True
+        assert request["progress"] is True and request["mixer"] is True
+        assert "volume" not in request and "mute" not in request
         starts += 1
         expected = "b" if starts == 3 else "a"
         source = dict(kind="file", path=f"/tmp/queue/{expected}.mp4")
@@ -43,15 +44,25 @@ for line in sys.stdin:
         assert request["pin"] == "1234"
         paired = True
         emit(event="state", state="playing", seq=3, **session)
-        emit(event="progress", seq=4, state="playing", position_ms=1234,
+        emit(event="mixer", seq=4, state="playing", volume=-1, mute=False,
+             can_volume=False, can_mute=False, **session)
+        emit(event="progress", seq=5, state="playing", position_ms=1234,
              duration_ms=90000, seekable=False, **session)
-    elif op in ("pause", "resume", "seek"):
-        assert op == ("pause", "pause", "seek", "seek", "resume", "seek")[control]
+    elif op in ("pause", "resume", "seek", "volume", "mute"):
+        assert op == ("pause", "pause", "seek", "seek", "resume", "volume", "volume", "mute", "seek")[control]
+        if op != "volume":
+            assert "volume" not in request
+        if op != "mute":
+            assert "mute" not in request
+        if op == "volume":
+            assert request["volume"] == (0.55 if control == 5 else 0.68)
+        if op == "mute":
+            assert request["mute"] is True
         if op == "seek":
-            assert request["position_ms"] == {2: 22345, 3: 62345, 5: 89999}[control]
+            assert request["position_ms"] == {2: 22345, 3: 62345, 8: 89999}[control]
         assert all(request[k] == v for k, v in session.items())
         Path(f"/tmp/accepted-{control}").touch()
-        if control == 5:
+        if control == 8:
             # Leave the last seek unconfirmed until the priority stop.
             continue
         deadline = time.monotonic() + 4
@@ -59,22 +70,28 @@ for line in sys.stdin:
             if time.monotonic() >= deadline:
                 sys.exit("Missing pending command feedback")
             time.sleep(0.02)
-        if control in (0, 2):
-            emit(event="control_failed", seq=5 if control == 0 else 8, **session)
+        if control in (0, 2, 5):
+            emit(event="control_failed", seq={0: 6, 2: 10, 5: 13}[control], **session)
         elif control == 1:
-            emit(event="state", state="paused", seq=6, **session)
-            emit(event="progress", seq=7, state="paused", position_ms=1234,
+            emit(event="state", state="paused", seq=7, **session)
+            emit(event="mixer", seq=8, state="paused", volume=0.37, mute=False,
+                 can_volume=True, can_mute=True, **session)
+            emit(event="progress", seq=9, state="paused", position_ms=1234,
                  duration_ms=90000, seekable=True, **session)
         elif control == 3:
-            emit(event="seeked", seq=9, state="paused", position_ms=62345,
+            emit(event="seeked", seq=11, state="paused", position_ms=62345,
                  duration_ms=90000, seekable=True, **session)
+        elif control == 4:
+            emit(event="state", state="playing", seq=12, **session)
         else:
-            emit(event="state", state="playing", seq=10, **session)
+            emit(event="mixer_changed", seq=control + 8, state="playing",
+                 volume=0.68, mute=control == 7, can_volume=control != 7,
+                 can_mute=True, **session)
         control += 1
     elif op == "stop":
-        assert control == 5 and all(request[k] == v for k, v in session.items())
-        emit(event="seeked", seq=11, state="playing", position_ms=89999,
+        assert control == 8 and all(request[k] == v for k, v in session.items())
+        emit(event="seeked", seq=16, state="playing", position_ms=89999,
              duration_ms=90000, seekable=True, **session)
-        emit(event="ended", seq=12, completed=True, **session)
+        emit(event="ended", seq=17, completed=True, **session)
     elif op == "forget":
         paired = False
