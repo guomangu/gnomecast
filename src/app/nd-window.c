@@ -1255,9 +1255,9 @@ discovery_message (NdGoClient *client, const gchar *json, NdWindow *self)
     record_probe (self, obj);
   else if (g_str_equal (probe_field (obj, "reply"), "2"))
     {
-      if (json_object_get_boolean_member (obj, "ok"))
-        update_discovery_status (self);
-      else
+      /* A successful reply acknowledges the request. Only probe events
+       * establish whether network discovery is actually working. */
+      if (!json_object_get_boolean_member (obj, "ok"))
         {
           gtk_label_set_text (self->discovery_status, _("Go2TV discovery unavailable on this interface."));
           gtk_widget_set_visible (GTK_WIDGET (self->network_diagnostics), TRUE);
