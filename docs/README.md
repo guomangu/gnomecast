@@ -1,5 +1,6 @@
 # Documentation de Gnomecast
 
+- [Manuel français](manuel.md) explique le partage de fenêtre, les contrôles et les diagnostics.
 - [Architecture](architecture.md) décrit les processus, les sources et le cycle des sessions.
 - [Sources amont](upstream.md) fixe les références utilisées lors du portage.
 - [Contrat JSONL](../protocol/v1/README.md) décrit les échanges privés avec le moteur Go.

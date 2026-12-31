@@ -1,0 +1,42 @@
+# Diffuser avec Gnomecast
+
+Ce guide concerne la préversion 8 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
+
+## Partager une application, un écran ou le bureau
+
+1. Préparez le téléviseur. Pour un premier essai, ouvrez une fenêtre contenant uniquement une mire ou un contenu que vous voulez partager.
+2. Dans **Gnomecast**, choisissez **Bureau**. Laissez **Toutes les interfaces**, effacez le champ de recherche et actualisez la liste. Repérez le nom et le protocole.
+3. Choisissez le récepteur. Lorsque GNOME demande quoi partager, sélectionnez **une fenêtre** pour montrer uniquement cette fenêtre, ou **un écran** pour inclure les changements de fenêtre sur cet écran. Le portail détermine les choix disponibles. Une fenêtre ne couvre pas automatiquement toutes celles de l’application.
+4. Confirmez dans GNOME. Vérifiez sur le téléviseur l’image, le mouvement et le son. Le partage d’une fenêtre ne limite pas le son à cette application. Le son système peut inclure d’autres programmes. Fermez les sources sonores privées.
+5. Pour terminer, utilisez la commande d’arrêt dans Gnomecast ou révoquez le partage depuis GNOME. Vérifiez que l’indicateur de partage disparaît.
+
+Après un refus, choisissez à nouveau le récepteur si vous souhaitez partager. Pendant une connexion, **Annuler** met fin à la tentative. Une cible audio seule ne peut pas recevoir le bureau.
+
+## Essayer les récepteurs
+
+**Fire TV Stick.** Si la clé propose la duplication d’écran, ouvrez ce mode et restez sur l’écran d’attente. Cherchez la ligne **Miracast · P2P**. Gardez le Wi-Fi activé sur le PC même si la connexion Internet passe par Ethernet. Ce parcours emploie Wi-Fi Direct. Les réglages multicast du réseau local ne suffisent pas à le tester.
+
+**Freebox Révolution.** Allumez le Player et vérifiez les fonctions de réception activées. Cherchez une cible vidéo DLNA ou AirPlay. Une Freebox proposant un partage de fichiers ou une sortie audio seule ne démontre pas la réception vidéo. Si un fichier court fonctionne et que le bureau reste noir, le lecteur peut refuser le direct MPEG-TS ou HLS. Relevez la dernière étape affichée avant de changer de protocole.
+
+**Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 8 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.
+
+**AirPlay.** Entrez dans Gnomecast le code à quatre chiffres affiché sur le récepteur si demandé. Utilisez la commande d’oubli des appairages quand la lecture est arrêtée. Les données d’appairage restent en mémoire et peuvent être redemandées à la session suivante.
+
+## Lire un fichier sans montrer le bureau
+
+Cliquez sur le bouton de sélection de fichier, ouvrez une courte vidéo MP4 H.264/AAC locale et choisissez le lecteur. GNOME ne doit pas demander le partage d’écran. Changez de fenêtre sur le PC pour vérifier que seule la vidéo est visible. Pour Miracast, vous pouvez aussi régler la durée des photos, mettre en pause puis reprendre. Avec un fichier audio seul, l’image Miracast reste noire. Cast et AirPlay peuvent nécessiter une copie convertie temporaire et de l’espace libre. Pour revenir à une capture du bureau, sélectionnez explicitement **Bureau**.
+
+## Interpréter les diagnostics
+
+| Symptôme | Vérification utile |
+|---|---|
+| Aucun appareil | Vérifiez le filtre, l’interface, le mode de réception et l’isolation éventuelle du Wi-Fi invité. |
+| Recherche bloquée ou partielle | Ouvrez **Diagnostic réseau**. Relevez l’interface, la sonde et le code. EPERM et EACCES indiquent un refus local. Ils n’identifient pas le logiciel responsable. |
+| Le portail Wayland n’apparaît pas | Vérifiez que vous êtes en mode Bureau, que la cible prend la vidéo et que la session GNOME dispose du portail et de PipeWire. |
+| Attente de la requête du lecteur | La commande est partie. Vérifiez que le lecteur peut joindre l’adresse de la carte choisie et le port de session affiché. |
+| Données envoyées, écran noir | Relevez le protocole et le moteur. Vérifiez si le lecteur accepte ce format en direct. L’envoi ne prouve pas le décodage. |
+| Vidéo sans son | Vérifiez la sortie audio système active, le volume du récepteur et les éventuels codecs manquants. |
+
+Pour OpenSnitch, vérifiez les destinations **UDP sortantes** du moteur `/usr/libexec/gnomecast/gnd-go2tv` sur le réseau de confiance. mDNS utilise `224.0.0.251:5353` et SSDP utilise `239.255.255.250:1900`. Avahi utilise aussi mDNS. Les connexions de contrôle et le retour du lecteur vers le port multimédia sont distincts. Ne désactivez pas le pare-feu ou le VPN. Le diagnostic ne change aucune règle. Les flux locaux peuvent circuler en clair.
+
+Pour signaler un échec, indiquez la version du RPM, le modèle du récepteur, le moteur, le protocole, la source choisie et la dernière étape observée. Ne communiquez ni code d’appairage, ni URL de média, ni fichier personnel.

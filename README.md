@@ -2,6 +2,8 @@
 
 Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) communique avec le [moteur Go](engine/README.md) selon le [contrat privé](protocol/README.md).
 
+[Guide utilisateur en français](docs/manuel.md) · [Architecture](docs/architecture.md)
+
 ## Si la Freebox ou le Fire TV Stick n’apparaît pas
 
 Dans les versions postérieures à preview5, choisir **Bureau**, sélectionner la carte Wi-Fi ou toutes les interfaces, puis actualiser. Activer la duplication d’écran sur un Fire TV compatible et laisser cet écran ouvert pendant la recherche. Miracast utilise Wi-Fi Direct. Un blocage des sondes de réseau local ne suffit donc pas à expliquer l’absence du Fire TV.
