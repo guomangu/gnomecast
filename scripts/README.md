@@ -67,3 +67,5 @@ Le scénario GTK de bureau attend chaque phase du diagnostic AirPlay simulé à 
 Sur le moteur DLNA simulé, le second argument de `scripts/check-pipewire.sh` peut être `no-get`, `eof` ou `kill`. Vérifier la fermeture du port et la disparition du processus FFmpeg après absence de requête, fermeture du canal de commande ou arrêt brutal du moteur.
 
 Pour tester deux expirations successives sous Xvfb, créer un build dédié avec `meson setup build-timeout -Dbuild_daemon=false -Dc_args=-DND_TEST_CONNECT_MS=1200`, compiler puis exécuter `scripts/check-connect-timeout.sh build-timeout/src/gnome-network-displays`. Ce binaire de test active le délai court sur la mire. Le script vérifie les sockets sur la boucle locale et l’absence de reconnexion spontanée. Ne pas distribuer ce build.
+
+Le mode `airplay1` de check-pipewire.sh utilise uniquement le récepteur HLS simulé dans la bulle réseau.

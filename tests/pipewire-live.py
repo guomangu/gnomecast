@@ -95,7 +95,9 @@ def run():
         proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
                         stdout=sp.PIPE, bufsize=0)
     case = runpy.run_path("/renderer.py")["DLNA"]()
-    device = case.renderer()
+    mode = os.environ.get("GND_TEST_END", "stop")
+    air = runpy.run_path("/airplay-loop.py") if mode == "airplay1" else None
+    device = air["receiver"](case) if air else case.renderer()
 
     def send(**fields):
         proc.stdin.write(json.dumps({"v": 1, **fields}).encode() + b"\n")
@@ -110,7 +112,9 @@ def run():
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
     send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True),
-         route=dict(protocol="dlna", device="uuid:test", interface="lo",
+         route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
+                    location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
+         if air else dict(protocol="dlna", device="uuid:test", interface="lo",
                     location=f"http://127.0.0.1:{device.server_port}/description.xml"))
     assert receive()["ok"]
     for _ in range(6):
@@ -120,13 +124,15 @@ def run():
     else:
         raise AssertionError("no live listener")
     method, url = device.actions.get(timeout=8)
-    assert method == "SetAVTransportURI"
-    assert device.actions.get(timeout=8)[0] == "Play"
+    if air:
+        assert method == "Play"
+    else:
+        assert method == "SetAVTransportURI"
+        assert device.actions.get(timeout=8)[0] == "Play"
     source = urlsplit(url)
     assert source.hostname == "127.0.0.1" and source.port == msg["port"]
-    mode = os.environ.get("GND_TEST_END", "stop")
-    assert encoders(), "no live FFmpeg process"
-    if mode != "stop":
+    if mode in ("kill", "no-get", "eof"):
+        assert encoders()
         if mode == "no-get":
             # Deliberately acknowledge playback without requesting the TS.
             assert select.select([proc.stdout], [], [], 24)[0], "missing HTTP timeout"
@@ -151,11 +157,15 @@ def run():
         case.doCleanups()
         print(f"PASS PipeWire → DLNA: {mode}, encoder exit and port closure")
         return
-    reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
-    reader.request("GET", source.path)
-    reply = reader.getresponse()
-    assert reply.status == 200
-    data = reply.read(188 * 600)
+    if air:
+        data = air["read_hls"](source)
+    else:
+        reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
+        reader.request("GET", source.path)
+        reply = reader.getresponse()
+        assert reply.status == 200
+        data = reply.read(188 * 600)
+    assert encoders()
     send(op="stop", id="3", **session)
     events = []
     for _ in range(12):
@@ -169,13 +179,14 @@ def run():
     assert device.actions.get(timeout=6)[0] == "Stop"
     proc.stdin.close()
     assert proc.wait(timeout=6) == 0
-    reader.close()
+    if not air:
+        reader.close()
     case.doCleanups()
     with socket.socket() as probe:
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
     verify(data)
-    print("PASS PipeWire → DLNA: moving 640x360 H.264, AAC 440 Hz, stop and port closure")
+    print(f"PASS PipeWire → {mode}: moving 640x360 H.264, AAC 440 Hz, stop and port closure")
 
 
 if __name__ == "__main__":
