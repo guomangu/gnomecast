@@ -193,7 +193,7 @@ cc_json_helper_get_message_type (Cast__Channel__CastMessage *message,
       else
         {
           g_warning ("CcJsonHelper: Error parsing received message JSON: no type or responseType keys");
-          cc_json_helper_dump_message (message, TRUE);
+          json_reader_end_member (reader);
           return -1;
         }
     }
@@ -204,36 +204,4 @@ cc_json_helper_get_message_type (Cast__Channel__CastMessage *message,
       return i;
 
   return CC_REC_MSG_TYPE_UNKNOWN;
-}
-
-/* borked var reduces extra computation */
-void
-cc_json_helper_dump_message (Cast__Channel__CastMessage *message, gboolean borked)
-{
-  JsonParser *parser = json_parser_new ();
-  JsonNode *payload_utf8_node;
-  gchar *output;
-
-  if (borked || !json_parser_load_from_data (parser, message->payload_utf8, -1, NULL))
-    {
-      output = cc_json_helper_build_string (
-        "source_id", CC_JSON_TYPE_STRING, message->source_id,
-        "destination_id", CC_JSON_TYPE_STRING, message->destination_id,
-        "namespace", CC_JSON_TYPE_STRING, message->namespace_,
-        "payload_utf8", CC_JSON_TYPE_STRING, g_strdup (message->payload_utf8),
-        NULL);
-    }
-  else
-    {
-      payload_utf8_node = json_parser_get_root (parser);
-
-      output = cc_json_helper_build_string (
-        "source_id", CC_JSON_TYPE_STRING, message->source_id,
-        "destination_id", CC_JSON_TYPE_STRING, message->destination_id,
-        "namespace", CC_JSON_TYPE_STRING, message->namespace_,
-        "payload_utf8", CC_JSON_TYPE_OBJECT, payload_utf8_node,
-        NULL);
-    }
-
-  g_debug ("%s", output);
 }

@@ -51,7 +51,5 @@ gchar * cc_json_helper_build_string (/* gboolean pretty_print, */ gchar *first_k
 gchar * cc_json_helper_node_to_string (JsonNode *node);
 CcReceivedMessageTypeEnum cc_json_helper_get_message_type (Cast__Channel__CastMessage *message,
                                                            JsonReader                 *json_reader);
-void cc_json_helper_dump_message (Cast__Channel__CastMessage *message,
-                                  gboolean                    borked);
 
 G_END_DECLS

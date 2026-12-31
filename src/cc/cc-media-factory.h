@@ -143,6 +143,6 @@ gboolean cc_media_factory_set_pipeline_state (CcMediaFactory *self,
 gboolean cc_media_factory_create_pipeline (CcMediaFactory *self);
 /* TODO: do this in the renegotiation step or if there are plans for on-the-fly changes (unlikely) */
 /* void cc_configure_media_element (GstBin *bin, CcParams *params); */
-void cc_media_factory_finalize (GObject *object);
+void cc_media_factory_clear_pipeline (CcMediaFactory *self);
 
 G_END_DECLS
