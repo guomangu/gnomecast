@@ -9,8 +9,9 @@ mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/gnomecast"
-git archive HEAD | tar -x -C "$tmp/gnomecast"
-git rev-parse HEAD >"$tmp/gnomecast/REVISION"
+revision=$(git rev-parse HEAD)
+git archive "$revision" | tar -x -C "$tmp/gnomecast"
+printf "%s\n" "$revision" >"$tmp/gnomecast/REVISION"
 cd "$tmp/gnomecast"
 export GOTOOLCHAIN=local GOPROXY=off GOWORK=off
 export CGO_CFLAGS_ALLOW='^-fno-strict-overflow$'
