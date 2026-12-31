@@ -192,6 +192,8 @@ pattern_source (GObject *factory, gpointer fill)
 {
   GstElement *source = gst_element_factory_make ("videotestsrc", NULL);
   g_assert_nonnull (source);
+  if (g_object_get_data (factory, "test-economy"))
+    g_object_set_data (G_OBJECT (source), "nd-economy", GINT_TO_POINTER (1));
   if (fill)
     g_object_set_data (G_OBJECT (source), "nd-fill", GINT_TO_POINTER (1));
   return g_object_ref_sink (source);
@@ -322,9 +324,12 @@ check_crop (GstBin *bin, gboolean fill)
 static void
 test_fill (void)
 {
-  for (int fill = 0; fill <= 1; fill++)
+  for (int profile = 0; profile < 4; profile++)
     {
+      gboolean fill = profile & 1;
+      gboolean economy = profile >= 2;
       g_autoptr(CcMediaFactory) factory = cc_media_factory_new ();
+      g_object_set_data (G_OBJECT (factory), "test-economy", GINT_TO_POINTER (economy));
       g_signal_connect (factory, "create-source", G_CALLBACK (pattern_source), GINT_TO_POINTER (fill));
       for (guint i = 0; i < G_N_ELEMENTS (cc_media_factory_profiles); i++)
         if (cc_media_factory_profiles[i].video_encoder == ELEMENT_VP8 &&
@@ -334,7 +339,7 @@ test_fill (void)
       g_autoptr(GstElement) video = gst_bin_get_by_name (GST_BIN (factory->pipeline), "cc-video-bin");
       g_assert_nonnull (video);
       check_crop (GST_BIN (video), fill);
-      check_framing (GST_BIN (video), "cc", fill);
+      check_framing_size (GST_BIN (video), "cc", fill, economy ? 1280 : 1920, economy ? 720 : 1080);
       cc_media_factory_clear_pipeline (factory);
     }
 }

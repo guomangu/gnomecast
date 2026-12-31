@@ -4,7 +4,7 @@
 /* Move the factory's actual geometry elements into an isolated pipeline.
  * The bridge changes size without restarting, just like a resized window. */
 static void
-check_framing (GstBin *bin, const gchar *prefix, gboolean fill)
+check_framing_size (GstBin *bin, const gchar *prefix, gboolean fill, gint output_w, gint output_h)
 {
   g_autofree gchar *channel = g_uuid_string_random ();
   g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
@@ -56,21 +56,25 @@ check_framing (GstBin *bin, const gchar *prefix, gboolean fill)
           GstBuffer *frame = gst_sample_get_buffer (sample);
           GstMapInfo map;
           g_assert_true (gst_buffer_map (frame, &map, GST_MAP_READ));
-          g_assert_cmpuint (map.size, >=, 1920 * 1080 * 4);
-          gboolean current = map.data[(540 * 1920 + 960) * 4] == value;
+          g_assert_cmpuint (map.size, >=, output_w * output_h * 4);
+          gboolean current = map.data[(output_h / 2 * output_w + output_w / 2) * 4] == value;
           if (current)
             {
-              gint num, den;
+              gint num, den, actual_w, actual_h;
               GstStructure *s = gst_caps_get_structure (gst_sample_get_caps (sample), 0);
+              g_assert_true (gst_structure_get_int (s, "width", &actual_w));
+              g_assert_true (gst_structure_get_int (s, "height", &actual_h));
+              g_assert_cmpint (actual_w, ==, output_w);
+              g_assert_cmpint (actual_h, ==, output_h);
               g_assert_true (gst_structure_get_fraction (s, "pixel-aspect-ratio", &num, &den));
               g_assert_cmpint (num, ==, den);
               gint width = 0, height = 0;
-              for (gint x = 0; x < 1920; x++)
-                width += map.data[(540 * 1920 + x) * 4] > value / 2;
-              for (gint y = 0; y < 1080; y++)
-                height += map.data[(y * 1920 + 960) * 4] > value / 2;
-              g_assert_cmpint (ABS (width - (fill ? 1920 : MIN (1920, 1080 * w / h))), <=, 2);
-              g_assert_cmpint (ABS (height - (fill ? 1080 : MIN (1080, 1920 * h / w))), <=, 2);
+              for (gint x = 0; x < output_w; x++)
+                width += map.data[(output_h / 2 * output_w + x) * 4] > value / 2;
+              for (gint y = 0; y < output_h; y++)
+                height += map.data[(y * output_w + output_w / 2) * 4] > value / 2;
+              g_assert_cmpint (ABS (width - (fill ? output_w : MIN (output_w, output_h * w / h))), <=, 2);
+              g_assert_cmpint (ABS (height - (fill ? output_h : MIN (output_h, output_w * h / w))), <=, 2);
             }
           gst_buffer_unmap (frame, &map);
           if (current)
@@ -78,4 +82,10 @@ check_framing (GstBin *bin, const gchar *prefix, gboolean fill)
         }
     }
   gst_element_set_state (pipeline, GST_STATE_NULL);
+}
+
+static inline void
+check_framing (GstBin *bin, const gchar *prefix, gboolean fill)
+{
+  check_framing_size (bin, prefix, fill, 1920, 1080);
 }
