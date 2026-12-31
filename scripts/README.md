@@ -26,3 +26,5 @@ l’archive de Go2TV avant extraction et ajoute les fichiers Go de
 `engine/cmd/gnd-go2tv` au module. Conserver ce dossier généré hors du dépôt.
 Les dépendances et la chaîne Go doivent être fournies séparément pour
 compiler hors ligne. Une deuxième exécution sur le même dossier doit échouer.
+
+Pour qualifier une révision immuable, utiliser `scripts/check-revision.sh HEAD` ou remplacer HEAD par un SHA contenant check-native.sh. Le répertoire temporaire est supprimé à la sortie.
