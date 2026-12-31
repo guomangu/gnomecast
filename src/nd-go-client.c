@@ -3,6 +3,7 @@
 #include "nd-go-client.h"
 #include <json-glib/json-glib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MAX_LINE (256 * 1024)
 #define MAX_QUEUE 16
@@ -15,6 +16,8 @@ struct _NdGoClient
 {
   GObject parent_instance;
   gchar *path;
+  gint desktop_fd;
+  gboolean desktop;
   GSubprocess *child;
   GCancellable *io;
   GCancellable *writes;
@@ -51,6 +54,11 @@ finish (NdGoClient *self, const gchar *reason)
   if (self->closed)
     return;
   self->closed = TRUE;
+  if (self->desktop_fd >= 0)
+    {
+      close (self->desktop_fd);
+      self->desktop_fd = -1;
+    }
   remove_source (&self->deadline);
   remove_source (&self->cancellation);
   g_cancellable_cancel (self->io);
@@ -149,6 +157,23 @@ string_member (JsonObject *obj, const gchar *name)
   return s && *s ? s : NULL;
 }
 
+static gboolean
+supports_desktop (JsonObject *obj)
+{
+  JsonNode *features = json_object_get_member (obj, "features");
+  if (!features || !JSON_NODE_HOLDS_ARRAY (features))
+    return FALSE;
+  JsonArray *array = json_node_get_array (features);
+  for (guint i = 0; i < json_array_get_length (array); i++)
+    {
+      JsonNode *feature = json_array_get_element (array, i);
+      if (json_node_get_value_type (feature) == G_TYPE_STRING &&
+          g_strcmp0 (json_node_get_string (feature), "desktop") == 0)
+        return TRUE;
+    }
+  return FALSE;
+}
+
 static void
 handle_frame (NdGoClient *self)
 {
@@ -170,7 +195,8 @@ handle_frame (NdGoClient *self)
     }
   if (!self->ready)
     {
-      if (g_strcmp0 (reply, "1") != 0 || !json_node_get_boolean (ok))
+      if (g_strcmp0 (reply, "1") != 0 || !json_node_get_boolean (ok) ||
+          (self->desktop && !supports_desktop (obj)))
         {
           shutdown_client (self, "hello-rejected");
           return;
@@ -311,11 +337,21 @@ nd_go_client_start (NdGoClient *self, GCancellable *cancellable)
       nd_go_client_stop (self);
       return;
     }
-  if (self->path && g_path_is_absolute (self->path))
-    self->child = g_subprocess_new (G_SUBPROCESS_FLAGS_STDIN_PIPE |
-                                    G_SUBPROCESS_FLAGS_STDOUT_PIPE |
-                                    G_SUBPROCESS_FLAGS_STDERR_PIPE,
-                                    NULL, self->path, "--ipc", NULL);
+  if (self->path && g_path_is_absolute (self->path) &&
+      (!self->desktop || self->desktop_fd >= 0))
+    {
+      g_autoptr (GSubprocessLauncher) launcher =
+        g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDIN_PIPE |
+                                   G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                   G_SUBPROCESS_FLAGS_STDERR_PIPE);
+      if (self->desktop)
+        {
+          g_subprocess_launcher_take_fd (launcher, self->desktop_fd, 3);
+          self->desktop_fd = -1;
+        }
+      self->child = g_subprocess_launcher_spawn (launcher, NULL, self->path,
+                                                 self->desktop ? "--ipc-desktop" : "--ipc", NULL);
+    }
   if (!self->child)
     {
       finish (self, "helper-unavailable");
@@ -344,6 +380,8 @@ nd_go_client_finalize (GObject *object)
   g_string_free (self->line, TRUE);
   g_object_unref (self->io);
   g_object_unref (self->writes);
+  if (self->desktop_fd >= 0)
+    close (self->desktop_fd);
   g_free (self->path);
   G_OBJECT_CLASS (nd_go_client_parent_class)->finalize (object);
 }
@@ -363,6 +401,7 @@ nd_go_client_class_init (NdGoClientClass *klass)
 static void
 nd_go_client_init (NdGoClient *self)
 {
+  self->desktop_fd = -1;
   self->line = g_string_new (NULL);
   self->io = g_cancellable_new ();
   self->writes = g_cancellable_new ();
@@ -373,5 +412,14 @@ nd_go_client_new (const char *path)
 {
   NdGoClient *self = g_object_new (ND_TYPE_GO_CLIENT, NULL);
   self->path = g_strdup (path ? path : ND_GO_HELPER_PATH);
+  return self;
+}
+
+NdGoClient *
+nd_go_client_new_desktop (const char *path, int fd)
+{
+  NdGoClient *self = nd_go_client_new (path);
+  self->desktop = TRUE;
+  self->desktop_fd = fd;
   return self;
 }

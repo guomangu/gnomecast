@@ -12,6 +12,8 @@ G_DECLARE_FINAL_TYPE (NdGoClient, nd_go_client, ND, GO_CLIENT, GObject)
  * external reference. Signals: ready (), message (JSON), closed (reason).
  * The helper path must be absolute. NULL selects the installed helper. */
 NdGoClient *nd_go_client_new   (const char   *path);
+/* Takes ownership of fd even if never started. Requires desktop support. */
+NdGoClient *nd_go_client_new_desktop (const char *path, int fd);
 void        nd_go_client_start (NdGoClient   *self,
                                 GCancellable *cancellable);
 gboolean    nd_go_client_send  (NdGoClient   *self,
