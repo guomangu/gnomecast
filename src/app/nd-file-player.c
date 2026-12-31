@@ -8,7 +8,7 @@
 #ifdef ND_TEST_CONNECT_MS
 #define DESKTOP_LIMIT_MS ND_TEST_CONNECT_MS
 #else
-#define DESKTOP_LIMIT_MS 15000
+#define DESKTOP_LIMIT_MS 22000
 #endif
 
 struct _NdFilePlayer
@@ -151,7 +151,7 @@ expired (gpointer data)
     }
   drop_client (self);
   finish (self, self->desktop && self->phase && self->phase < 3 ?
-          error_message (self, "HTTP_UNREACHABLE") :
+          error_message (self, self->phase == 1 ? "HTTP_UNREACHABLE" : "HTTP_PENDING") :
           _("The media service did not respond in time."));
   return G_SOURCE_REMOVE;
 }
@@ -314,11 +314,25 @@ error_message (NdFilePlayer *self, const gchar *code)
     return _("Check that FFmpeg and the live video encoder are installed.");
   if (self->desktop && g_str_equal (code, "CAPTURE_FAILED"))
     return _("Check screen sharing permission and the PipeWire session, then choose the screen again.");
-  if (self->desktop && (self->phase == 1 || (!self->phase && g_str_equal (code, "HTTP_UNREACHABLE"))))
+  if (self->desktop && g_str_equal (code, "PLAY_REJECTED"))
+    return _("The AirPlay 1 receiver rejected /play. Check live video support or try another protocol.");
+  if (self->desktop && g_str_equal (code, "PLAY_TIMEOUT"))
+    return _("The playback command timed out. Check that the receiver is awake and retry.");
+  if (self->desktop && g_str_equal (code, "PLAY_FAILED"))
+    return _("The playback command failed. Check the receiver and retry.");
+  if (self->desktop && g_str_equal (code, "HTTP_HEAD_ONLY"))
+    return _("The receiver sent only a HEAD request. Check live video support or try another protocol.");
+  if (self->desktop && g_str_equal (code, "HTTP_REJECTED"))
+    return _("The receiver’s HTTP request was rejected. Refresh the receiver list and restart sharing.");
+  if (self->desktop && g_str_equal (code, "HTTP_NO_DATA"))
+    return _("The media GET request was accepted but no data was sent. Check the video encoder and retry.");
+  if (self->desktop && g_str_equal (code, "HTTP_PLAYLIST_ONLY"))
+    return _("The receiver fetched only the playlist. Check HLS support or try another protocol.");
+  if (self->desktop && g_str_equal (code, "HTTP_UNREACHABLE"))
     return _("No media request reached the local port. Check the receiver’s network and live playback support.");
-  if (self->desktop && self->phase == 2)
+  if (self->desktop && g_str_equal (code, "HTTP_PENDING"))
     return _("The receiver requested the stream but no media could be sent. Check the connection and video codecs.");
-  if (self->desktop && self->phase == 3)
+  if (self->desktop && g_str_equal (code, "HTTP_INTERRUPTED"))
     return _("Live transmission failed after it started. Check the receiver and network connection before retrying.");
   if (self->desktop)
     return _("Desktop streaming failed. Check screen sharing permissions and receiver support for live video.");

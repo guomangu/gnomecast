@@ -852,3 +852,24 @@ msgstr "Sourdine indisponible."
 
 msgid "The receiver did not confirm the audio setting. Try again."
 msgstr "Le récepteur n’a pas confirmé le réglage audio. Réessayez."
+
+msgid "The AirPlay 1 receiver rejected /play. Check live video support or try another protocol."
+msgstr "Le récepteur AirPlay 1 a refusé la commande /play. Vérifiez la prise en charge de la vidéo en direct ou essayez un autre protocole."
+
+msgid "The playback command timed out. Check that the receiver is awake and retry."
+msgstr "Le délai de réponse à la commande de lecture a expiré. Vérifiez que le récepteur est allumé et réessayez."
+
+msgid "The playback command failed. Check the receiver and retry."
+msgstr "La commande de lecture a échoué. Vérifiez le récepteur et réessayez."
+
+msgid "The receiver sent only a HEAD request. Check live video support or try another protocol."
+msgstr "Le récepteur a uniquement demandé les en-têtes (HEAD). Vérifiez la prise en charge de la vidéo en direct ou essayez un autre protocole."
+
+msgid "The receiver’s HTTP request was rejected. Refresh the receiver list and restart sharing."
+msgstr "La requête HTTP du récepteur a été refusée. Actualisez la liste des récepteurs et relancez le partage."
+
+msgid "The media GET request was accepted but no data was sent. Check the video encoder and retry."
+msgstr "La demande de média (GET) a été acceptée, mais aucune donnée n’a été envoyée. Vérifiez l’encodeur vidéo et réessayez."
+
+msgid "The receiver fetched only the playlist. Check HLS support or try another protocol."
+msgstr "Le récepteur a uniquement téléchargé la liste de lecture. Vérifiez la prise en charge de HLS ou essayez un autre protocole."
