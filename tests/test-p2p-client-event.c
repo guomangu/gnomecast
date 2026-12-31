@@ -170,6 +170,7 @@ test_firewall_generation (void)
   g_assert_null (sink->missing_firewall_zone);
 
   const int failures[] = { G_IO_ERROR_TIMED_OUT, G_IO_ERROR_PERMISSION_DENIED, G_IO_ERROR_NOT_FOUND };
+  const char *reasons[] = { "firewall-timeout", "firewall-denied", NULL };
   for (guint i = 0; i < G_N_ELEMENTS (failures); i++)
     {
       sink->state = ND_SINK_STATE_ENSURE_FIREWALL;
@@ -179,7 +180,13 @@ test_firewall_generation (void)
       g_assert_cmpint (sink->state, ==, ND_SINK_STATE_ERROR);
       g_assert_cmpstr (sink->missing_firewall_zone, ==, failures[i] == G_IO_ERROR_NOT_FOUND ?
                        ND_WFD_ZONE : "firewalld-check-failed");
+      g_autofree char *reason = NULL;
+      g_object_get (sink, "p2p-error", &reason, NULL);
+      g_assert_cmpstr (reason, ==, reasons[i]);
       nd_sink_stop_stream (ND_SINK (sink));
+      g_clear_pointer (&reason, g_free);
+      g_object_get (sink, "p2p-error", &reason, NULL);
+      g_assert_null (reason);
     }
 }
 

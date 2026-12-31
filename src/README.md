@@ -38,3 +38,5 @@ Avant la connexion Wi-Fi Direct, nd-firewalld lit getZoneSettings sur le bus sys
 NdRoute conserve les capacités AirPlay 1 vidéo et HLS annoncées. Le registre refuse les combinaisons incohérentes et réévalue une route dont les capacités changent. Le test Meson route couvre ce comportement.
 
 Le choix de cadrage d’une fenêtre est transmis une seule fois au transport. Les fabriques natives lisent la marque `nd-fill` sur le bin vidéo préparé par NdCaptureSource. GTK sérialise le même choix pour le [lecteur externe](../protocol/v1/README.md).
+
+Le délai de connexion Wi-Fi Direct de 45 s inclut la lecture de zone de 25 s. Le récepteur publie `p2p-error` uniquement en état d’échec. GTK distingue une lecture lente ou refusée, une zone absente, la disparition du pair, l’activation du lien et l’écoute RTSP. Le test `p2p-client-event` vérifie que cette indication disparaît à l’arrêt.
