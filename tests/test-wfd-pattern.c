@@ -196,6 +196,78 @@ test_multiple_codecs (void)
     }
 }
 
+static struct {
+  WfdH264ProfileFlags profile;
+  WfdResolution mode;
+} probes[8];
+static guint n_probes;
+
+static gint
+baseline_720 (WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  g_assert_false (mode->interlaced);
+  g_assert_cmpuint (n_probes, <, G_N_ELEMENTS (probes));
+  for (guint i = 0; i < n_probes; i++)
+    g_assert_false (probes[i].profile == profile &&
+                    probes[i].mode.width == mode->width &&
+                    probes[i].mode.height == mode->height &&
+                    probes[i].mode.refresh_rate == mode->refresh_rate);
+  probes[n_probes].profile = profile;
+  probes[n_probes++].mode = *mode;
+  return profile == WFD_H264_PROFILE_BASE && mode->width == 1280 &&
+         mode->height == 720 && mode->refresh_rate == 30 ? 7 : -1;
+}
+
+static void
+test_encoder_fallback (void)
+{
+  g_autoptr(GPtrArray) codecs = g_ptr_array_new ();
+  g_autoptr(WfdVideoCodec) high = wfd_video_codec_new ();
+  g_autoptr(WfdVideoCodec) base = wfd_video_codec_new ();
+  high->profile = WFD_H264_PROFILE_HIGH;
+  high->cea_sup = 1u << 5;
+  g_ptr_array_add (codecs, high);
+  g_ptr_array_add (codecs, high);
+
+  /* A preferred Baseline encoder must not widen a High-only offer. */
+  n_probes = 0;
+  WfdVideoCodec *rejected = high;
+  gint index = 99;
+  g_assert_null (wfd_video_codec_select_encoder (codecs, WFD_H264_PROFILE_BASE, FALSE,
+                                                 &rejected, baseline_720, &index));
+  g_assert_null (rejected);
+  g_assert_cmpint (index, ==, -1);
+  g_assert_cmpuint (n_probes, ==, 1);
+  g_assert_cmpint (probes[0].profile, ==, WFD_H264_PROFILE_HIGH);
+
+  /* The same mode may be retried under a separately advertised profile. */
+  base->profile = WFD_H264_PROFILE_BASE;
+  base->cea_sup = (1u << 7) | (1u << 5);
+  g_ptr_array_add (codecs, base);
+  n_probes = 0;
+  g_autoptr(WfdVideoCodec) selected = NULL;
+  g_autoptr(WfdResolution) result = wfd_video_codec_select_encoder (
+    codecs, WFD_H264_PROFILE_HIGH, FALSE, &selected, baseline_720, &index);
+  g_assert_nonnull (result);
+  g_assert_cmpuint (n_probes, ==, 3);
+  g_assert_cmpint (probes[0].profile, ==, WFD_H264_PROFILE_HIGH);
+  g_assert_cmpint (probes[1].mode.height, ==, 1080);
+  g_assert_cmpint (result->height, ==, 720);
+  g_assert_cmpint (result->width, ==, 1280);
+  g_assert_cmpint (result->refresh_rate, ==, 30);
+  g_assert_true (selected == base);
+  g_assert_cmpint (index, ==, 7);
+
+  g_ptr_array_set_size (codecs, 2);
+  high->cea_sup = 0x1ffff;
+  n_probes = 0;
+  g_assert_null (wfd_video_codec_select_encoder (codecs, WFD_H264_PROFILE_HIGH, TRUE,
+                                                 &rejected, baseline_720, &index));
+  g_assert_cmpuint (n_probes, ==, 8);
+  g_assert_null (rejected);
+  g_assert_cmpint (index, ==, -1);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -206,5 +278,6 @@ main (int argc, char **argv)
   g_test_add_func ("/wfd/fill", test_fill);
   g_test_add_func ("/wfd/economy", test_economy);
   g_test_add_func ("/wfd/multiple-codecs", test_multiple_codecs);
+  g_test_add_func ("/wfd/encoder-fallback", test_encoder_fallback);
   return g_test_run ();
 }
