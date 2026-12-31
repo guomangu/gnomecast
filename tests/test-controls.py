@@ -53,6 +53,9 @@ class Controls(unittest.TestCase):
     def test_mixer_dlna(self):
         self.dlna_case(False, mixer=True)
 
+    def test_mixer_dlna_replaced(self):
+        self.dlna_case(True, mixer=True)
+
     def test_mixer_cast(self):
         self.exercise("cast", cast["receiver"](self, "BUFFERED"), mixer=True)
 
@@ -184,6 +187,17 @@ class Controls(unittest.TestCase):
                 self.assertFalse(first["mute"])
                 mixer_request(31, "volume", .7, gen=2, error="STALE_SESSION")
                 mixer_request(32, "volume", 1.1, error="INVALID_VOLUME")
+                mixer_request(38, "mute", 1, error="INVALID_MUTE")
+                if replaced:
+                    device.uri = "http://127.0.0.1/replaced.mp4"
+                    send(dict(v=1, id="39", op="volume", session="s1", generation=1, volume=.5))
+                    self.assertEqual(read()["event"], "control_failed")
+                    command(40, "stop")
+                    self.assertEqual(read()["event"], "ended")
+                    proc.stdin.close()
+                    self.assertEqual(proc.wait(timeout=5), 0)
+                    self.assertTrue(device.actions.empty(), list(device.actions.queue))
+                    return
                 device.ignore_mixer = True
                 mixer_request(33, "volume", .9)
                 device.ignore_mixer = False
@@ -264,6 +278,10 @@ class Controls(unittest.TestCase):
             self.assertTrue(device.actions.empty())
         else:
             self.toggle(command, state, wire)
+            if mixer and protocol != "airplay":
+                paused = mixer_request(41, "volume", .3)
+                self.assertEqual(paused["state"], "paused")
+                self.assertAlmostEqual(paused["volume"], .3, places=4)
             if seek and not getattr(device, "no_seek", False):
                 jump(25, 31000, playback="paused")
         command(12, "stop")
