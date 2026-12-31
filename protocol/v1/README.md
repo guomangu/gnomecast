@@ -71,3 +71,18 @@ Le booléen facultatif `source.economy` vaut faux par défaut. Sur le bureau, vr
 GTK transmet explicitement `window` pour chaque source `desktop`. Ce booléen vaut vrai uniquement pour une fenêtre du portail (type 2), même en mode fenêtre entière. Il vaut faux pour un moniteur ou un écran virtuel. Son omission vaut faux pour les anciens clients. Une valeur nulle, un autre type ou sa présence hors de `desktop` entraînent `INVALID_REQUEST`.
 
 Pour une source `desktop`, `fill` est un booléen facultatif, faux par défaut. GTK transmet vrai uniquement pour une fenêtre dont le partage a été confirmé en mode remplissage. Le cadrage est centré en 16:9 et peut retirer des pixels aux bords. Une valeur nulle, un autre type ou la présence du champ pour un fichier entraînent INVALID_REQUEST. Cette option ne modifie ni la cible ni l’autorisation du portail.
+
+## Position d’un fichier
+
+Le champ booléen facultatif `progress` à la racine de `start` active les événements de position pour les fichiers. En son absence, aucun événement supplémentaire n’est envoyé. La capture du bureau ne prend pas en charge cette option.
+
+```json
+{"v":1,"event":"progress","session":"s1","generation":1,"seq":5,"state":"paused","position_ms":2000,"duration_ms":120000,"seekable":true}
+{"v":1,"id":"7","op":"seek","session":"s1","generation":1,"position_ms":30000}
+{"v":1,"reply":"7","ok":true}
+{"v":1,"event":"seeked","session":"s1","generation":1,"seq":6,"state":"paused","position_ms":30000,"duration_ms":120000,"seekable":true}
+```
+
+Les positions sont absolues, en millisecondes entières. Une valeur de −1 représente une mesure inconnue. Si `seekable=false`, le code `SEEK_UNAVAILABLE` signale une capacité absente ou non vérifiable. Les événements portent la session, la génération, la séquence et l’état courant.
+
+Envoyer `seek` seulement en lecture ou en pause, lorsque le lecteur a signalé la capacité. La cible doit être positive ou nulle et strictement inférieure à la durée. Les erreurs immédiates incluent `INVALID_POSITION`, `INVALID_STATE`, `UNAVAILABLE`, `BUSY` et `STALE_SESSION`. Après acceptation, attendre `seeked` avec la position effectivement observée ou `control_failed` avec `CONTROL_FAILED`. Une différence allant jusqu’à 1 500 ms est admise pour les arrondis du lecteur et la progression naturelle. Arrêt et fin de session annulent cette attente.

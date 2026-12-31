@@ -51,3 +51,5 @@ Avant le portail, GTK fixe le récepteur Wi-Fi Direct choisi. Au premier échec 
 Avant sélection de la cible, « Encodage logiciel » réserve la vidéo du bureau au processeur. Laisser la case décochée autorise l’accélération automatique. Le diagnostic n’affiche que le nom statique de l’encodeur natif ou un codec connu transmis par le moteur lors de l’envoi. Le choix et le diagnostic restent indépendants de l’audio et du cadrage.
 
 Pour un fichier distant, le bouton Pause ou Reprendre attend la confirmation du lecteur. Un refus réactive le bouton et laisse l’arrêt disponible. GTK conserve la file et le dernier état confirmé. Après 15 s sans réponse, la commande est signalée comme non confirmée. Miracast conserve sa pause GStreamer locale. Le bureau n’envoie jamais de commande de lecture de fichier.
+
+Pour les fichiers Go2TV, nd-file-player demande les mesures de position. nd-window met à jour la barre sans rétroaction et regroupe les mouvements pendant 250 ms. La commande reste désactivée tant que le lecteur ne confirme pas sa capacité. Après un refus, afficher la dernière mesure et conserver la pause. Un arrêt annule la demande en attente.

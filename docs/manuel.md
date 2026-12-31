@@ -57,6 +57,8 @@ Choisissez le mode automatique dans le dialogue pour laisser NetworkManager attr
 
 Cliquez sur le bouton de sélection de fichier, ouvrez une courte vidéo MP4 H.264/AAC locale et choisissez le lecteur. GNOME ne doit pas demander le partage d’écran. Changez de fenêtre sur le PC pour vérifier que seule la vidéo est visible. Pour Miracast, vous pouvez aussi régler la durée des photos, mettre en pause puis reprendre. Pour DLNA, Cast et AirPlay, attendez la confirmation du lecteur après **Pause** ou **Reprendre**. En cas de refus, la file est conservée. Avec un fichier audio seul, l’image Miracast reste noire. Cast et AirPlay peuvent nécessiter une copie convertie temporaire et de l’espace libre. Pour revenir à une capture du bureau, sélectionnez explicitement **Bureau**.
 
+**Avancer ou reculer dans un fichier.** Sur DLNA, Google Cast et AirPlay, déplacez le curseur si le lecteur indique une durée et permet le déplacement. Attendez la confirmation du lecteur. En pause, le fichier reste en pause. Certains appareils arrondissent à la seconde. Si le lecteur refuse, la barre revient à la dernière position connue. Vous pouvez toujours arrêter la diffusion. La barre ne pilote ni le bureau ni le lecteur Miracast natif.
+
 ## Interpréter les diagnostics
 
 | Symptôme | Vérification utile |
