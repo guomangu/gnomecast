@@ -474,8 +474,6 @@ cc_media_factory_gst_bus_message_cb (GstBus *bus, GstMessage *msg, CcMediaFactor
             g_autoptr(GError) error = g_error_new_literal (CC_ERROR, CC_ERROR_GST_PIPELINE_FAULT,
                                                            "Cast media pipeline failed");
             cc_media_factory_clear_pipeline (self);
-            g_signal_emit_by_name (sink, "clear");
-            gst_element_set_state (self->pipeline, GST_STATE_NULL);
             g_signal_emit_by_name (self, "end-stream", error);
           }
         break;
