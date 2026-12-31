@@ -206,6 +206,15 @@ inspect_diagnostics (GtkWidget *widget)
           g_assert_nonnull (strstr (text, "test0"));
           g_assert_nonnull (strstr (text, "Local port 45678"));
           g_assert_cmpint (strstr (text, "Playback confirmed") != NULL, ==, step > 0);
+          if (step == 3)
+            {
+              const char *encoder = g_getenv ("TEST_ENCODER");
+              g_assert_nonnull (encoder);
+              g_autofree char *expected = g_strconcat ("Encoder · ", encoder, NULL);
+              g_assert_nonnull (strstr (text, expected));
+            }
+          else
+            g_assert_null (strstr (text, "Encoder · "));
           int minutes, seconds;
           const char *clock = strchr (text, '\n');
           g_assert_nonnull (clock);
@@ -297,12 +306,14 @@ locate (gpointer data)
             }
         }
       inspect_diagnostics (w->data);
-      static gboolean audio_ready, economy_ready;
+      static gboolean audio_ready, economy_ready, software_ready;
       if (!audio_ready)
         audio_ready = configure_toggle (w->data, "system_audio", TRUE, "MUTE_AUDIO");
       if (!economy_ready)
         economy_ready = configure_toggle (w->data, "economy", FALSE, "TEST_ECONOMY");
-      if (audio_ready && economy_ready)
+      if (!software_ready)
+        software_ready = configure_toggle (w->data, "software", FALSE, "TEST_SOFTWARE");
+      if (audio_ready && economy_ready && software_ready)
         locate_row (w->data, w->data);
     }
   return G_SOURCE_CONTINUE;
