@@ -37,3 +37,9 @@ Au commit dcb7f63, sous Fedora 45 sans réseau, `meson setup /tmp/b && meson com
 `scripts/check-revision.sh 30bf06b` réussit 8/8 dans chacune des quatre variantes Meson Fedora 45. Cet instantané précède les derniers changements PulseAudio. Les 32 exécutions couvrent huit tests distincts.
 
 Avec FFmpeg 8.1.4 sur le poste et Go2TV v3.0.0 intact, TestTorrentCaptionRegistrationWithMediaOrigin échoue en transcodage initial et après recherche. Le premier sous-titre apparaît à 5,023 s en AAC et 5,007 s en Opus au lieu des 5 s attendues. Reproduire par `GOTOOLCHAIN=go1.27.5 go test -count=1 ./internal/castsubtitles -run TestTorrentCaptionRegistrationWithMediaOrigin` dans Go2TV. Ne pas déduire une correction de l’absence de FFmpeg dans un conteneur. Reprendre ce cas lors de l’intégration des sous-titres.
+
+## Auxiliaire privé au commit 75f83ff
+
+Sous Fedora 45 sans réseau, Meson réussit 10/10 sans moteur et 11/11 avec moteur, dont go-client-real. Les instructions [de compilation](../scripts/README.md) couvrent la préparation hors ligne. Go 1.27.5 réussit `go test -mod=vendor -race ./cmd/gnd-go2tv`. Après installation temporaire, `python3 tests/test-dlna.py <binaire>` passe 4/4, contrôle le double arrêt, l’annulation, EOF et la confirmation de lecture par GetTransportInfo sur lecteur simulé. Le transport est encore limité à 127.0.0.1.
+
+Le lancement intégral amont sur hôte donne 37 paquets réussis, 12 sans test et cinq en échec. Trois échecs concernent les en-têtes PipeWire (cmd/go2tv, internal/gui et internal/servermode). Deux concernent les sous-titres (internal/castsubtitles et internal/torrentstream, où TestBurnEmbeddedTorrentSubtitleTiming ne voit pas le texte à 2 s en Chromecast). Ces écarts restent à vérifier au portage. La matrice GND et les échecs de référence sont isolés du build du moteur.
