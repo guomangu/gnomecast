@@ -25,7 +25,7 @@ struct _NdSinkListModel
   GObject     parent_instance;
 
   NdProvider *provider;
-  GList      *list;
+  GPtrArray  *list;
 };
 
 enum {
@@ -46,7 +46,7 @@ nd_sink_list_model_get_n_items (GListModel *list)
 {
   NdSinkListModel *self = ND_SINK_LIST_MODEL (list);
 
-  return g_list_length (self->list);
+  return self->list->len;
 }
 
 static gpointer
@@ -55,8 +55,9 @@ nd_sink_list_model_get_item (GListModel *list,
 {
   NdSinkListModel *self = ND_SINK_LIST_MODEL (list);
 
-  NdSink *sink = g_list_nth_data (self->list, position);
-  return sink ? g_object_ref (sink) : NULL;
+  if (position >= self->list->len)
+    return NULL;
+  return g_object_ref (g_ptr_array_index (self->list, position));
 }
 
 static void
@@ -71,52 +72,45 @@ G_DEFINE_TYPE_WITH_CODE (NdSinkListModel, nd_sink_list_model, G_TYPE_OBJECT,
                          G_IMPLEMENT_INTERFACE (G_TYPE_LIST_MODEL, nd_sink_list_model_model_init))
 
 static void
-sink_added_cb (NdSinkListModel *sink_list_model,
-               NdSink          *sink,
-               NdProvider      *provider)
+refresh_meta_sinks (NdSinkListModel *self)
 {
-  guint n_items;
-
-  if (!sink)
-    {
-      /* A NULL notification indicates a change inside a meta sink. */
-      guint count = g_list_length (sink_list_model->list);
-      if (count)
-        g_list_model_items_changed (G_LIST_MODEL (sink_list_model), 0, count, count);
-      return;
-    }
-
-  g_debug ("NdSinkList: Adding a sink");
-
-  n_items = g_list_length (sink_list_model->list);
-  sink_list_model->list = g_list_append (sink_list_model->list, sink);
-
-  g_list_model_items_changed (G_LIST_MODEL (sink_list_model), n_items, 0, 1);
+  /* A NULL notification indicates a change inside a meta sink. */
+  if (self->list->len)
+    g_list_model_items_changed (G_LIST_MODEL (self), 0, self->list->len, self->list->len);
 }
 
 static void
-sink_removed_cb (NdSinkListModel *sink_list_model,
-                 NdSink          *sink,
-                 NdProvider      *provider)
+sink_added_cb (NdSinkListModel *self, NdSink *sink, NdProvider *provider)
+{
+  if (provider != self->provider)
+    return;
+  if (!sink)
+    {
+      refresh_meta_sinks (self);
+      return;
+    }
+  if (g_ptr_array_find (self->list, sink, NULL))
+    return;
+  g_ptr_array_add (self->list, g_object_ref (sink));
+  g_list_model_items_changed (G_LIST_MODEL (self), self->list->len - 1, 0, 1);
+}
+
+static void
+sink_removed_cb (NdSinkListModel *self, NdSink *sink, NdProvider *provider)
 {
   guint pos;
 
+  if (provider != self->provider)
+    return;
   if (!sink)
     {
-      /* A NULL notification indicates a change inside a meta sink. */
-      guint count = g_list_length (sink_list_model->list);
-      if (count)
-        g_list_model_items_changed (G_LIST_MODEL (sink_list_model), 0, count, count);
+      refresh_meta_sinks (self);
       return;
     }
-
-  g_debug ("NdSinkList: Removing a sink");
-
-  pos = g_list_index (sink_list_model->list, sink);
-  g_return_if_fail (pos >= 0);
-  sink_list_model->list = g_list_remove (sink_list_model->list, sink);
-
-  g_list_model_items_changed (G_LIST_MODEL (sink_list_model), pos, 1, 0);
+  if (!g_ptr_array_find (self->list, sink, &pos))
+    return;
+  g_ptr_array_remove_index (self->list, pos);
+  g_list_model_items_changed (G_LIST_MODEL (self), pos, 1, 0);
 }
 
 static void
@@ -164,7 +158,10 @@ nd_sink_list_model_finalize (GObject *object)
 {
   NdSinkListModel *sink_list = ND_SINK_LIST_MODEL (object);
 
-  nd_sink_list_model_set_provider (sink_list, NULL);
+  if (sink_list->provider)
+    g_signal_handlers_disconnect_by_data (sink_list->provider, sink_list);
+  g_clear_object (&sink_list->provider);
+  g_ptr_array_unref (sink_list->list);
 
   G_OBJECT_CLASS (nd_sink_list_model_parent_class)->finalize (object);
 }
@@ -182,7 +179,7 @@ nd_sink_list_model_class_init (NdSinkListModelClass *klass)
     g_param_spec_object ("provider", "The sink provider",
                          "The sink provider (usually a MetaProvider) that finds the available sinks.",
                          ND_TYPE_PROVIDER,
-                         G_PARAM_CONSTRUCT_ONLY | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+                         G_PARAM_EXPLICIT_NOTIFY | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
   g_object_class_install_properties (object_class, PROP_LAST, props);
 }
@@ -190,6 +187,7 @@ nd_sink_list_model_class_init (NdSinkListModelClass *klass)
 static void
 nd_sink_list_model_init (NdSinkListModel *self)
 {
+  self->list = g_ptr_array_new_with_free_func (g_object_unref);
 }
 
 /**
@@ -216,30 +214,30 @@ void
 nd_sink_list_model_set_provider (NdSinkListModel *sink_list,
                                  NdProvider      *provider)
 {
-  if (sink_list->provider)
-    {
-      g_signal_handlers_disconnect_by_data (sink_list->provider, sink_list);
-      g_clear_pointer (&sink_list->list, g_list_free);
-      g_clear_object (&sink_list->provider);
-    }
+  guint old_count = sink_list->list->len;
 
+  if (sink_list->provider == provider)
+    return;
+  if (sink_list->provider)
+    g_signal_handlers_disconnect_by_data (sink_list->provider, sink_list);
+  g_set_object (&sink_list->provider, provider);
+  g_ptr_array_set_size (sink_list->list, 0);
   if (provider)
     {
-      sink_list->provider = g_object_ref (provider);
+      g_autoptr (GList) initial = nd_provider_get_sinks (provider);
+      for (GList *item = initial; item; item = item->next)
+        if (item->data && !g_ptr_array_find (sink_list->list, item->data, NULL))
+          g_ptr_array_add (sink_list->list, g_object_ref (item->data));
 
-      g_signal_connect_object (sink_list->provider,
-                               "sink-added",
-                               (GCallback) sink_added_cb,
-                               sink_list,
-                               G_CONNECT_SWAPPED);
-
-      g_signal_connect_object (sink_list->provider,
-                               "sink-removed",
-                               (GCallback) sink_removed_cb,
-                               sink_list,
-                               G_CONNECT_SWAPPED);
-
+      g_signal_connect_object (provider, "sink-added", G_CALLBACK (sink_added_cb),
+                               sink_list, G_CONNECT_SWAPPED);
+      g_signal_connect_object (provider, "sink-removed", G_CALLBACK (sink_removed_cb),
+                               sink_list, G_CONNECT_SWAPPED);
     }
+
+  if (old_count || sink_list->list->len)
+    g_list_model_items_changed (G_LIST_MODEL (sink_list), 0, old_count, sink_list->list->len);
+  g_object_notify_by_pspec (G_OBJECT (sink_list), props[PROP_PROVIDER]);
 }
 
 NdSinkListModel *
