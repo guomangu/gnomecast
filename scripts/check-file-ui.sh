@@ -21,6 +21,9 @@ touch /tmp/queue/a.mp4
 ffmpeg -nostdin -loglevel error -f lavfi -i sine=frequency=440 -f lavfi -i sine=frequency=660 \
   -t 0.8 -map 0:a -map 1:a -metadata:s:a:0 language=fra -metadata:s:a:1 language=ara \
   -c:a aac /tmp/queue/b.mp4
+export HOME=/tmp/queue XDG_CONFIG_HOME=/tmp/conf XDG_CACHE_HOME=/tmp/cache XDG_DATA_HOME=/tmp/data
+mkdir -p /tmp/conf/gtk-4.0
+printf "[Settings]\ngtk-enable-animations=false\n" >/tmp/conf/gtk-4.0/settings.ini
 dbus-run-session -- bash -es <<'ACTIONS'
 set -eu
 /tmp/gnome-network-displays &
@@ -53,18 +56,15 @@ click 245 224
 chooser=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --name "^Select a Folder$" | head -1)
 timeout 5 xdotool windowfocus --sync "$chooser"
 sleep 0.6
-xdotool key ctrl+l
-sleep 0.6
-xdotool key ctrl+a
-xdotool type --delay 80 /tmp/queue
+xdotool key alt+Home
 sleep 1
-xdotool key End Return
+xdotool key Return
 timeout 10 bash -c 'while xdotool search --onlyvisible --all --pid "$1" --name "^Select a Folder$" >/dev/null; do sleep .1; done' bash "$app"
 sleep 1
 capture selected
 xdotool windowfocus "$window"
 click 130 322
-sleep 1.5
+sleep 2
 click 230 495
 sleep 0.4
 xdotool key End Return
@@ -87,6 +87,7 @@ printf '%s\n' hello discover hello start pair_reply stop | diff - /out/actions
 click 135 465
 await_command start 3
 capture restarted
+sleep 0.6
 click 130 291
 await_command forget 1
 capture forgotten
