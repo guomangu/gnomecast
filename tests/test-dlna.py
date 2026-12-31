@@ -56,7 +56,13 @@ class DLNA(unittest.TestCase):
     def test_ipc_eof(self):
         self.play(True)
 
-    def play(self, ipc):
+    def test_ipc_stop(self):
+        self.play(True, "stop")
+
+    def test_ipc_cancel(self):
+        self.play(True, "cancel")
+
+    def play(self, ipc, shutdown=None):
         device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Renderer)
         device.actions = queue.Queue()
         device.probed = threading.Event()
@@ -149,6 +155,19 @@ class DLNA(unittest.TestCase):
                     self.assertGreater(event["seq"], previous)
                     previous = event["seq"]
                 self.assertTrue(device.probed.wait(1))
+                if shutdown:
+                    command = {"v": 1, "id": "8", "op": shutdown, "session": "s1", "generation": 2}
+                    proc.stdin.write(json.dumps(command).encode() + b"\n")
+                    stale = receive()
+                    self.assertFalse(stale["ok"])
+                    self.assertEqual(stale["error"], "STALE_SESSION")
+                    command.update(id="9", generation=1)
+                    send(command)
+                    ended = receive()
+                    self.assertEqual(ended["event"], "ended")
+                    self.assertGreater(ended["seq"], previous)
+                    command.update(id="10")
+                    send(command)
                 proc.stdin.close()
             else:
                 proc.terminate()
