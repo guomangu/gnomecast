@@ -55,6 +55,7 @@ struct _CcCtrl
 
   /*< private >*/
   CcCtrlState state;
+  gboolean    finishing;
   gchar      *session_id;
   guint       request_id;
   guint       ping_timeout_handle;

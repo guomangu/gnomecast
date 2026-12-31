@@ -55,7 +55,7 @@ cc_ctrl_send_connect (CcCtrl *ctrl, gchar *destination_id)
   gchar *platform = "Wayland; Linux x86_64";
 #endif
   g_autofree gchar *user_agent = g_strdup_printf ("GND/%s (%s)", PACKAGE_VERSION, platform);
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "CONNECT",
     "userAgent", CC_JSON_TYPE_STRING, user_agent,
     "connType", CC_JSON_TYPE_INT, 0,
@@ -88,7 +88,7 @@ cc_ctrl_send_connect (CcCtrl *ctrl, gchar *destination_id)
 static gboolean
 cc_ctrl_send_disconnect (CcCtrl *ctrl, gchar *destination_id)
 {
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "CLOSE",
     NULL);
 
@@ -111,7 +111,7 @@ cc_ctrl_send_disconnect (CcCtrl *ctrl, gchar *destination_id)
 static gboolean
 cc_ctrl_send_get_status (CcCtrl *ctrl, gchar *destination_id)
 {
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "GET_STATUS",
     "requestId", CC_JSON_TYPE_INT, ctrl->request_id++,
     NULL);
@@ -139,7 +139,7 @@ cc_ctrl_send_get_app_availability (CcCtrl *ctrl, gchar *destination_id, gchar *a
 
   g_array_append_val (appIds, appId);
 
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "GET_APP_AVAILABILITY",
     "appId", CC_JSON_TYPE_ARRAY_STRING, appIds,
     "requestId", CC_JSON_TYPE_INT, ctrl->request_id++,
@@ -164,7 +164,7 @@ cc_ctrl_send_get_app_availability (CcCtrl *ctrl, gchar *destination_id, gchar *a
 static gboolean
 cc_ctrl_send_launch_app (CcCtrl *ctrl, gchar *appId)
 {
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "LAUNCH",
     "launguage", CC_JSON_TYPE_STRING, "en-US",
     "appId", CC_JSON_TYPE_STRING, appId,
@@ -190,7 +190,7 @@ cc_ctrl_send_launch_app (CcCtrl *ctrl, gchar *appId)
 static gboolean
 cc_ctrl_send_close_app (CcCtrl *ctrl, gchar *sessionId)
 {
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "STOP",
     "sessionId", CC_JSON_TYPE_STRING, sessionId,
     "requestId", CC_JSON_TYPE_INT, ctrl->request_id++,
@@ -215,25 +215,17 @@ cc_ctrl_send_close_app (CcCtrl *ctrl, gchar *sessionId)
 static gboolean
 cc_ctrl_send_load (CcCtrl *ctrl, gchar *sessionId)
 {
-  guint port;
-  CcMediaFactory *factory;
+  CcMediaFactory *factory = (CcMediaFactory *) ctrl->http_server;
+  g_autofree gchar *content_url = cc_http_server_dup_url (ctrl->http_server);
+  if (!content_url)
+    {
+      cc_ctrl_close_connection (ctrl, g_error_new_literal (CC_ERROR,
+                                                           CC_ERROR_HTTP_SERVER_LISTEN_FAILED,
+                                                           "No active Cast listener"));
+      return FALSE;
+    }
 
-  g_object_get (ctrl->http_server, "port", &port, NULL);
-  factory = (CcMediaFactory *) ctrl->http_server;
-
-  GArray *tracks = g_array_new (FALSE, FALSE, sizeof (JsonNode *));
-  JsonNode *track_node = cc_json_helper_build_node (
-    "trackContentType", CC_JSON_TYPE_STRING, content_types[cc_media_factory_profiles[factory->factory_profile].muxer],
-    "trackId", CC_JSON_TYPE_INT, 1,
-    "type", CC_JSON_TYPE_STRING, "VIDEO",
-    NULL);
-
-  g_array_append_val (tracks, track_node);
-
-  g_autofree gchar *content_url = g_strdup_printf ("http://%s:%d/",
-                                                    ctrl->comm.local_address,
-                                                    port);
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "LOAD",
     "media", CC_JSON_TYPE_OBJECT, cc_json_helper_build_node (
       "contentUrl", CC_JSON_TYPE_STRING, content_url,
@@ -263,7 +255,7 @@ static gboolean
 cc_ctrl_send_ping (CcCtrl *ctrl)
 {
   g_debug ("CcCtrl: Sending PING");
-  gchar *json = cc_json_helper_build_string (
+  g_autofree gchar *json = cc_json_helper_build_string (
     "type", CC_JSON_TYPE_STRING, "PING",
     "requestId", CC_JSON_TYPE_INT, ctrl->request_id++,
     NULL);
@@ -286,23 +278,22 @@ cc_ctrl_send_ping (CcCtrl *ctrl)
 
 /* */
 
-static gboolean
-cc_ctrl_app_init (CcCtrl *ctrl, GError **error)
+static void
+cc_ctrl_app_init (CcCtrl *ctrl)
 {
-  /* a new virtual connection for the app */
+  g_autoptr(GError) error = NULL;
+
+  /* Each failed send already ends the stream synchronously. */
   if (!cc_ctrl_send_connect (ctrl, ctrl->session_id))
-    return FALSE;
-
-  /* start the server before we send a request to the Chromecast */
-  if (!cc_http_server_start_server (ctrl->http_server, error))
-    return FALSE;
-
-  if (!cc_ctrl_send_load (ctrl, ctrl->session_id))
-    return FALSE;
-
-  ctrl->state = CC_CTRL_STATE_STREAMING;
-
-  return TRUE;
+    return;
+  if (!cc_http_server_start_server (ctrl->http_server, ctrl->comm.local_address,
+                                    ctrl->comm.interface_index, &error))
+    {
+      cc_ctrl_close_connection (ctrl, g_steal_pointer (&error));
+      return;
+    }
+  if (cc_ctrl_send_load (ctrl, ctrl->session_id))
+    ctrl->state = CC_CTRL_STATE_STREAMING;
 }
 
 /* HANDLE MESSAGE */
@@ -310,8 +301,6 @@ cc_ctrl_app_init (CcCtrl *ctrl, GError **error)
 static void
 cc_ctrl_handle_get_app_availability (CcCtrl *ctrl, JsonReader *reader)
 {
-  g_autoptr(GError) error = NULL;
-
   if (json_reader_read_member (reader, "availability"))
     {
       if (json_reader_read_member (reader, CC_APP_ID))
@@ -320,8 +309,8 @@ cc_ctrl_handle_get_app_availability (CcCtrl *ctrl, JsonReader *reader)
           if (g_strcmp0 (available, "APP_AVAILABLE") == 0)
             {
               /* launch the app now */
-              if (cc_ctrl_send_launch_app (ctrl, CC_APP_ID))
-                return;
+              cc_ctrl_send_launch_app (ctrl, CC_APP_ID);
+              return;
             }
 
           /* the app is not available */
@@ -343,7 +332,7 @@ cc_ctrl_handle_receiver_status (CcCtrl *ctrl, JsonParser *parser)
   g_autoptr(JsonNode) app_status = NULL;
   g_autoptr(JsonPath) path = json_path_new ();
 
-  gchar *parsed_payload;
+  g_autofree gchar *parsed_payload = NULL;
 
   json_path_compile (path, "$.status.applications", NULL);
   app_status = json_path_match (path, json_parser_get_root (parser));
@@ -382,32 +371,18 @@ cc_ctrl_handle_receiver_status (CcCtrl *ctrl, JsonParser *parser)
           if (json_reader_read_member (reader, "sessionId"))
             {
               gchar *sessionId = (gchar *) json_reader_get_string_value (reader); /* pointer can be modified */
-              g_debug ("CcCtrl: Session id for app %s: %s", appId, sessionId);
               json_reader_end_member (reader);
 
               if (g_strcmp0 (appId, CC_APP_ID) == 0)
                 {
-                  GError *error = NULL;
-
+                  /* Repeated receiver status must not start a second listener. */
+                  if (!sessionId || !*sessionId || ctrl->session_id)
+                    return;
                   g_debug ("CcCtrl: App is open");
                   ctrl->state = CC_CTRL_STATE_APP_OPEN;
                   ctrl->session_id = g_strdup (sessionId);
 
-                  if (!cc_ctrl_app_init (ctrl, &error))
-                    {
-                      if (!error)
-                        {
-                          error = g_error_new (CC_ERROR,
-                                               CC_ERROR_APP_COMMUNICATION_FAILED,
-                                               "Could not initialize \"%s\" app",
-                                               CC_APP_ID);
-                        }
-                      g_warning ("CcCtrl: %s", error->message);
-                      cc_ctrl_close_connection (ctrl, error);
-                      return;
-                    }
-
-                  ctrl->state = CC_CTRL_STATE_READY;
+                  cc_ctrl_app_init (ctrl);
                   return;
                 }
 
@@ -437,9 +412,10 @@ cc_ctrl_handle_close (CcCtrl *ctrl, Cast__Channel__CastMessage *message)
       return;
     }
 
-  /* the app closed */
-  g_debug ("CcCtrl: App sent a close message, launching again");
-  cc_ctrl_send_launch_app (ctrl, CC_APP_ID);
+  /* A closed receiver must not silently regain access to the capture. */
+  cc_ctrl_close_connection (ctrl, g_error_new_literal (CC_ERROR,
+                                                       CC_ERROR_APP_COMMUNICATION_FAILED,
+                                                       "Receiver app closed"));
 }
 
 void
@@ -458,27 +434,18 @@ cc_ctrl_handle_received_msg (gpointer                    userdata,
   if (message->payload_utf8 == NULL)
     {
       g_warning ("CcCtrl: Received message with no payload");
-      cc_json_helper_dump_message (message, TRUE);
       return;
     }
 
   parser = json_parser_new ();
   if (!json_parser_load_from_data (parser, message->payload_utf8, -1, &error))
     {
-      g_warning ("CcCtrl: Error parsing received messaage JSON: %s",
-                 error ? error->message : "none");
-      cc_json_helper_dump_message (message, TRUE);
+      g_warning ("CcCtrl: Invalid receiver JSON");
       return;
     }
 
   reader = json_reader_new (json_parser_get_root (parser));
   type = cc_json_helper_get_message_type (message, reader);
-
-  if (!(type == CC_REC_MSG_TYPE_PING || type == CC_REC_MSG_TYPE_PONG))
-    {
-      g_debug ("CcComm: Received message:");
-      cc_json_helper_dump_message (message, FALSE);
-    }
 
   switch (type)
     {
@@ -538,12 +505,12 @@ cc_ctrl_handle_received_msg (gpointer                    userdata,
 static void
 cc_ctrl_close_connection (CcCtrl *ctrl, GError *error)
 {
-  /* avoid multiple calls */
-  if (ctrl->state == CC_CTRL_STATE_ERROR)
+  g_autoptr(GError) owned_error = error;
+  if (ctrl->finishing || !ctrl->comm.closure || ctrl->state == CC_CTRL_STATE_ERROR)
     return;
 
-  ctrl->closure->end_stream (ctrl->closure->userdata, error);
   ctrl->state = CC_CTRL_STATE_ERROR;
+  ctrl->closure->end_stream (ctrl->closure->userdata, owned_error);
 }
 
 void
@@ -600,10 +567,7 @@ cc_ctrl_connection_init (CcCtrl *ctrl, gchar *remote_address)
 
   if (!cc_comm_make_connection (&ctrl->comm, remote_address, &error))
     {
-      if (error != NULL)
-        g_warning ("CcCtrl: Failed to make connection to %s: %s", remote_address, error->message);
-      else
-        g_warning ("CcCtrl: Failed to make connection to %s", remote_address);
+      g_warning ("CcCtrl: Failed to open receiver connection");
       return FALSE;
     }
 
@@ -613,30 +577,28 @@ cc_ctrl_connection_init (CcCtrl *ctrl, gchar *remote_address)
 void
 cc_ctrl_finish (CcCtrl *ctrl)
 {
-  if (ctrl->state == CC_CTRL_STATE_DISCONNECTED || ctrl->state == CC_CTRL_STATE_ERROR)
+  if (ctrl->finishing)
     return;
 
-  g_debug ("CcCtrl: Finishing");
-
+  ctrl->finishing = TRUE;
   g_clear_handle_id (&ctrl->ping_timeout_handle, g_source_remove);
+  if (ctrl->http_server)
+    cc_http_server_stop (ctrl->http_server);
 
-  /* close app if open */
-  if (ctrl->state >= CC_CTRL_STATE_APP_OPEN)
+  if (ctrl->state >= CC_CTRL_STATE_CONNECTED && ctrl->state != CC_CTRL_STATE_ERROR)
     {
-      if (!cc_ctrl_send_close_app (ctrl, ctrl->session_id))
-        g_warning ("CcCtrl: Error closing app");
-      g_clear_pointer (&ctrl->session_id, g_free);
+      if (ctrl->session_id)
+        cc_ctrl_send_close_app (ctrl, ctrl->session_id);
+      cc_ctrl_send_disconnect (ctrl, CC_DEFAULT_RECEIVER_ID);
     }
-
-  /* close the virtual connection */
-  cc_ctrl_send_disconnect (ctrl, CC_DEFAULT_RECEIVER_ID);
-
-  g_cancellable_cancel (ctrl->cancellable);
+  g_clear_pointer (&ctrl->session_id, g_free);
+  if (ctrl->cancellable)
+    g_cancellable_cancel (ctrl->cancellable);
+  if (ctrl->comm.closure)
+    cc_comm_finish (&ctrl->comm);
+  ctrl->comm.cancellable = NULL;
   g_clear_object (&ctrl->cancellable);
-
-  /* cleanup comm */
-  cc_comm_finish (&ctrl->comm);
   g_clear_pointer (&ctrl->comm.closure, g_free);
-
   ctrl->state = CC_CTRL_STATE_DISCONNECTED;
+  ctrl->finishing = FALSE;
 }

@@ -31,8 +31,6 @@ struct _NdCCSink
 
   NdSinkState    state;
 
-  GCancellable  *cancellable;
-
   GtkStringList *missing_video_codec;
   GtkStringList *missing_audio_codec;
   char          *missing_firewall_zone;
@@ -214,6 +212,9 @@ nd_cc_sink_finalize (GObject *object)
   g_clear_object (&self->missing_audio_codec);
   g_clear_pointer (&self->missing_firewall_zone, g_free);
 
+  g_clear_pointer (&self->ctrl.closure, g_free);
+  g_clear_pointer (&self->uuid, g_free);
+  g_clear_pointer (&self->display_name, g_free);
   g_clear_pointer (&self->ip, g_free);
   g_clear_pointer (&self->name, g_free);
 
@@ -235,7 +236,7 @@ stream_started_callback (gpointer userdata)
 static void
 end_stream_callback (gpointer userdata, GError *error)
 {
-  g_debug ("NdCCSink: Error received: %s", error->message);
+  g_debug ("NdCCSink: Receiver connection ended");
 
   nd_cc_sink_sink_stop_stream (ND_SINK (userdata));
 }
@@ -243,14 +244,12 @@ end_stream_callback (gpointer userdata, GError *error)
 static void
 nd_cc_sink_sink_stop_stream_int (NdCCSink *self)
 {
+  if (self->http_server)
+    g_signal_handlers_disconnect_by_data (self->http_server, self);
   cc_ctrl_finish (&self->ctrl);
   self->ctrl.http_server = NULL;
 
-  if (self->http_server)
-    {
-      g_signal_handlers_disconnect_by_data (self->http_server, self);
-      g_clear_object (&self->http_server);
-    }
+  g_clear_object (&self->http_server);
 }
 
 static void
@@ -345,6 +344,8 @@ nd_cc_sink_sink_to_uri (NdSink *sink)
   /* protocol */
   g_hash_table_insert (params, "protocol", g_strdup_printf ("%d", protocol));
 
+  g_hash_table_insert (params, "interface", g_strdup_printf ("%d", self->interface));
+
   /* remote name */
   g_hash_table_insert (params, "name", g_strdup (self->name));
 
@@ -393,10 +394,13 @@ nd_cc_sink_sink_start_stream (NdSink *sink)
 {
   NdCCSink *self = ND_CC_SINK (sink);
   gboolean have_cc_codecs;
-  GStrv missing_video = NULL, missing_audio = NULL;
+  g_auto(GStrv) missing_video = NULL;
+  g_auto(GStrv) missing_audio = NULL;
 
   g_return_val_if_fail (self->state == ND_SINK_STATE_DISCONNECTED, NULL);
 
+  if (self->interface <= 0)
+    goto error;
   g_assert (self->http_server == NULL);
   self->http_server = cc_http_server_new (self->ip);
 
@@ -449,11 +453,12 @@ nd_cc_sink_sink_start_stream (NdSink *sink)
   self->state = ND_SINK_STATE_WAIT_SOCKET;
   g_object_notify (G_OBJECT (self), "state");
 
-  self->cancellable = g_cancellable_new ();
-  self->ctrl.cancellable = self->cancellable;
-  self->ctrl.comm.cancellable = self->cancellable;
+  if (self->state != ND_SINK_STATE_WAIT_SOCKET)
+    return g_object_ref (sink);
+  self->ctrl.cancellable = g_cancellable_new ();
+  self->ctrl.comm.cancellable = self->ctrl.cancellable;
+  self->ctrl.comm.interface_index = self->interface;
 
-  g_debug ("NdCCSink: Attempting connection to Chromecast %s at IP %s", self->name, self->ip);
   if (!cc_ctrl_connection_init (&self->ctrl, self->ip))
     {
       g_warning ("NdCCSink: Failed to init cc-ctrl");
@@ -463,6 +468,7 @@ nd_cc_sink_sink_start_stream (NdSink *sink)
   return g_object_ref (sink);
 
 error:
+  nd_cc_sink_sink_stop_stream_int (self);
   g_warning ("NdCCSink: Error starting screencast!");
   self->state = ND_SINK_STATE_ERROR;
   g_object_notify (G_OBJECT (self), "state");
@@ -502,46 +508,22 @@ nd_cc_sink_new (GSocketClient *client,
 NdCCSink *
 nd_cc_sink_from_uri (gchar *uri)
 {
-  GHashTable *params = nd_uri_helpers_parse_uri (uri);
+  g_autoptr(GHashTable) params = nd_uri_helpers_parse_uri (uri);
+  guint64 type, index;
+  if (!params || !g_hash_table_contains (params, "protocol") ||
+      !g_hash_table_contains (params, "interface") ||
+      !g_ascii_string_to_unsigned (g_hash_table_lookup (params, "protocol"),
+                                   10, protocol, protocol, &type, NULL) ||
+      !g_ascii_string_to_unsigned (g_hash_table_lookup (params, "interface"),
+                                   10, 1, G_MAXINT, &index, NULL))
+    return NULL;
 
-  /* protocol */
-  const gchar *protocol_in_uri_str = g_hash_table_lookup (params, "protocol");
-
-  ;
-  NdSinkProtocol protocol_in_uri = g_ascii_strtoll (protocol_in_uri_str, NULL, 10);
-  if (protocol != protocol_in_uri)
-    {
-      g_warning ("NdCCSink: Attempted to create sink whose protocol (%s) doesn't match the URI (%s)",
-                 g_enum_to_string (ND_TYPE_SINK_PROTOCOL, protocol),
-                 g_enum_to_string (ND_TYPE_SINK_PROTOCOL, protocol_in_uri));
-      return NULL;
-    }
-
-  /* client */
-  GSocketClient *client = g_socket_client_new ();
-  if (!client)
-    {
-      g_warning ("NdCCSink: Failed to instantiate GSocketClient");
-      return NULL;
-    }
-
-  /* remote name */
   gchar *name = g_hash_table_lookup (params, "name");
-  if (!name)
-    {
-      g_warning ("NdCCSink: Failed to find remote name in the URI %s", uri);
-      return NULL;
-    }
-
-  /* remote ip */
   gchar *ip = g_hash_table_lookup (params, "ip");
-  if (!ip)
-    {
-      g_warning ("NdCCSink: Failed to find remote IP address in the URI %s", uri);
-      return NULL;
-    }
-
-  return nd_cc_sink_new (client, name, ip, NULL, 0);
+  if (!name || !*name || !ip || !g_hostname_is_ip_address (ip))
+    return NULL;
+  g_autoptr(GSocketClient) client = g_socket_client_new ();
+  return nd_cc_sink_new (client, name, ip, name, (gint) index);
 }
 
 guint
