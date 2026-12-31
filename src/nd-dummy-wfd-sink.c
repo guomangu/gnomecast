@@ -41,6 +41,9 @@ struct _NdDummyWFDSink
   WfdServer     *server;
   WfdClient     *wfd_client;
   guint          server_source_id;
+#ifdef ND_TEST_P2P_TIMEOUT
+  guint          test_ticks;
+#endif
 };
 
 enum {
@@ -91,11 +94,13 @@ nd_dummy_wfd_sink_get_property (GObject    *object,
     {
 #ifdef ND_TEST_P2P_TIMEOUT
     case PROP_TEST_PHASE:
-      g_value_set_static_string (value, "config");
+      g_value_set_static_string (value, sink->test_ticks >= 7 ? "ip-config" : "config");
       break;
 
     case PROP_TEST_ERROR:
-      g_value_set_static_string (value, sink->state == ND_SINK_STATE_ERROR ? "config-failed" : NULL);
+      g_value_set_static_string (value, sink->state != ND_SINK_STATE_ERROR ? NULL :
+                                 g_strcmp0 (g_getenv ("GND_TEST_P2P"), "supplicant-timeout") == 0 ?
+                                 "supplicant-timeout" : "config-failed");
       break;
 #endif
     case PROP_UUID:
@@ -300,12 +305,28 @@ server_create_audio_source_cb (NdDummyWFDSink *sink, WfdServer *server)
 }
 
 #ifdef ND_TEST_P2P_TIMEOUT
+/* Repeated notifications within a stage must not restart its deadline. */
+static gboolean
+simulate_progress (gpointer data)
+{
+  NdDummyWFDSink *self = data;
+  self->test_ticks++;
+  if (self->test_ticks >= 14 && g_strcmp0 (g_getenv ("GND_TEST_P2P"), "rtsp") == 0)
+    {
+      self->state = ND_SINK_STATE_WAIT_SOCKET;
+      g_object_notify (G_OBJECT (self), "state");
+    }
+  else
+    g_object_notify (G_OBJECT (self), "p2p-phase");
+  return G_SOURCE_CONTINUE;
+}
+
 static gboolean
 simulate_link_loss (gpointer data)
 {
   NdDummyWFDSink *self = data;
   self->server_source_id = 0;
-  self->state = g_strcmp0 (g_getenv ("GND_TEST_P2P"), "error") == 0 ?
+  self->state = g_strcmp0 (g_getenv ("GND_TEST_P2P"), "disconnect") != 0 ?
     ND_SINK_STATE_ERROR : ND_SINK_STATE_DISCONNECTED;
   g_object_notify (G_OBJECT (self), "state");
   return G_SOURCE_REMOVE;
@@ -327,7 +348,11 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
     {
       const gchar *mode = g_getenv ("GND_TEST_P2P");
       self->state = ND_SINK_STATE_WAIT_P2P;
-      if (g_strcmp0 (mode, "disconnect") == 0 || g_strcmp0 (mode, "error") == 0)
+      self->test_ticks = 0;
+      if (g_strcmp0 (mode, "ip") == 0 || g_strcmp0 (mode, "rtsp") == 0)
+        self->server_source_id = g_timeout_add (100, simulate_progress, self);
+      else if (g_strcmp0 (mode, "disconnect") == 0 || g_strcmp0 (mode, "error") == 0 ||
+               g_strcmp0 (mode, "supplicant-timeout") == 0)
         self->server_source_id = g_timeout_add (600, simulate_link_loss, self);
       return g_object_ref (sink);
     }
