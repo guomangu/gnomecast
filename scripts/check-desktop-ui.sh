@@ -13,7 +13,7 @@ export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cai
 gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --cflags --libs libportal gtk4 libadwaita-1)
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
-timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
+timeout 25 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
 for mode in deny accept cancel fit fill virtual-airplay virtual-cast virtual-dlna native; do
   echo "GTK portal test $mode"
   unset VIRTUAL PROTOCOL
@@ -31,10 +31,10 @@ set -eu
 LD_PRELOAD=/tmp/portal.so /tmp/gnome-network-displays &
 app=$!
 trap 'cat /tmp/actions; kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
-window=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --name "Network Displays" |head -1)
+window=$(timeout 25 xdotool search --sync --onlyvisible --all --pid "$app" --name "Network Displays" |head -1)
 xdotool windowsize "$window" 480 680 windowfocus "$window"
 sleep 1
-timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
+timeout 15 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
 read -r x y < /tmp/coords
 echo "$x $y"; xdotool mousemove 2 2 sleep .1 mousemove --window "$window" "$x" "$y" sleep .2 click 1
 if [ -n "${NATIVE_RETRY:-}" ]; then

@@ -21,7 +21,7 @@ Le processus de découverte et celui de lecture ont des durées de vie distincte
 
 L’identité d’une route Go associe protocole, identifiant et interface. Le rapprochement avec une cible Cast native exige aussi un identifiant Cast normalisé sur la même interface. Une ligne regroupée offre un choix explicite de moteur. Pour Wi-Fi Direct, le filtre associe le périphérique P2P à sa carte par correspondance complète du nom. Le diagnostic distingue les refus mDNS et SSDP de la découverte P2P.
 
-Chaque tentative porte une génération. La sélection du récepteur précède la demande au portail. Une réponse obsolète ne doit jamais relancer la capture. GTK arrête la session à la révocation. Le seul repli X11 concerne le trajet natif quand le portail est indisponible sur une session X11. Le [complément Linux](../engine/portal/README.md) consomme une fois le socket autorisé et le nœud remis par GTK. Un refus ne déclenche pas de seconde demande automatique.
+Chaque tentative porte une génération. La sélection du récepteur précède la demande au portail. Une réponse obsolète ne doit jamais relancer la capture. GTK arrête la session à la révocation. Les quatre routes GTK exigent le portail, même sous X11. Elles acceptent un seul écran, une fenêtre ou un écran virtuel proposé par le portail. Les espaces de travail GNOME numérotés ne sont pas des sources de capture. Le [complément Linux](../engine/portal/README.md) consomme une fois le socket autorisé et le nœud remis par GTK. Un refus ne déclenche pas de seconde demande automatique.
 
 ## Transport des sources
 
