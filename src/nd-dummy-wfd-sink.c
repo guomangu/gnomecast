@@ -43,6 +43,7 @@ struct _NdDummyWFDSink
   guint          server_source_id;
 #ifdef ND_TEST_P2P_TIMEOUT
   guint          test_ticks;
+  gboolean       test_group;
 #endif
 };
 
@@ -64,6 +65,8 @@ enum {
 #ifdef ND_TEST_P2P_TIMEOUT
   PROP_TEST_PHASE,
   PROP_TEST_ERROR,
+  PROP_TEST_GROUP,
+  PROP_TEST_PATTERN,
 #endif
   PROP_LAST = PROP_UUID,
 };
@@ -93,6 +96,14 @@ nd_dummy_wfd_sink_get_property (GObject    *object,
   switch (prop_id)
     {
 #ifdef ND_TEST_P2P_TIMEOUT
+    case PROP_TEST_GROUP:
+      g_value_set_static_string (value, sink->test_group ? "p2p-wlan0-0" : NULL);
+      break;
+
+    case PROP_TEST_PATTERN:
+      g_value_set_static_string (value, "p2p-wlan0-*");
+      break;
+
     case PROP_TEST_PHASE:
       g_value_set_static_string (value, sink->test_ticks >= 7 ? "ip-config" : "config");
       break;
@@ -173,6 +184,10 @@ nd_dummy_wfd_sink_class_init (NdDummyWFDSinkClass *klass)
 
   object_class->get_property = nd_dummy_wfd_sink_get_property;
 #ifdef ND_TEST_P2P_TIMEOUT
+  g_object_class_install_property (object_class, PROP_TEST_GROUP,
+    g_param_spec_string ("p2p-group", NULL, NULL, NULL, G_PARAM_READABLE));
+  g_object_class_install_property (object_class, PROP_TEST_PATTERN,
+    g_param_spec_string ("p2p-pattern", NULL, NULL, NULL, G_PARAM_READABLE));
   g_object_class_install_property (object_class, PROP_TEST_PHASE,
     g_param_spec_string ("p2p-phase", NULL, NULL, NULL, G_PARAM_READABLE));
   g_object_class_install_property (object_class, PROP_TEST_ERROR,
@@ -305,6 +320,25 @@ server_create_audio_source_cb (NdDummyWFDSink *sink, WfdServer *server)
 }
 
 #ifdef ND_TEST_P2P_TIMEOUT
+static gboolean
+simulate_group (gpointer data)
+{
+  NdDummyWFDSink *self = data;
+  if (!self->test_group)
+    {
+      self->test_group = TRUE;
+      g_object_notify (G_OBJECT (self), "p2p-group");
+      if (g_strcmp0 (g_getenv ("GND_TEST_P2P"), "group-stream") == 0)
+        return G_SOURCE_CONTINUE;
+      self->server_source_id = 0;
+      return G_SOURCE_REMOVE;
+    }
+  self->server_source_id = 0;
+  self->state = ND_SINK_STATE_STREAMING;
+  g_object_notify (G_OBJECT (self), "state");
+  return G_SOURCE_REMOVE;
+}
+
 /* Repeated notifications within a stage must not restart its deadline. */
 static gboolean
 simulate_progress (gpointer data)
@@ -349,7 +383,14 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
       const gchar *mode = g_getenv ("GND_TEST_P2P");
       self->state = ND_SINK_STATE_WAIT_P2P;
       self->test_ticks = 0;
-      if (g_strcmp0 (mode, "ip") == 0 || g_strcmp0 (mode, "rtsp") == 0)
+      self->test_group = FALSE;
+      if (!self->missing_video_codec)
+        self->missing_video_codec = gtk_string_list_new (NULL);
+      if (!self->missing_audio_codec)
+        self->missing_audio_codec = gtk_string_list_new (NULL);
+      if (g_strcmp0 (mode, "group") == 0 || g_strcmp0 (mode, "group-stream") == 0)
+        self->server_source_id = g_timeout_add (350, simulate_group, self);
+      else if (g_strcmp0 (mode, "ip") == 0 || g_strcmp0 (mode, "rtsp") == 0)
         self->server_source_id = g_timeout_add (100, simulate_progress, self);
       else if (g_strcmp0 (mode, "disconnect") == 0 || g_strcmp0 (mode, "error") == 0 ||
                g_strcmp0 (mode, "supplicant-timeout") == 0)
