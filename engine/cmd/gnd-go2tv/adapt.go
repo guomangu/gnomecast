@@ -1,13 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,6 +38,49 @@ type mediaInfo struct {
 	} `json:"format"`
 }
 
+// Linux delivers Pdeathsig when the creating thread exits. Keep that OS
+// thread alive through Wait so Go cannot retire it during a long conversion.
+// CommandContext handles cancellation (including IPC EOF) on a separate goroutine.
+func runMediaTool(ctx context.Context, cmd *exec.Cmd) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	cmd.WaitDelay = 500 * time.Millisecond
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// Let Cmd.Wait own the pipe readers so WaitDelay also bounds a stuck writer.
+type mediaOutput struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *mediaOutput) Write(data []byte) (int, error) {
+	if len(data) > b.limit-b.buf.Len() {
+		return 0, errors.New("media tool output too large")
+	}
+	return b.buf.Write(data)
+}
+
+func encoderList(ctx context.Context) (string, error) {
+	query, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(query, "ffmpeg", "-hide_banner", "-encoders")
+	output := &mediaOutput{limit: 1024 * 1024}
+	cmd.Stdout = output
+	if err := runMediaTool(query, cmd); err != nil {
+		return "", err
+	}
+	return output.buf.String(), nil
+}
+
 func inspectFile(ctx context.Context, file *os.File) (mediaInfo, error) {
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -45,17 +89,12 @@ func inspectFile(ctx context.Context, file *os.File) (mediaInfo, error) {
 		"-of", "json", "/proc/self/fd/3")
 	cmd.ExtraFiles = []*os.File{file}
 	var result mediaInfo
-	rd, err := cmd.StdoutPipe()
-	if err != nil {
+	output := &mediaOutput{limit: 256 * 1024}
+	cmd.Stdout = output
+	if err := runMediaTool(probe, cmd); err != nil {
 		return result, err
 	}
-	if err = cmd.Start(); err != nil {
-		return result, err
-	}
-	data, err := io.ReadAll(io.LimitReader(rd, 256*1024+1))
-	rd.Close()
-	wait := cmd.Wait()
-	if err != nil || wait != nil || len(data) > 256*1024 || json.Unmarshal(data, &result) != nil {
+	if json.Unmarshal(output.buf.Bytes(), &result) != nil {
 		return mediaInfo{}, errors.New("unsupported media")
 	}
 	return result, nil
@@ -114,6 +153,9 @@ func conversion(info mediaInfo, ext string) (args []string, suffix string) {
 func prepareFile(ctx context.Context, r request) (string, func(), error) {
 	path := r.Source.Path
 	noop := func() {}
+	if ctx.Err() != nil {
+		return "", noop, ctx.Err()
+	}
 	if r.Route.Protocol == "dlna" || r.Route.AudioOnly {
 		return path, noop, nil
 	}
@@ -159,14 +201,14 @@ func prepareFile(ctx context.Context, r request) (string, func(), error) {
 		if arg != "libx264" {
 			continue
 		}
-		encoders, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
+		encoders, err := encoderList(ctx)
 		if err != nil {
 			cleanup()
 			return "", noop, errors.New("encoder query failed")
 		}
-		if strings.Contains(string(encoders), " libx264 ") {
+		if strings.Contains(encoders, " libx264 ") {
 			args = append(args, "-preset", "veryfast", "-crf", "21")
-		} else if strings.Contains(string(encoders), " libopenh264 ") {
+		} else if strings.Contains(encoders, " libopenh264 ") {
 			args[i] = "libopenh264"
 			args = append(args, "-b:v", "3M")
 		} else {
@@ -179,7 +221,7 @@ func prepareFile(ctx context.Context, r request) (string, func(), error) {
 	flags = append(flags, "-fs", strconv.FormatUint(limit, 10), "-movflags", "+faststart", dest)
 	cmd := exec.CommandContext(ctx, "ffmpeg", flags...)
 	cmd.ExtraFiles = []*os.File{f}
-	if cmd.Run() != nil {
+	if runMediaTool(ctx, cmd) != nil {
 		cleanup()
 		return "", noop, errors.New("conversion failed")
 	}
