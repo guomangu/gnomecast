@@ -246,3 +246,9 @@ test('file-info', executable('test-file-info',
   include_directories: include_directories('.'),
   dependencies: gnome_nd_common_deps,
   build_by_default: false), timeout: 90)
+
+test('file-stream', executable('test-file-stream',
+  '../tests/test-file-stream.c', 'nd-file-info.c', 'nd-file-stream.c',
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps + [file_bridge_dep],
+  build_by_default: false), timeout: 150)
