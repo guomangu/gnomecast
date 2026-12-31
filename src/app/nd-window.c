@@ -83,6 +83,12 @@ struct _NdWindow
   guint                  file_drain;
   GtkButton             *file_pause;
   GtkLabel              *control_status;
+  GtkRange              *file_seek;
+  GtkLabel              *position_status;
+  GtkWidget             *position_box;
+  gint64                 position_ms, duration_ms;
+  guint                  seek_timer;
+  gboolean               seekable, updating_seek, seeking;
   GtkWidget             *photo_options;
   GtkSpinButton         *photo_seconds;
   gboolean               paused;
@@ -812,6 +818,88 @@ file_error (NdFileStream *stream, const gchar *message, NdWindow *self)
     }
 }
 
+static gchar *
+format_position (gint64 ms)
+{
+  if (ms < 0)
+    return g_strdup ("--:--");
+  gint64 seconds = ms / 1000;
+  return g_strdup_printf ("%02" G_GINT64_FORMAT ":%02" G_GINT64_FORMAT,
+                          seconds / 60, seconds % 60);
+}
+
+static void
+show_position (NdWindow *self)
+{
+  self->updating_seek = TRUE;
+  gtk_range_set_range (self->file_seek, 0, MAX (1, self->duration_ms - 1));
+  gtk_range_set_value (self->file_seek, MAX (0, self->position_ms));
+  self->updating_seek = FALSE;
+  gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), self->seekable && !self->seeking);
+  g_autofree gchar *position = format_position (self->position_ms);
+  g_autofree gchar *duration = format_position (self->duration_ms);
+  g_autofree gchar *label = g_strdup_printf ("%s / %s%s%s", position, duration,
+    self->seekable ? "" : " · ", self->seekable ? "" : _("Seeking unavailable on this receiver or file."));
+  gtk_label_set_text (self->position_status, label);
+}
+
+static void
+player_progress (NdFilePlayer *player, gint64 position, gint64 duration, gboolean seekable, NdWindow *self)
+{
+  if (!self->file_route || !gtk_widget_get_visible (self->position_box))
+    return;
+  self->position_ms = position;
+  self->duration_ms = duration;
+  self->seekable = seekable;
+  if (self->seeking)
+    {
+      self->seeking = FALSE;
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+      gtk_widget_set_visible (GTK_WIDGET (self->control_status), FALSE);
+    }
+  if (!seekable)
+    g_clear_handle_id (&self->seek_timer, g_source_remove);
+  if (!self->seek_timer)
+    show_position (self);
+}
+
+static gboolean
+submit_seek (gpointer data)
+{
+  NdWindow *self = data;
+  self->seek_timer = 0;
+  gint64 target = (gint64) gtk_range_get_value (self->file_seek);
+  if (!self->file_route || !self->seekable || target == self->position_ms)
+    {
+      show_position (self);
+      return G_SOURCE_REMOVE;
+    }
+  self->seeking = nd_file_player_seek (self->player, target);
+  if (self->seeking)
+    {
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
+      gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), FALSE);
+      gtk_label_set_text (self->control_status, _("Waiting for the receiver…"));
+    }
+  else
+    {
+      show_position (self);
+      gtk_label_set_text (self->control_status, _("The receiver did not confirm the seek. Try again."));
+    }
+  gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+seek_changed (NdWindow *self)
+{
+  if (self->updating_seek || !self->file_route || !self->seekable ||
+      !gtk_widget_is_sensitive (GTK_WIDGET (self->file_seek)))
+    return;
+  g_clear_handle_id (&self->seek_timer, g_source_remove);
+  self->seek_timer = g_timeout_add (250, submit_seek, self);
+}
+
 static void
 toggle_pause (NdWindow *self)
 {
@@ -819,9 +907,12 @@ toggle_pause (NdWindow *self)
     {
       if (!gtk_widget_get_sensitive (GTK_WIDGET (self->file_pause)))
         return;
+      g_clear_handle_id (&self->seek_timer, g_source_remove);
+      show_position (self);
       if (nd_file_player_set_paused (self->player, !self->paused))
         {
           gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), FALSE);
+          gtk_widget_set_sensitive (GTK_WIDGET (self->file_seek), FALSE);
           gtk_label_set_text (self->control_status, _("Waiting for the receiver…"));
         }
       else
@@ -1457,9 +1548,12 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
 {
   close_pair_dialog (self);
   gtk_widget_set_sensitive (GTK_WIDGET (self->forget_pairing), !nd_file_player_busy (player));
+  g_clear_handle_id (&self->seek_timer, g_source_remove);
+  self->seeking = FALSE;
   if (g_str_equal (state, "control_failed"))
     {
       gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
+      show_position (self);
       gtk_label_set_text (self->control_status, detail);
       gtk_widget_set_visible (GTK_WIDGET (self->control_status), TRUE);
       return;
@@ -1467,6 +1561,15 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
   gtk_widget_set_visible (GTK_WIDGET (self->control_status), FALSE);
   gtk_widget_set_sensitive (GTK_WIDGET (self->file_pause), TRUE);
   self->paused = g_str_equal (state, "paused");
+  gboolean show_seek = self->file_route && (self->paused || g_str_equal (state, "playing"));
+  gtk_widget_set_visible (self->position_box, show_seek);
+  if (!show_seek)
+    {
+      self->position_ms = self->duration_ms = -1;
+      self->seekable = FALSE;
+    }
+  else
+    show_position (self);
   gtk_button_set_label (self->file_pause, self->paused ? _("Resume") : _("Pause"));
   gtk_widget_set_visible (GTK_WIDGET (self->file_pause), self->file_route &&
                           (self->paused || g_str_equal (state, "playing")));
@@ -2244,6 +2347,7 @@ gnome_nd_window_dispose (GObject *obj)
 {
   NdWindow *self = ND_WINDOW (obj);
 
+  g_clear_handle_id (&self->seek_timer, g_source_remove);
   close_pair_dialog (self);
   g_clear_pointer (&self->file_route, nd_route_free);
   g_clear_object (&self->queue);
@@ -2319,6 +2423,9 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, codec_install_video);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, file_pause);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, control_status);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, position_box);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, file_seek);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, position_status);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_options);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, photo_seconds);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, stream_cancel);
@@ -2407,6 +2514,8 @@ gnome_nd_window_init (NdWindow *self)
       g_signal_connect_object (self->refresh_routes, "clicked",
                                G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "transport", G_CALLBACK (player_transport), self, 0);
+      g_signal_connect_object (self->file_seek, "value-changed", G_CALLBACK (seek_changed), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->player, "progress", G_CALLBACK (player_progress), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
       const gchar *software_help = _("Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load.");
       gtk_widget_set_tooltip_text (GTK_WIDGET (self->software_button), software_help);
