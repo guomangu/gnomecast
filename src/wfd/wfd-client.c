@@ -113,6 +113,8 @@ wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags pro
     &self->params->selected_codec, wfd_media_factory_probe_profile, &index);
   if (!self->params->selected_resolution)
     return;
+  g_object_set_data (G_OBJECT (self), "wfd-encoder-high",
+                     GINT_TO_POINTER (self->params->selected_codec->profile == WFD_H264_PROFILE_HIGH));
   g_object_set_data (G_OBJECT (self), "wfd-encoder-index", GINT_TO_POINTER (index + 1));
   g_debug ("selected resolution %i, %i @%i", self->params->selected_resolution->width, self->params->selected_resolution->height, self->params->selected_resolution->refresh_rate);
 

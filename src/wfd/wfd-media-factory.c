@@ -378,10 +378,17 @@ create_video (WfdMediaFactory *self, GstBin *bin, gint index)
                 "disable-passthrough", TRUE,
                 NULL);
 
-  /* Permit both constrained-baseline and baseline. Would constrained-baseline be sufficient? */
-  caps = gst_caps_from_string ("video/x-h264,stream-format=byte-stream,profile=constrained-baseline");
-  gst_caps_append (caps,
-                   gst_caps_from_string ("video/x-h264,stream-format=byte-stream,profile=baseline"));
+  /* Constrain the encoder itself before the parser and before preroll. */
+  GstRTSPContext *ctx = gst_rtsp_context_get_current ();
+  gboolean high = ctx && ctx->client && g_object_get_data (G_OBJECT (ctx->client), "wfd-encoder-high");
+  GstElement *profile_filter = make_in_bin (bin, "capsfilter", "wfd-encoder-profile");
+  if (!profile_filter)
+    return NULL;
+  caps = gst_caps_from_string (high ? "video/x-h264,profile=high" :
+                                     "video/x-h264,profile=(string){ constrained-baseline, baseline }");
+  g_object_set (profile_filter, "caps", caps, NULL);
+  caps = gst_caps_make_writable (g_steal_pointer (&caps));
+  gst_caps_set_simple (caps, "stream-format", G_TYPE_STRING, "byte-stream", NULL);
   codecfilter = make_in_bin (bin, "capsfilter", "wfd-codecfilter");
   if (!codecfilter)
     return NULL;
@@ -404,6 +411,7 @@ create_video (WfdMediaFactory *self, GstBin *bin, gint index)
                                     convert,
                                     queue_pre_encoder,
                                     encoder,
+                                    profile_filter,
                                     encoding_perf,
                                     parse,
                                     codecfilter,
