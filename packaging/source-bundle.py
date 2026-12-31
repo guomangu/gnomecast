@@ -23,7 +23,7 @@ def subset(module, dest):
     stream = "".join(
         sp.check_output(["go", "list", "-mod=vendor", "-test", "-deps", *flags,
                          "-json=" + fields, "./cmd/gnd-go2tv",
-                         "go2tv.app/screencast/capture"], cwd=module, text=True)
+                         "go2tv.app/screencast/capture", "go2tv.app/screencast/internal/pipeline"], cwd=module, text=True)
         for flags in ([], ["-race"])
     )
     decoder = json.JSONDecoder()
@@ -90,7 +90,7 @@ def main():
         if not filecmp.cmp(root / "gnd-go2tv", rebuilt, shallow=False):
             raise SystemExit("Rebuilt helper differs from staged executable")
         sp.run(["go", "test", "-mod=vendor", "-race", "./cmd/gnd-go2tv",
-                "go2tv.app/screencast/capture"], cwd=dest, check=True)
+                "go2tv.app/screencast/capture", "go2tv.app/screencast/internal/pipeline"], cwd=dest, check=True)
         name = f"gnomecast-{revision}-sources.tar.xz"
         sp.run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner",
                 "--mtime=@0", "--mode=u+rwX,go+rX,go-w", "-cJf", Path(tmp) / name,
