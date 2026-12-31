@@ -13,6 +13,7 @@
     "license_file": "COPYING",
     "build": {
       "meson_minimum": "0.59.0",
+      "meson_tested": "1.12.1",
       "buildtype": "debugoptimized",
       "build_app": true,
       "build_daemon": true,

@@ -3,8 +3,25 @@
 ## Bases amont
 
 Le dépôt dérive de GND 2b26c90. Le tag v3.0.0 de Go2TV est vérifié séparément. Voir [sources](upstream.md) et [écarts fonctionnels](parity.md).
-La préparation Fedora 45 utilise [Podman](../build-aux/README.md) et la [matrice Meson](../scripts/README.md) sur une extraction de `git archive 2b26c90` puis sur main. Construction de l’image en cours. Aucun résultat matériel.
+La préparation Fedora 45 utilise [Podman](../build-aux/README.md) et la [matrice Meson](../scripts/README.md) sur une extraction de `git archive 2b26c90` puis sur main. Image construite. Aucun résultat matériel.
 
 ## Contrat public
 
-Le commit 378e3f2 convertit les protocoles internes 3, 4 et 5 vers les identifiants publics 1, 2 et 3. Les types factices et inconnus donnent 0. Test Meson public-protocol en attente de compilation. Le code initial demande une capture au démarrage et autorise un repli X11 sur erreur du portail. Déplacer cette demande après sélection de la cible au lot 2.
+Le commit 378e3f2 convertit les protocoles internes 3, 4 et 5 vers les identifiants publics 1, 2 et 3. Les types factices et inconnus donnent 0. Test Meson public-protocol réussi. Le code initial demande une capture au démarrage et autorise un repli X11 sur erreur du portail. Déplacer cette demande après sélection de la cible au lot 2.
+
+## Prototypes au commit 69ac866
+
+Les archives passent `python3 scripts/verify-upstream.py ../../state/go2tv`. Go 1.27.5 réussit `go mod download`, `go mod verify`, `go list ./...` et `go test ./soapcalls ./httphandlers ./devices ./castprotocol ./airplaycast`. Sur le poste, `go test ./...` signale libpipewire-0.3.pc manquant. Nouvelle vérification prévue dans l’image Go.
+
+En Fedora 45, Avahi avec démon passe 5 tests amont puis 7 dans le dérivé, dont public-protocol et wfd-pattern. La mire synthétique et le son atteignent des sinks GStreamer factices deux fois avec horodatage valide. L’encodage et la réception RTSP sur téléviseur restent non vérifiés.
+
+```sh
+python3 scripts/prepare-go2tv.py ../../state/go2tv ../../state/go-lot1
+cd ../../state/go-lot1
+export GOTOOLCHAIN=go1.27.5 GOPROXY=off
+go mod vendor
+go build -mod=vendor -trimpath -buildvcs=false -o ../gnd-go2tv ./cmd/gnd-go2tv
+python3 ../../workspace/gnomecast/tests/test-dlna.py ../gnd-go2tv
+```
+
+Essai DLNA local réussi avec et sans vendor. Le récepteur simulé contrôle les commandes SOAP, HEAD, Range et la fermeture du serveur après SIGTERM. Aucun décodage sur appareil. Les 268 dépendances du prototype n’incluent pas Fyne. Étape suivante, isoler les sessions et retarder la demande de capture.
