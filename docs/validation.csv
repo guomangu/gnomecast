@@ -9,3 +9,4 @@ F3,,,,,,,,,Fichier,DLNA,Go2TV,,,,,,,,,,non vérifié,,
 F4,,,,,,,,,Fichier,AirPlay,Go2TV,,,,,,,,,,non vérifié,,
 SIM-WFD,30bf06b,,,,,,,,Mire,Miracast,,,,,,,,,,,simulé,tests/test-wfd-pattern.c,Sans encodage ni client RTSP
 SIM-DLNA,f10948c,d0fcfc5,,,,,,,Fichier synthétique,DLNA,,,,,,,,,,,simulé,tests/test-dlna.py,HTTP local et SOAP sans décodage
+SIM-RTSP,6e2a9d9,,,Fedora 45,Xvfb,GStreamer rtspsrc,,lo,Mire,RTSP UDP,GND,H.264/AAC,1920x1080,,,,,,,,simulé,scripts/check-rtsp.sh,Sans négociation WFD

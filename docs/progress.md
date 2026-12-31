@@ -55,3 +55,7 @@ Avahi avec moteur 12/12, resolved sans moteur 11/11, tests Go avec -race et simu
 Après limitation de CGO_CFLAGS_ALLOW au drapeau PipeWire -fno-strict-overflow, la seconde exécution Go isolée Fedora 45 donne 41 paquets réussis, 12 sans test, un en échec (utils, TestURLtoListenIPandPort sans route dans le conteneur). Le test utils passe sur l’hôte. La seconde image ne fournit pas FFmpeg. Les deux échecs multimédias observés sur l’hôte restent ouverts.
 
 `scripts/media-fixtures.sh` vérifié avec FFmpeg 8.1.4. Les sept fichiers multimédias valides sont décodés localement. Les fixtures ne constituent aucune preuve de réception sur appareil.
+
+## Vérification du flux RTSP
+
+`scripts/check-rtsp.sh 6e2a9d9` sous Xvfb, GTK 360×480 et conteneur media Fedora 45 hors réseau. La mire sur le sink factice est reçue par un client RTSP standard. 214 paquets H.264 1920×1080 en 8,200 s et 387 paquets AAC en 8,256 s. Décodage strict des cinq premières secondes pour éviter la troncature du dernier paquet UDP à la coupure du test. Un réencapsulage intermédiaire ayant produit trois paquets audio seulement a été retiré. Le contrôle échoue si une piste dure moins de six secondes ou contient moins de 90 paquets. Les durées ne mesurent pas la synchronisation ni la latence. Ethernet, Wi-Fi Direct et récepteur externe non testés.
