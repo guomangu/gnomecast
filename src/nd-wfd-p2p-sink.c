@@ -532,10 +532,13 @@ closed_on_main (GObject *owner, GObject *client)
 
   g_debug ("NdWfdP2PSink: Client closed the connection");
 
+  /* The queued close holds this exact client alive. Copy only the
+   * failure flag, never a pointer owned by the RTSP worker. */
+  gboolean failed = g_object_get_data (client, "wfd-encoder-error") != NULL;
   nd_wfd_p2p_sink_sink_stop_stream_int (sink);
-
-  sink->state = ND_SINK_STATE_DISCONNECTED;
-  g_object_notify (G_OBJECT (sink), "state");
+  g_object_set_data (owner, "wfd-encoder-error", failed ? GINT_TO_POINTER (1) : NULL);
+  sink->state = failed ? ND_SINK_STATE_ERROR : ND_SINK_STATE_DISCONNECTED;
+  g_object_notify (owner, "state");
 }
 
 static void
@@ -825,6 +828,7 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
   if (self->stopping || self->state != ND_SINK_STATE_DISCONNECTED)
     return NULL;
 
+  g_object_set_data (G_OBJECT (sink), "wfd-encoder-error", NULL);
   g_autoptr(NdWFDP2PSink) guard = g_object_ref (self);
   g_autoptr(P2PAttempt) attempt = attempt_new (self);
   g_clear_pointer (&self->missing_firewall_zone, g_free);
@@ -903,6 +907,7 @@ nd_wfd_p2p_sink_sink_stop_stream (NdSink *sink)
 
   nd_wfd_p2p_sink_sink_stop_stream_int (self);
 
+  g_object_set_data (G_OBJECT (self), "wfd-encoder-error", NULL);
   self->state = ND_SINK_STATE_DISCONNECTED;
   g_object_notify (G_OBJECT (self), "state");
 }

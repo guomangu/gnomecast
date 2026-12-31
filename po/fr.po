@@ -723,3 +723,12 @@ msgstr "Économie · Objectif 720p"
 
 msgid "Automatic"
 msgstr "Automatique"
+
+msgid "Miracast could not find a compatible H.264 encoder or progressive video mode. If available, install a GStreamer encoder supporting H.264 High Profile."
+msgstr "Miracast n’a pas trouvé d’encodeur H.264 ou de mode vidéo progressif compatible. Si possible, installez un encodeur GStreamer prenant en charge le profil High de H.264."
+
+msgid "Uncheck Economy to try Automatic."
+msgstr "Décochez « Économie » pour essayer le mode automatique."
+
+msgid "Try Economy to target 720p."
+msgstr "Essayez le mode « Économie » pour viser le 720p."

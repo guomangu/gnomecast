@@ -65,6 +65,7 @@ const static NdSinkProtocol protocol = ND_SINK_PROTOCOL_DUMMY_WFD_P2P;
 
 static void nd_dummy_wfd_sink_sink_iface_init (NdSinkIface *iface);
 static NdSink * nd_dummy_wfd_sink_sink_start_stream (NdSink *sink);
+static void nd_dummy_wfd_sink_sink_stop_stream_int (NdDummyWFDSink *self);
 static void nd_dummy_wfd_sink_sink_stop_stream (NdSink *sink);
 static gchar * nd_dummy_wfd_sink_sink_to_uri (NdSink *sink);
 
@@ -232,22 +233,30 @@ closed_on_main (GObject *owner, GObject *client)
 
   g_debug ("NdDummyWFDSink: Client closed the connection");
 
-  nd_dummy_wfd_sink_sink_stop_stream (ND_SINK (sink));
+  /* The queued close holds this exact client alive. Copy only the
+   * failure flag, never a pointer owned by the RTSP worker. */
+  gboolean failed = g_object_get_data (client, "wfd-encoder-error") != NULL;
+  nd_dummy_wfd_sink_sink_stop_stream_int (sink);
+  g_object_set_data (owner, "wfd-encoder-error", failed ? GINT_TO_POINTER (1) : NULL);
+  sink->state = failed ? ND_SINK_STATE_ERROR : ND_SINK_STATE_DISCONNECTED;
+  g_object_notify (owner, "state");
 }
 
 static void
 client_connected_cb (NdDummyWFDSink *sink, WfdClient *client, WfdServer *server)
 {
+  if (sink->server != server || sink->state != ND_SINK_STATE_WAIT_SOCKET)
+    return;
+
   g_debug ("NdDummyWFDSink: Got client connection");
 
   g_signal_handlers_disconnect_by_func (sink->server, client_connected_cb, sink);
-  sink->state = ND_SINK_STATE_WAIT_STREAMING;
-  g_object_notify (G_OBJECT (sink), "state");
-
   sink->wfd_client = g_object_ref (client);
 
   nd_client_event_connect (G_OBJECT (client), "play-request", G_OBJECT (sink), play_request_on_main);
   nd_client_event_connect (G_OBJECT (client), "closed", G_OBJECT (sink), closed_on_main);
+  sink->state = ND_SINK_STATE_WAIT_STREAMING;
+  g_object_notify (G_OBJECT (sink), "state");
 }
 
 static GstElement *
@@ -278,6 +287,7 @@ nd_dummy_wfd_sink_sink_start_stream (NdSink *sink)
   GStrv missing_video = NULL, missing_audio = NULL;
 
   g_return_val_if_fail (self->state == ND_SINK_STATE_DISCONNECTED, NULL);
+  g_object_set_data (G_OBJECT (sink), "wfd-encoder-error", NULL);
 
   g_assert (self->server == NULL);
   self->server = wfd_server_new ();
@@ -358,13 +368,8 @@ error:
 }
 
 static void
-nd_dummy_wfd_sink_sink_stop_stream (NdSink *sink)
+nd_dummy_wfd_sink_sink_stop_stream_int (NdDummyWFDSink *self)
 {
-  NdDummyWFDSink *self = ND_DUMMY_WFD_SINK (sink);
-
-  if (self->state == ND_SINK_STATE_DISCONNECTED)
-    return;
-
   if (self->server_source_id)
     {
       g_source_remove (self->server_source_id);
@@ -385,7 +390,18 @@ nd_dummy_wfd_sink_sink_stop_stream (NdSink *sink)
       g_signal_handlers_disconnect_by_data (server, self);
       wfd_server_purge (server);
     }
+}
 
+static void
+nd_dummy_wfd_sink_sink_stop_stream (NdSink *sink)
+{
+  NdDummyWFDSink *self = ND_DUMMY_WFD_SINK (sink);
+
+  if (self->state == ND_SINK_STATE_DISCONNECTED)
+    return;
+
+  nd_dummy_wfd_sink_sink_stop_stream_int (self);
+  g_object_set_data (G_OBJECT (self), "wfd-encoder-error", NULL);
   self->state = ND_SINK_STATE_DISCONNECTED;
   g_object_notify (G_OBJECT (self), "state");
 }
