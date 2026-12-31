@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package application
+
+import "go2tv.app/go2tv/v3/castprotocol/v2/cast"
+
+// Unlike SeekFromStart, preserve the caller's verified ID and pause state.
+func (a *Application) SeekSession(session int, positionMS int64, paused bool) error {
+	if session <= 0 || positionMS < 0 || a.media == nil || a.media.MediaSessionId != session {
+		return ErrMediaNotYetInitialised
+	}
+	resume := "PLAYBACK_START"
+	if paused {
+		resume = "PLAYBACK_PAUSE"
+	}
+	return a.sendMediaRecv(&cast.MediaHeader{PayloadHeader: cast.SeekHeader, MediaSessionId: session, CurrentTime: float32(float64(positionMS) / 1000), ResumeState: resume})
+}

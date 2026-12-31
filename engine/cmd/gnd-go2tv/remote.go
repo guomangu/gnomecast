@@ -96,6 +96,10 @@ func confirmRemote(ctx context.Context, pause bool, status remoteStatus, control
 }
 
 func monitorRemoteControlled(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration, control remoteControl) error {
+	return monitorWithProgress(ctx, playing, status, interval, control, nil)
+}
+
+func monitorWithProgress(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration, control remoteControl, progress *remoteProgress) error {
 	commands := fileControls(ctx)
 	if control == nil {
 		commands = nil
@@ -150,8 +154,20 @@ func monitorRemoteControlled(ctx context.Context, playing chan<- struct{}, statu
 				cmd.Finish(false)
 				continue
 			}
-			confirmed, terminal := confirmRemote(ctx, cmd.Pause, status, control, interval)
-			cmd.Finish(confirmed && ctx.Err() == nil)
+			var terminal error
+			if cmd.Seek {
+				var ok bool
+				ok, terminal = progress.confirm(ctx, status, cmd.PositionMS, cmd.Pause)
+				if ok && ctx.Err() == nil {
+					cmd.FinishSeek(progress.position, progress.duration)
+				} else {
+					cmd.Finish(false)
+				}
+			} else {
+				var confirmed bool
+				confirmed, terminal = confirmRemote(ctx, cmd.Pause, status, control, interval)
+				cmd.Finish(confirmed && ctx.Err() == nil)
+			}
 			if errors.Is(terminal, io.EOF) {
 				return nil
 			}
@@ -269,7 +285,27 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 				return read.status, nil
 			}
 		}
-		err = monitorRemoteControlled(ctx, playing, func(p context.Context) (string, string, error) {
+		var progress remoteProgress
+		if seek, ok := c.(interface{ SeekSession(int, int64, bool) error }); ok && r.Source.Kind == "file" && wantsProgress(ctx) {
+			progress.seek = func(p context.Context, target int64, paused bool) error {
+				id := session
+				result := make(chan error, 1)
+				go func() {
+					if p.Err() != nil {
+						result <- p.Err()
+						return
+					}
+					result <- seek.SeekSession(id, target, paused)
+				}()
+				select {
+				case <-p.Done():
+					return p.Err()
+				case err := <-result:
+					return err
+				}
+			}
+		}
+		err = monitorWithProgress(ctx, playing, func(p context.Context) (string, string, error) {
 			s, e := readStatus(p)
 			if e != nil {
 				return "", "", e
@@ -283,6 +319,9 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			} else if session != 0 && s.PlayerState != "IDLE" {
 				replaced.Store(true)
 				return "", "", errReplaced
+			}
+			if r.Source.Kind == "file" && s.PlayerState != "IDLE" {
+				progress.update(p, float64(s.CurrentTime), float64(s.Duration), float64(s.Duration), session > 0 && s.StreamType == "BUFFERED")
 			}
 			return s.PlayerState, s.IdleReason, nil
 		}, a.interval, func(p context.Context, pause bool) error {
@@ -312,7 +351,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			case <-p.Done():
 				return p.Err()
 			}
-		})
+		}, &progress)
 		if err != nil {
 			if r.Source.Kind == "file" {
 				if session == 0 || replaced.Load() {
@@ -370,7 +409,13 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		}
 		var item uint64
 		replaced := false
-		err = monitorRemoteControlled(ctx, playing, func(p context.Context) (string, string, error) {
+		var progress remoteProgress
+		if seek, ok := c.(interface {
+			Seek(context.Context, int) error
+		}); ok && r.Source.Kind == "file" && wantsProgress(ctx) && !req.Image {
+			progress.seek = func(p context.Context, target int64, paused bool) error { return seek.Seek(p, int(target/1000)) }
+		}
+		err = monitorWithProgress(ctx, playing, func(p context.Context) (string, string, error) {
 			s, e := c.GetStatus(p)
 			if e == nil {
 				if item != 0 && item != s.ItemID && (s.ItemID != 0 || s.PlayerState != "IDLE") {
@@ -378,6 +423,9 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 					return "", "", errReplaced
 				}
 				item = s.ItemID
+				if r.Source.Kind == "file" && s.PlayerState != "IDLE" {
+					progress.update(p, s.Current, s.Duration, s.SeekableEnd, item != 0 && !s.Live)
+				}
 			}
 			return s.PlayerState, s.IdleReason, e
 		}, a.interval, func(p context.Context, pause bool) error {
@@ -392,7 +440,7 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 				return actions.Pause(p)
 			}
 			return actions.Play(p)
-		})
+		}, &progress)
 		if replaced {
 			return errReplaced
 		}

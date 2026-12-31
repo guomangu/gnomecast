@@ -23,6 +23,7 @@ import (
 var errLegacyControl = errors.New("AirPlay video control failed")
 
 type legacyVideo struct {
+	progress                  *remoteProgress
 	client                    *http.Client
 	endpoint, id              string
 	scrub, started, rateKnown bool
@@ -134,6 +135,13 @@ func (v *legacyVideo) status(ctx context.Context) (string, string, error) {
 	pos, hasPos := fields["position"]
 	rate, hasRate := fields["rate"]
 	v.rateKnown = hasRate && !v.scrub
+	if v.progress != nil {
+		position := pos
+		if !hasPos {
+			position = -1
+		}
+		v.progress.update(ctx, position, fields["duration"], fields["duration"], hasPos && v.rateKnown)
+	}
 	advancing := hasPos && v.previous >= 0 && pos > v.previous
 	if hasPos {
 		v.previous = pos
@@ -224,7 +232,18 @@ func playAirPlay1Accepted(ctx context.Context, r request, mediaURL string, playi
 	if r.Source.Kind != "file" {
 		return monitorRemote(ctx, playing, v.status, interval)
 	}
-	return monitorRemoteControlled(ctx, playing, v.status, interval, v.setPaused)
+	if wantsProgress(ctx) {
+		v.progress = &remoteProgress{seek: v.seek}
+	}
+	return monitorWithProgress(ctx, playing, v.status, interval, v.setPaused, v.progress)
+}
+
+func (v *legacyVideo) seek(ctx context.Context, positionMS int64, paused bool) error {
+	if !v.started || !v.rateKnown || positionMS < 0 || ctx.Err() != nil {
+		return errNoControl
+	}
+	_, _, err := v.call(ctx, http.MethodPost, fmt.Sprintf("/scrub?position=%d.%03d", positionMS/1000, positionMS%1000), "")
+	return err
 }
 
 func (v *legacyVideo) setPaused(ctx context.Context, pause bool) error {
