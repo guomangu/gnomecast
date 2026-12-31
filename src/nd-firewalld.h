@@ -16,6 +16,8 @@ G_DECLARE_FINAL_TYPE (NdFirewalld, nd_firewalld, ND, FIREWALLD, GObject)
 
 NdFirewalld *nd_firewalld_new (void);
 
+/* Read-only check. Missing service is accepted. G_IO_ERROR_NOT_FOUND
+ * denotes a missing zone, never a refusal or timeout. */
 void     nd_firewalld_ensure_wfd_zone (NdFirewalld        *self,
                                        GCancellable       *cancellable,
                                        GAsyncReadyCallback callback,
