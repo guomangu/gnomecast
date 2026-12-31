@@ -43,12 +43,30 @@ check_report (GtkLabel *label, const char *mode)
 }
 
 static gboolean
+press_button (GtkWidget *widget, const gchar *label)
+{
+  if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget) &&
+      g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), label) == 0)
+    return gtk_widget_activate (widget);
+  for (GtkWidget *child = gtk_widget_get_first_child (widget); child;
+       child = gtk_widget_get_next_sibling (child))
+    if (press_button (child, label))
+      return TRUE;
+  return FALSE;
+}
+
+#define TEST_CIDR "192.168.49.1/24"
+
+static gboolean
 exercise (gpointer unused)
 {
-  static enum { START, CONNECT, RESULT, REPORT, RETRY } step;
+  static enum { START, ADDRESS, CONNECT, RESULT, REPORT, RETRY } step;
+  static GObject *dummy;
   static char *saved;
   static gint64 retry_at, started;
   const char *mode = g_getenv ("GND_TEST_P2P");
+  gboolean advanced = g_str_has_prefix (mode, "ipv4");
+  gboolean manual = g_str_equal (mode, "ipv4");
   if (!gtk_is_initialized ())
     return G_SOURCE_CONTINUE;
   g_autoptr(GList) windows = gtk_window_list_toplevels ();
@@ -64,12 +82,43 @@ exercise (gpointer unused)
       g_assert_true (GTK_IS_LABEL (report));
       g_assert_true (GTK_IS_BUTTON (cancel));
 
+      GtkWidget *toggle = find_widget (window, "ipv4_advanced");
+      if (step == ADDRESS)
+        {
+          AdwDialog *dialog = adw_application_window_get_visible_dialog (ADW_APPLICATION_WINDOW (window));
+          if (!dialog || !gtk_widget_get_mapped (GTK_WIDGET (dialog)))
+            break;
+          AdwAlertDialog *alert = ADW_ALERT_DIALOG (dialog);
+          g_assert_cmpstr (adw_alert_dialog_get_heading (alert), ==, "Wi-Fi Direct IPv4");
+          g_assert_cmpstr (adw_alert_dialog_get_default_response (alert), ==, "auto");
+          g_assert_cmpstr (adw_alert_dialog_get_close_response (alert), ==, "cancel");
+          GtkEditable *entry = GTK_EDITABLE (g_object_get_data (G_OBJECT (dialog), "address-entry"));
+          g_assert_true (GTK_IS_ENTRY (entry));
+          g_assert_cmpstr (gtk_editable_get_text (entry), ==, "");
+          g_assert_false (adw_alert_dialog_get_response_enabled (alert, "manual"));
+          gtk_editable_set_text (entry, "192.168.49.1/33");
+          g_assert_false (adw_alert_dialog_get_response_enabled (alert, "manual"));
+          gtk_editable_set_text (entry, TEST_CIDR);
+          g_assert_true (adw_alert_dialog_get_response_enabled (alert, "manual"));
+          const char *response = manual ? "manual" : "auto";
+          g_assert_true (press_button (GTK_WIDGET (dialog), adw_alert_dialog_get_response_label (alert, response)));
+          step = CONNECT;
+          break;
+        }
       if (step == CONNECT || step == RETRY)
         {
           if (!gtk_widget_get_mapped (cancel))
             break;
           g_assert_false (gtk_widget_get_visible (report));
           g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (report)), ==, "");
+          if (advanced)
+            {
+              g_assert_false (gtk_check_button_get_active (GTK_CHECK_BUTTON (toggle)));
+              const char *address = g_object_get_data (dummy, "nd-test-ipv4");
+              g_assert_true (g_strcmp0 (address, manual && step == CONNECT ? TEST_CIDR : NULL) == 0);
+              GtkWidget *details = find_widget (window, "connect_diagnostics");
+              g_assert_null (strstr (gtk_label_get_text (GTK_LABEL (details)), "192.168.49.1"));
+            }
           if (step == RETRY)
             {
               g_print ("PASS %s: report persisted and cleared on retry\n", mode);
@@ -77,7 +126,7 @@ exercise (gpointer unused)
               exit (EXIT_SUCCESS);
             }
           step = RESULT;
-          if (g_str_equal (mode, "cancel"))
+          if (advanced || g_str_equal (mode, "cancel"))
             g_signal_emit_by_name (cancel, "clicked");
           break;
         }
@@ -103,6 +152,8 @@ exercise (gpointer unused)
           if (!gtk_widget_get_mapped (report))
             break;
           check_report (GTK_LABEL (report), mode);
+          if (advanced)
+            g_assert_null (g_object_get_data (dummy, "nd-test-ipv4"));
           if (!saved)
             {
               gint64 elapsed = (g_get_monotonic_time () - started) / G_TIME_SPAN_MILLISECOND;
@@ -121,7 +172,23 @@ exercise (gpointer unused)
             break;
         }
       started = g_get_monotonic_time ();
-      step = step == START ? CONNECT : RETRY;
+      if (step == START && advanced)
+        {
+          g_assert_true (GTK_IS_CHECK_BUTTON (toggle));
+          g_assert_true (gtk_widget_get_mapped (toggle));
+          g_assert_false (gtk_check_button_get_active (GTK_CHECK_BUTTON (toggle)));
+          gtk_check_button_set_active (GTK_CHECK_BUTTON (toggle), TRUE);
+          g_object_get (row, "sink", &dummy, NULL);
+          if (g_object_class_find_property (G_OBJECT_GET_CLASS (dummy), "sink"))
+            {
+              g_autoptr(GObject) meta = g_steal_pointer (&dummy);
+              g_object_get (meta, "sink", &dummy, NULL);
+            }
+          g_assert_nonnull (dummy);
+          step = ADDRESS;
+        }
+      else
+        step = step == START ? CONNECT : RETRY;
       g_signal_emit_by_name (list, "row-activated", row);
       break;
     }
