@@ -18,6 +18,8 @@
 
 #include "gnome-network-displays-config.h"
 #include <string.h>
+#include <net/if.h>
+#include "nd-p2p-interface.h"
 #include <sys/socket.h>
 #include "nd-client-event.h"
 #include "nd-enum-types.h"
@@ -44,6 +46,11 @@ struct _NdWFDP2PSink
   NMActiveConnection *nm_ac;
   gboolean            observed_link;
   guint               failure_idle;
+  guint               group_poll;
+  GHashTable         *interfaces_before;
+  GHashTable         *interfaces_seen;
+  char               *p2p_pattern;
+  char               *p2p_group;
   char               *device_path;
   char               *peer_path;
   char               *peer_address;
@@ -68,6 +75,8 @@ enum {
   PROP_PEER,
   PROP_P2P_ERROR,
   PROP_P2P_PHASE,
+  PROP_P2P_PATTERN,
+  PROP_P2P_GROUP,
 
   PROP_UUID,
   PROP_DISPLAY_NAME,
@@ -132,6 +141,73 @@ attempt_current (P2PAttempt *attempt, NdWFDP2PSink *self, NdSinkState state)
 {
   return self && self->cancellable == attempt->token && self->state == state &&
          !self->stopping && !g_cancellable_is_cancelled (attempt->token);
+}
+
+static GHashTable *
+interface_snapshot (void)
+{
+  struct if_nameindex *names = if_nameindex ();
+  if (!names)
+    return NULL;
+  GHashTable *snapshot = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  for (struct if_nameindex *entry = names; entry->if_index && entry->if_name; entry++)
+    g_hash_table_add (snapshot, g_strdup (entry->if_name));
+  if_freenameindex (names);
+  return snapshot;
+}
+
+static void
+stop_group_poll (NdWFDP2PSink *self)
+{
+  g_clear_handle_id (&self->group_poll, g_source_remove);
+  g_clear_pointer (&self->interfaces_before, g_hash_table_unref);
+  g_clear_pointer (&self->interfaces_seen, g_hash_table_unref);
+}
+
+static void
+observe_group (NdWFDP2PSink *self)
+{
+  if (!self->interfaces_before || self->stopping || self->state != ND_SINK_STATE_WAIT_P2P)
+    return;
+
+  g_autoptr(GHashTable) now = interface_snapshot ();
+  if (!now)
+    return;
+
+  /* A transient second candidate still makes a name-only inference unsafe.
+   * Only a current NM IP interface can disambiguate these observations. */
+  GHashTableIter iter;
+  gpointer name;
+  g_hash_table_iter_init (&iter, now);
+  while (g_hash_table_iter_next (&iter, &name, NULL))
+    if (!g_hash_table_contains (self->interfaces_seen, name))
+      g_hash_table_add (self->interfaces_seen, g_strdup (name));
+
+  const char *ip_iface = NULL;
+  if (self->nm_ac && nm_device_get_active_connection (self->nm_device) == self->nm_ac)
+    ip_iface = nm_device_get_ip_iface (self->nm_device);
+
+  g_autofree char *group = nd_p2p_group (nm_device_get_iface (self->nm_device), ip_iface,
+                                         self->interfaces_before, self->interfaces_seen);
+  if (group && !g_hash_table_contains (now, group))
+    g_clear_pointer (&group, g_free);
+  if (g_strcmp0 (group, self->p2p_group) != 0)
+    {
+      g_free (self->p2p_group);
+      self->p2p_group = g_steal_pointer (&group);
+      g_object_notify_by_pspec (G_OBJECT (self), props[PROP_P2P_GROUP]);
+    }
+}
+
+static gboolean
+poll_group (gpointer data)
+{
+  P2PAttempt *attempt = data;
+  g_autoptr(NdWFDP2PSink) self = g_weak_ref_get (&attempt->owner);
+  if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P))
+    return G_SOURCE_REMOVE;
+  observe_group (self);
+  return G_SOURCE_CONTINUE;
 }
 
 static void
@@ -287,6 +363,10 @@ activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
   if (!waiting || current != self->nm_ac || self->server)
     return;
 
+  g_autoptr(P2PAttempt) attempt = attempt_new (self);
+  observe_group (self);
+  if (!attempt_current (attempt, self, ND_SINK_STATE_WAIT_P2P) || self->server)
+    return;
   const char *phase = nd_wfd_p2p_phase_for_state (state);
   if (phase)
     self->observed_link = TRUE;
@@ -308,7 +388,6 @@ activation_changed (NdWFDP2PSink *self, GParamSpec *pspec, GObject *sender)
         phase = "ip-check";
     }
 
-  g_autoptr(P2PAttempt) attempt = attempt_new (self);
   if (phase && g_strcmp0 (phase, self->p2p_phase) != 0)
     {
       self->p2p_phase = phase;
@@ -392,6 +471,14 @@ nd_wfd_p2p_sink_get_property (GObject    *object,
       g_value_set_object (value, sink->missing_audio_codec);
       break;
 
+    case PROP_P2P_GROUP:
+      g_value_set_string (value, sink->p2p_group);
+      break;
+
+    case PROP_P2P_PATTERN:
+      g_value_set_string (value, sink->p2p_pattern);
+      break;
+
     case PROP_P2P_PHASE:
       g_value_set_string (value, (sink->state == ND_SINK_STATE_WAIT_P2P || sink->state == ND_SINK_STATE_ERROR) ? sink->p2p_phase : NULL);
       break;
@@ -432,6 +519,9 @@ nd_wfd_p2p_sink_set_property (GObject      *object,
       /* Construct-only properties are set to NULL when omitted. */
       if (sink->nm_device)
         {
+          sink->p2p_pattern = nd_p2p_pattern (nm_device_get_iface (sink->nm_device));
+          g_signal_connect_object (sink->nm_device, "notify::ip-interface",
+                                   G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
           g_signal_connect_object (sink->nm_device, "notify::" NM_DEVICE_ACTIVE_CONNECTION,
                                    G_CALLBACK (activation_changed), sink, G_CONNECT_SWAPPED);
           g_signal_connect_object (sink->nm_device, "notify::state-reason",
@@ -476,6 +566,8 @@ nd_wfd_p2p_sink_finalize (GObject *object)
   g_free (sink->peer_path);
   g_free (sink->peer_address);
   g_free (sink->ipv4);
+  g_free (sink->p2p_pattern);
+  g_free (sink->p2p_group);
   g_clear_pointer (&sink->uuid, g_free);
 
   g_clear_object (&sink->missing_video_codec);
@@ -513,6 +605,12 @@ nd_wfd_p2p_sink_class_init (NdWFDP2PSinkClass *klass)
                          G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY | G_PARAM_STATIC_STRINGS);
 
   /* Read alongside state. Never expose remote error strings or addresses. */
+  props[PROP_P2P_PATTERN] =
+    g_param_spec_string ("p2p-pattern", "P2P pattern", "Expected Wi-Fi Direct group name pattern",
+                         NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+  props[PROP_P2P_GROUP] =
+    g_param_spec_string ("p2p-group", "P2P group", "Observed Wi-Fi Direct group interface",
+                         NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
   props[PROP_P2P_PHASE] =
     g_param_spec_string ("p2p-phase", "P2P phase", "Current Wi-Fi Direct activation phase",
                          NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
@@ -771,6 +869,7 @@ start_rtsp (NdWFDP2PSink *sink, const char *address)
                            sink,
                            G_CONNECT_SWAPPED);
 
+  stop_group_poll (sink);
   sink->state = ND_SINK_STATE_WAIT_SOCKET;
   g_object_notify (G_OBJECT (sink), "state");
 }
@@ -1035,6 +1134,15 @@ firewall_ready (GObject      *source_object,
       activation_failed (self, "peer");
       return;
     }
+  if (!self->p2p_pattern)
+    self->p2p_pattern = nd_p2p_pattern (nm_device_get_iface (self->nm_device));
+  self->interfaces_before = interface_snapshot ();
+  if (self->interfaces_before)
+    {
+      self->interfaces_seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+      self->group_poll = g_timeout_add_full (G_PRIORITY_DEFAULT, 250, poll_group,
+                                            attempt_new (self), (GDestroyNotify) attempt_free);
+    }
   nm_client_add_and_activate_connection2 (self->nm_client,
                                           connection,
                                           self->nm_device,
@@ -1066,6 +1174,13 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
   self->p2p_error = NULL;
   self->p2p_phase = NULL;
   self->state = ND_SINK_STATE_ENSURE_FIREWALL;
+  if (self->p2p_group)
+    {
+      g_clear_pointer (&self->p2p_group, g_free);
+      g_object_notify_by_pspec (G_OBJECT (self), props[PROP_P2P_GROUP]);
+      if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))
+        return NULL;
+    }
   g_object_notify (G_OBJECT (self), "missing-firewall-zone");
   if (!attempt_current (attempt, self, ND_SINK_STATE_ENSURE_FIREWALL))
     return NULL;
@@ -1088,6 +1203,7 @@ nd_wfd_p2p_sink_sink_stop_stream_int (NdWFDP2PSink *self)
   if (self->stopping)
     return;
   self->stopping = TRUE;
+  stop_group_poll (self);
   g_clear_handle_id (&self->failure_idle, g_source_remove);
   self->observed_link = FALSE;
   g_autoptr(GCancellable) old = g_steal_pointer (&self->cancellable);
