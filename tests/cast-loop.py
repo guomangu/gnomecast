@@ -59,8 +59,10 @@ class Handler(socketserver.StreamRequestHandler):
                     self.server.actions.put(("Play", media["contentId"]))
                 elif action in ("PLAY", "PAUSE"):
                     assert media and body["mediaSessionId"] == 1
+                    # Live Cast also sends PLAY after the initial LOAD.
+                    if action == "PAUSE" or state == "PAUSED":
+                        self.server.actions.put((action.title(), None))
                     state = "PAUSED" if action == "PAUSE" else "PLAYING"
-                    self.server.actions.put((action.title(), None))
                 elif action == "STOP":
                     self.server.actions.put(("Stop", None))
                     media = None
