@@ -69,6 +69,50 @@ test_pattern (void)
     }
 }
 
+static GstElement *
+pattern_source (GObject *factory, gpointer fill)
+{
+  GstElement *source = gst_element_factory_make ("videotestsrc", NULL);
+  g_assert_nonnull (source);
+  if (fill)
+    g_object_set_data (G_OBJECT (source), "nd-fill", GINT_TO_POINTER (1));
+  return g_object_ref_sink (source);
+}
+
+static void
+check_crop (GstBin *bin, gboolean fill)
+{
+  g_autoptr(GstElement) crop = gst_bin_get_by_name (bin, "wfd-fill-crop");
+  if (!fill)
+    {
+      g_assert_null (crop);
+      return;
+    }
+  g_assert_nonnull (crop);
+  g_assert_cmpstr (GST_OBJECT_NAME (gst_element_get_factory (crop)), ==, "aspectratiocrop");
+  GValue ratio = G_VALUE_INIT;
+  g_object_get_property (G_OBJECT (crop), "aspect-ratio", &ratio);
+  g_assert_cmpint (gst_value_get_fraction_numerator (&ratio), ==, 16);
+  g_assert_cmpint (gst_value_get_fraction_denominator (&ratio), ==, 9);
+  g_value_unset (&ratio);
+}
+
+static void
+test_fill (void)
+{
+  for (int fill = 0; fill <= 1; fill++)
+    {
+      g_autoptr(WfdMediaFactory) factory = wfd_media_factory_new ();
+      g_auto(GStrv) video = NULL;
+      g_auto(GStrv) audio = NULL;
+      g_autoptr(GstElement) bin = gst_bin_new (NULL);
+      g_signal_connect (factory, "create-source", G_CALLBACK (pattern_source), GINT_TO_POINTER (fill));
+      g_assert_true (wfd_media_factory_lookup_encoders (factory, PROFILE_BASE_H264, &video, &audio));
+      g_assert_nonnull (wfd_media_factory_create_video_element (factory, GST_BIN (bin)));
+      check_crop (GST_BIN (bin), fill);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -76,5 +120,6 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/wfd/revoked", test_revoked);
   g_test_add_func ("/wfd/pattern", test_pattern);
+  g_test_add_func ("/wfd/fill", test_fill);
   return g_test_run ();
 }

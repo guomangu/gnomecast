@@ -175,6 +175,76 @@ test_http (void)
   cc_http_server_stop (server);
 }
 
+static GstElement *
+pattern_source (GObject *factory, gpointer fill)
+{
+  GstElement *source = gst_element_factory_make ("videotestsrc", NULL);
+  g_assert_nonnull (source);
+  if (fill)
+    g_object_set_data (G_OBJECT (source), "nd-fill", GINT_TO_POINTER (1));
+  return g_object_ref_sink (source);
+}
+
+static void
+check_crop (GstBin *bin, gboolean fill)
+{
+  g_autoptr(GstElement) crop = gst_bin_get_by_name (bin, "cc-fill-crop");
+  if (!fill)
+    {
+      g_assert_null (crop);
+      return;
+    }
+  g_assert_nonnull (crop);
+  g_assert_cmpstr (GST_OBJECT_NAME (gst_element_get_factory (crop)), ==, "aspectratiocrop");
+  GValue ratio = G_VALUE_INIT;
+  g_object_get_property (G_OBJECT (crop), "aspect-ratio", &ratio);
+  g_assert_cmpint (gst_value_get_fraction_numerator (&ratio), ==, 16);
+  g_assert_cmpint (gst_value_get_fraction_denominator (&ratio), ==, 9);
+  g_value_unset (&ratio);
+}
+
+/* Inspect the real video branch as the scaler is added. This also covers
+ * Fedora builds without x264, where later encoder construction fails. */
+typedef struct {
+  gboolean fill;
+  gboolean checked;
+} CropCheck;
+
+static gboolean
+inspect_scale (GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data)
+{
+  CropCheck *check = data;
+  GstElement *element = g_value_get_object (&values[1]);
+  if (g_str_equal (GST_OBJECT_NAME (element), "cc-scale"))
+    {
+      check_crop (g_value_get_object (&values[0]), check->fill);
+      check->checked = TRUE;
+    }
+  return TRUE;
+}
+
+static void
+test_fill (void)
+{
+  for (int fill = 0; fill <= 1; fill++)
+    {
+      g_autoptr(CcMediaFactory) factory = cc_media_factory_new ();
+      CropCheck check = { .fill = fill };
+      g_signal_connect (factory, "create-source", G_CALLBACK (pattern_source), GINT_TO_POINTER (fill));
+      for (guint i = 0; i < G_N_ELEMENTS (cc_media_factory_profiles); i++)
+        if (cc_media_factory_profiles[i].video_encoder == ELEMENT_X264 &&
+            cc_media_factory_profiles[i].audio_encoder == ELEMENT_AUDIO_NONE)
+          factory->factory_profile = i;
+      g_type_ensure (GST_TYPE_BIN);
+      guint signal = g_signal_lookup ("element-added", GST_TYPE_BIN);
+      gulong hook = g_signal_add_emission_hook (signal, 0, inspect_scale, &check, NULL);
+      cc_media_factory_create_pipeline (factory);
+      g_signal_remove_emission_hook (signal, hook);
+      g_assert_true (check.checked);
+      cc_media_factory_clear_pipeline (factory);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -182,5 +252,6 @@ main (int argc, char **argv)
   gst_init (&argc, &argv);
   g_test_add_func ("/cc/http/revoked", test_revoked);
   g_test_add_func ("/cc/http/loopback", test_http);
+  g_test_add_func ("/cc/fill", test_fill);
   return g_test_run ();
 }
