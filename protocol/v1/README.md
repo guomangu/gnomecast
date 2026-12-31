@@ -58,6 +58,8 @@ Le moteur émet au plus trois transitions ordonnées pour un même port HTTP de 
 
 Pour AirPlay vidéo classique, `route.airplay1` et `route.airplay1_hls` sont des booléens optionnels, faux par défaut. GTK recopie ces capacités de découverte dans start, après validation de la route courante. Le second exige le premier, incompatible avec audio_only et les autres protocoles. Le partage du bureau exige les deux. AIRPLAY_AUTH_REQUIRED termine la session sans nouvel essai sur une autre famille de récepteur.
 
+Le booléen facultatif `source.economy` vaut faux par défaut. Sur le bureau, vrai limite l’encodage vidéo à 1280 × 720 après le cadrage, sans agrandissement. Le rapport d’image, la cadence et le choix du son restent inchangés. Une valeur nulle, un autre type ou la présence du champ sur un fichier entraînent `INVALID_REQUEST`.
+
 GTK transmet explicitement `window` pour chaque source `desktop`. Ce booléen vaut vrai uniquement pour une fenêtre du portail (type 2), même en mode fenêtre entière. Il vaut faux pour un moniteur ou un écran virtuel. Son omission vaut faux pour les anciens clients. Une valeur nulle, un autre type ou sa présence hors de `desktop` entraînent `INVALID_REQUEST`.
 
 Pour une source `desktop`, `fill` est un booléen facultatif, faux par défaut. GTK transmet vrai uniquement pour une fenêtre dont le partage a été confirmé en mode remplissage. Le cadrage est centré en 16:9 et peut retirer des pixels aux bords. Une valeur nulle, un autre type ou la présence du champ pour un fichier entraînent INVALID_REQUEST. Cette option ne modifie ni la cible ni l’autorisation du portail.

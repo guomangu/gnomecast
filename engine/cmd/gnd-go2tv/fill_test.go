@@ -63,3 +63,28 @@ func TestSourceWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceEconomy(t *testing.T) {
+	for _, tc := range []struct {
+		raw       string
+		valid, on bool
+	}{
+		{`{"kind":"desktop","node":42}`, true, false},
+		{`{"kind":"desktop","node":42,"economy":false}`, true, false},
+		{`{"kind":"desktop","node":42,"economy":true,"audio":false,"fill":true,"window":true}`, true, true},
+		{`{"kind":"desktop","node":42,"economy":null}`, false, false},
+		{`{"kind":"desktop","node":42,"economy":1}`, false, false},
+		{`{"kind":"desktop","node":42,"economy":"true"}`, false, false},
+		{`{"kind":"file","path":"/clip","economy":false}`, false, false},
+		{`{"kind":"file","path":"/clip","economy":true}`, false, false},
+	} {
+		var s sourceSpec
+		err := json.Unmarshal([]byte(tc.raw), &s)
+		if (err == nil) != tc.valid || s.Economy != tc.on {
+			t.Errorf("unexpected decision for %s", tc.raw)
+		}
+		if tc.on && (!s.Window || !s.Fill || s.Audio == nil || *s.Audio || s.Node != 42) {
+			t.Fatal("lost desktop options")
+		}
+	}
+}

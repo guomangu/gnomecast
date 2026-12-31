@@ -33,6 +33,7 @@ type sourceSpec struct {
 	Subtitle   *subtitleSpec `json:"subtitle,omitempty"`
 	AudioTrack int           `json:"audio_track,omitempty"`
 	Fill       bool          `json:"fill,omitempty"`
+	Economy    bool          `json:"economy,omitempty"`
 	Window     bool          `json:"window,omitempty"`
 }
 
@@ -45,6 +46,7 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 		Subtitle   json.RawMessage `json:"subtitle"`
 		AudioTrack json.RawMessage `json:"audio_track"`
 		Fill       json.RawMessage `json:"fill"`
+		Economy    json.RawMessage `json:"economy"`
 		Window     json.RawMessage `json:"window"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
@@ -80,6 +82,12 @@ func (s *sourceSpec) UnmarshalJSON(data []byte) error {
 		}
 		wire.plain.Window = string(wire.Window) == "true"
 	}
+	if wire.Economy != nil {
+		if wire.Kind != "desktop" || (string(wire.Economy) != "true" && string(wire.Economy) != "false") {
+			return errors.New("economy requires a desktop source and a boolean")
+		}
+		wire.plain.Economy = string(wire.Economy) == "true"
+	}
 	*s = sourceSpec(wire.plain)
 	return nil
 }
@@ -112,7 +120,7 @@ func readCommands(ctx context.Context, in io.Reader, out chan<- request) {
 
 func validStart(r request) bool {
 	_, err := destination(r.Route)
-	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && r.Source.Audio == nil && !r.Source.Fill && !r.Source.Window && filepath.IsAbs(r.Source.Path)
+	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && r.Source.Audio == nil && !r.Source.Fill && !r.Source.Window && !r.Source.Economy && filepath.IsAbs(r.Source.Path)
 }
 
 func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {

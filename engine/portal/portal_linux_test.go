@@ -4,10 +4,12 @@ package capture
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"go2tv.app/screencast/internal/pipewire"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -267,5 +269,55 @@ func TestWindowBlackGate(t *testing.T) {
 	case got := <-frames:
 		t.Fatalf("stale frame %d", got)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestDesktopEconomy(t *testing.T) {
+	const base = "fps=25,scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
+	for _, tc := range []struct {
+		input         string
+		fill          bool
+		width, height uint32
+	}{
+		{"2560x1440", false, 1280, 720},
+		{"1200x1600", false, 540, 720},
+		{"640x480", false, 640, 480},
+		{"1600x1200", true, 1280, 720},
+		{"640x480", true, 640, 360},
+	} {
+		t.Run(fmt.Sprintf("%s/fill=%t", tc.input, tc.fill), func(t *testing.T) {
+			socks, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer syscall.Close(socks[1])
+			release, err := BindPortalWithEconomy(socks[0], 42, tc.fill, true, true)
+			if err != nil {
+				syscall.Close(socks[0])
+				t.Fatal(err)
+			}
+			filter := DesktopFilter(base)
+			release()
+			if DesktopFilter(base) != base || !strings.Contains(filter, "fps=25,scale='min(1280,iw)':'min(720,ih)'") {
+				t.Fatal(filter)
+			}
+			ffmpeg, err := exec.LookPath("ffmpeg")
+			if err != nil {
+				t.Skip("ffmpeg unavailable")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-filter_threads", "1", "-f", "lavfi", "-i", "color=size="+tc.input+":rate=25:duration=0.2", "-vf", filter, "-frames:v", "1", "-threads", "1", "-c:v", "bmp", "-f", "image2pipe", "pipe:1")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			bmp, err := cmd.Output()
+			if err != nil || len(bmp) < 26 || string(bmp[:2]) != "BM" {
+				t.Fatalf("ffmpeg: %v %s", err, stderr.String())
+			}
+			w, h := binary.LittleEndian.Uint32(bmp[18:]), binary.LittleEndian.Uint32(bmp[22:])
+			if w != tc.width || h != tc.height {
+				t.Fatalf("unexpected dimensions %dx%d", w, h)
+			}
+		})
 	}
 }
