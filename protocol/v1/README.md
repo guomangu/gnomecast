@@ -14,6 +14,10 @@ Un auxiliaire privé par session. Le parent lance `gnd-go2tv --ipc` sans shell. 
 
 L’objet facultatif `source.subtitle` s’applique uniquement à un fichier. Il contient soit `track` (piste de sous-titre intégrée de 1 à 64), soit `path` (chemin absolu du fichier local SRT, VTT, ASS ou SSA en UTF-8, 8 Mio maximum). Le décalage entier `offset_ms` vaut zéro par défaut et accepte ±600 000 ms. Une valeur positive retarde le texte. L’interface doit obtenir le consentement explicite à l’incrustation avant d’envoyer `burn: true`. Un choix invalide est rejeté, une piste impossible à préparer produit `SUBTITLE_UNAVAILABLE`. Omettre tout l’objet pour désactiver la sélection. `audio_track` est indépendant.
 
+Les commandes `pause` et `resume` portent `v`, `id`, `op`, `session` et `generation`. Elles concernent uniquement un fichier actif. Envoyer `pause` depuis `playing` et `resume` depuis `paused`. Une seule commande de lecture peut être en attente. Un rejet immédiat renvoie `ok=false` et `error` parmi STALE_SESSION, INVALID_STATE, BUSY ou UNAVAILABLE pour le bureau.
+
+Une réponse `ok=true` indique que le moteur a reçu la commande. Attendre ensuite `event=state` et `state=paused` ou `state=playing` de la même génération avec une séquence supérieure. Si le lecteur refuse ou ne confirme pas la demande, `event=control_failed` conserve le dernier état confirmé avec `code=CONTROL_FAILED`. Un arrêt ou une fin de session peut interrompre cette attente sans autre notification de contrôle. Ne jamais interpréter un refus ou une pause comme la fin du fichier.
+
 Quand AirPlay émet pairing_required, envoyer `pair_reply` avec l’identifiant de session, la génération et le champ pin de quatre chiffres sous forme de chaîne. Ne jamais journaliser la requête. La demande expire après 90 secondes. Un arrêt annule la demande. L’opération `forget` efface les clés en mémoire au repos et renvoie BUSY pendant la lecture. Les clés sont aussi perdues à la fermeture du processus auxiliaire. Elles ne sont ni synchronisées ni écrites dans un fichier Go2TV.
 
 ## Découverte
