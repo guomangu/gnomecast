@@ -12,6 +12,12 @@ Le paquet de test lance **Gnomecast** sous l’identité `org.gnomecast.Preview`
 
 Cette préversion ne propose pas encore la lecture de fichier via Miracast ni le partage de bureau via DLNA ou AirPlay. Un Fire TV Stick limité à Miracast requiert un récepteur supplémentaire pour les autres protocoles. Les essais automatisés et les mires locales ne certifient aucun téléviseur. Les noms de commandes peuvent encore apparaître en anglais.
 
+## Essayer Miracast fichier depuis les sources
+
+Cette fonction est postérieure aux RPM preview5. Dans une compilation récente, choisir **Fichier**, ouvrir un média local, puis choisir la route Miracast **GND**. La lecture utilise le fichier et sa propre piste audio sans demander de partage d’écran. Pour une photo, régler sa durée avant de démarrer. Pour un fichier audio, l’écran reste noir. Vérifier pause, reprise et retour à la liste en fin de lecture. Les codecs GStreamer disponibles déterminent les formats lisibles. La sélection manuelle des pistes, les sous-titres et le déplacement dans le film ne sont pas encore proposés sur ce trajet.
+
+Le [test local RTSP](scripts/README.md) et les [tests natifs](tests/README.md) fonctionnent sans téléviseur. Une validation sur récepteur Miracast physique reste nécessaire.
+
 ## Base GNOME Network Displays
 
 Les notes et appareils ci-dessous proviennent du projet amont. Les appareils cités ne constituent pas une liste de compatibilité vérifiée pour Gnomecast.
