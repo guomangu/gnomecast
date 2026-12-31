@@ -100,3 +100,66 @@ func TestSplitRecords(t *testing.T) {
 		t.Fatal("ambiguous identity")
 	}
 }
+
+func legacyPacket(t *testing.T, fields ...string) []byte {
+	t.Helper()
+	name := "Salon." + airService
+	msg := dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{
+		&dns.SRV{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeSRV, Class: 1, Ttl: 90}, Port: 7000, Target: "tv.local."},
+		&dns.TXT{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: 1, Ttl: 90}, Txt: append([]string{"deviceid=synthetic"}, fields...)},
+	}}
+	data, err := msg.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestAirPlayFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		fields             []string
+		legacy, hls, audio bool
+	}{
+		{"freebox", []string{"features=0x12BFFEBB", "flags=0x44", "vv=2", "model=AppleTV3,2", "srcvers=220.68"}, true, true, false},
+		{"legacy-no-hls", []string{"features=0x1"}, true, false, false},
+		{"mixed-v2", []string{"features=0x11,0x10000", "flags=0x8"}, false, false, false},
+		{"speaker", []string{"features=0x200,0x40"}, false, false, true},
+		{"legacy-speaker", []string{"features=0x200"}, false, false, true},
+		{"missing", nil, false, false, false},
+		{"invalid", []string{"features=bad!"}, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := mdns(legacyPacket(t, tc.fields...), net.ParseIP("192.0.2.2"), "test0")
+			if len(list) != 1 {
+				t.Fatal(list)
+			}
+			a := list[0]
+			if a.ttl == 0 || a.Location != "192.0.2.2:7000" || a.AirPlay1 != tc.legacy || a.AirPlay1HLS != tc.hls || a.AudioOnly != tc.audio {
+				t.Fatal(a)
+			}
+		})
+	}
+}
+
+func TestProtectedAirPlayWithdraws(t *testing.T) {
+	for _, protection := range []string{"flags=0x8", "sf=0x80", "flags=0x200", "flags=bad", "pw=true", "acl=1", "act=2", "pin=1"} {
+		t.Run(protection, func(t *testing.T) {
+			cache := make(shelf)
+			now := time.Unix(100, 0)
+			fragmentsCache := make(fragments)
+			for i, raw := range [][]byte{legacyPacket(t, "features=0x11"), legacyPacket(t, "features=0x11", protection)} {
+				list := fragmentsCache.merge(raw, net.ParseIP("192.0.2.2"), "test0", now)
+				if len(list) != 1 {
+					t.Fatal(list)
+				}
+				if event := cache.update(list[0], now)["event"]; event != []string{"device_added", "device_removed"}[i] {
+					t.Fatal(event)
+				}
+			}
+			if len(cache) != 0 {
+				t.Fatal("protected route remained selectable")
+			}
+		})
+	}
+}
