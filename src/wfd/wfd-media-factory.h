@@ -79,6 +79,10 @@ typedef enum {
   WFD_QUIRK_NO_KEEPALIVE = 0x02,
 } WfdMediaQuirks;
 
+/* RTSP worker only. Returns a verified factory index or -1. */
+gint wfd_media_factory_probe_profile (WfdH264ProfileFlags profile,
+                                      const WfdResolution *mode);
+
 WfdMediaFactory * wfd_media_factory_new (void);
 
 gboolean wfd_media_factory_lookup_encoders (WfdMediaFactory *self,
