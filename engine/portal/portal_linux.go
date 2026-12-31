@@ -5,6 +5,7 @@ package capture
 import (
 	"errors"
 	"go2tv.app/screencast/internal/pipewire"
+	"strings"
 	"sync"
 	"syscall"
 )
@@ -14,6 +15,7 @@ type remote struct {
 	node     uint32
 	consumed bool
 	monitor  bool
+	economy  bool
 	fill     bool
 	gate     *pipewire.WindowGate
 }
@@ -35,6 +37,16 @@ func BindPortal(fd int, node uint32) (release func(), err error) {
 func DesktopFilter(base string) string {
 	binding.Lock()
 	defer binding.Unlock()
+	if binding.current != nil && binding.current.economy {
+		// Replace the pinned pipeline cap, preserving its fps and even rounding.
+		const normal = "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease"
+		const low = "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease"
+		if strings.Contains(base, normal) {
+			base = strings.Replace(base, normal, low, 1)
+		} else {
+			base = low + ":force_divisible_by=2," + base
+		}
+	}
 	if binding.current == nil || !binding.current.fill {
 		return base
 	}
@@ -49,6 +61,11 @@ func BindPortalWithFit(fd int, node uint32, fill bool) (release func(), err erro
 }
 
 func BindPortalWithWindow(fd int, node uint32, fill, window bool) (func(), error) {
+	return BindPortalWithEconomy(fd, node, fill, window, false)
+}
+
+// BindPortalWithEconomy limits the encoded desktop size for this grant only.
+func BindPortalWithEconomy(fd int, node uint32, fill, window, economy bool) (func(), error) {
 	if fd < 3 || node == 0 || node == ^uint32(0) {
 		return nil, ErrInvalidOptions
 	}
@@ -69,7 +86,7 @@ func BindPortalWithWindow(fd int, node uint32, fill, window bool) (func(), error
 		return nil, errors.New("portal already bound")
 	}
 	syscall.CloseOnExec(fd)
-	r := &remote{fd: fd, node: node, fill: fill}
+	r := &remote{fd: fd, node: node, fill: fill, economy: economy}
 	if window {
 		r.gate = &pipewire.WindowGate{}
 	}
