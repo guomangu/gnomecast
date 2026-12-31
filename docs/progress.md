@@ -243,3 +243,7 @@ Contrôles complémentaires sur Fedora 44 et 45 réussis avec 24 tests Meson par
 ## Appairage après la préversion 13
 
 Voir [audit Fire TV](audit-fire-tv.md). Délais séparés et cause NetworkManager à 2134e90. Sur Fedora 44 et 45, huit tests Meson ciblés et sept parcours GTK simulés réussis par version. Les doublures GTK avertissent que la liste de codecs est absente. Aucune nouvelle association réelle validée.
+
+## IPv4 facultative
+
+À 6247aea, huit tests Meson ciblés et neuf scénarios GTK par version Fedora 44 et 45. Validation libnm et retour au mode automatique, sans activation réelle.

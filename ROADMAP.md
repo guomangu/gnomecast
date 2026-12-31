@@ -1,11 +1,11 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2027-01-01T00:19:46+01:00_
+_Dernière mise à jour : 2027-01-01T00:24:53+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
-- [ ] **Lot 8 — Réaliser P1, réglages, diagnostics et accélération** (`IN_PROGRESS` — 2027-01-01T00:19:46+01:00)
-  - 8u diagnostic Miracast intégré, audit matériel consigné. 8v IPv4 fixe facultative par récepteur avec mode automatique par défaut puis RPM 14.
+- [ ] **Lot 8 — Réaliser P1, réglages, diagnostics et accélération** (`IN_PROGRESS` — 2027-01-01T00:24:53+01:00)
+  - 8v IPv4 facultative intégrée, 8w afficher interface et motif fixe du pare-feu sans privilège. Livraison RPM 14.
 - [ ] **Lot 9 — Réaliser P2 puis P3 par fonctionnalités indépendantes, derrière options si nécessaire** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - rapport de parité, isolation des sessions, arrêt indépendant, aucun serveur facultatif actif par défaut
 - [ ] **Lot 10 — Paquets, campagnes matérielles, documentation et contrôle des licences** (`PENDING` — 2027-01-01T00:03:11+01:00)
