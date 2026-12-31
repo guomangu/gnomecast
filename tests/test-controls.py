@@ -21,6 +21,11 @@ class Controls(unittest.TestCase):
     def test_airplay(self):
         self.exercise("airplay", air["receiver"](self))
 
+    def test_refused_airplay(self):
+        device = air["receiver"](self)
+        device.deny_pause = True
+        self.exercise("airplay", device)
+
     def test_replaced_dlna(self):
         self.dlna_case(True)
 
@@ -89,6 +94,14 @@ class Controls(unittest.TestCase):
         wire("Play")
         self.assertEqual(command(8, "pause", 2)["error"], "STALE_SESSION")
         self.assertTrue(device.actions.empty())
+        if getattr(device, "deny_pause", False):
+            command(13, "pause")
+            wire("Denied")
+            failure = read()
+            self.assertEqual(failure.get("event"), "control_failed", failure)
+            self.assertEqual(failure["code"], "CONTROL_FAILED")
+            self.assertEqual(failure["state"], "playing")
+            device.deny_pause = False
         if replaced:
             device.uri = "http://127.0.0.1/other.mp4"
             command(9, "pause")

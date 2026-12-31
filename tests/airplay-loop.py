@@ -39,6 +39,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith("/rate?") and self.headers.get("X-Apple-Session-ID") == self.server.session:
             rate = float(parse_qs(urlsplit(self.path).query)["value"][0])
             assert rate in (0, 1)
+            if getattr(self.server, "deny_pause", False) and rate == 0:
+                self.server.actions.put(("Denied", None))
+                return self.reply(status=403)
             self.server.rate = rate
             self.server.actions.put(("Play" if rate else "Pause", None))
         elif self.path == "/stop" and self.headers.get("X-Apple-Session-ID") == self.server.session:
