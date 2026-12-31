@@ -6,6 +6,9 @@
 #include <string.h>
 #include "nd-cc-sink.h"
 #include "nd-meta-sink.h"
+#include "nd-dummy-wfd-sink.h"
+#include "nd-dummy-cc-sink.h"
+#include "nd-wfd-mice-sink.h"
 #include "nd-wfd-p2p-sink.h"
 
 struct _NdRouteStore
@@ -234,4 +237,45 @@ nd_route_matches_sink (const NdRoute *route, NdSink *sink)
   id = nd_cc_normalize_id (g_object_get_data (G_OBJECT (sink), "nd-cast-id"));
   device = nd_cc_normalize_id (route->device);
   return id && device && g_str_equal (device, id);
+}
+
+gchar *
+nd_route_sink_interface_name (NdSink *sink)
+{
+  gint index = 0;
+  char name[IF_NAMESIZE];
+
+  sink = effective_sink (sink);
+  if (!sink)
+    return NULL;
+  if (ND_IS_WFD_P2P_SINK (sink))
+    {
+      NMDevice *device = nd_wfd_p2p_sink_get_device (ND_WFD_P2P_SINK (sink));
+      if (!device)
+        return NULL;
+      const char *iface = nm_device_get_ip_iface (device);
+      if (!iface || !*iface)
+        iface = nm_device_get_iface (device);
+      return iface && *iface ? g_strdup (iface) : NULL;
+    }
+  if (ND_IS_CC_SINK (sink) || ND_IS_WFD_MICE_SINK (sink))
+    g_object_get (sink, "interface", &index, NULL);
+  return index > 0 && if_indextoname (index, name) ? g_strdup (name) : NULL;
+}
+
+guint
+nd_route_sink_listening_port (NdSink *sink)
+{
+  sink = effective_sink (sink);
+  if (ND_IS_WFD_P2P_SINK (sink))
+    return nd_wfd_p2p_sink_listening_port (ND_WFD_P2P_SINK (sink));
+  if (ND_IS_WFD_MICE_SINK (sink))
+    return nd_wfd_mice_sink_listening_port (ND_WFD_MICE_SINK (sink));
+  if (ND_IS_DUMMY_WFD_SINK (sink))
+    return nd_dummy_wfd_sink_listening_port (ND_DUMMY_WFD_SINK (sink));
+  if (ND_IS_CC_SINK (sink))
+    return nd_cc_sink_listening_port (ND_CC_SINK (sink));
+  if (ND_IS_DUMMY_CC_SINK (sink))
+    return nd_dummy_cc_sink_listening_port (ND_DUMMY_CC_SINK (sink));
+  return 0;
 }

@@ -19,6 +19,11 @@ NdRoute *nd_route_copy (const NdRoute *route);
 void nd_route_free (NdRoute *route);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (NdRoute, nd_route_free)
 
+/* Main-context snapshots. Unknown port = 0, unknown interface = NULL.
+ * The caller owns the returned interface name. */
+guint nd_route_sink_listening_port (NdSink *sink);
+gchar *nd_route_sink_interface_name (NdSink *sink);
+
 gboolean nd_route_matches_sink (const NdRoute *route, NdSink *sink);
 gboolean nd_route_p2p_interface_matches (const gchar *device, const gchar *selected);
 gboolean nd_route_sink_on_interface (NdSink *sink, const gchar *interface);

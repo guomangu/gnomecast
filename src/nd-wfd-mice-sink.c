@@ -776,3 +776,12 @@ nd_wfd_mice_sink_get_signalling_client (NdWFDMiceSink *sink)
 {
   return sink->signalling_client;
 }
+
+guint
+nd_wfd_mice_sink_listening_port (NdWFDMiceSink *self)
+{
+  if (!self->server_source_id || !self->server)
+    return 0;
+  gint port = gst_rtsp_server_get_bound_port (GST_RTSP_SERVER (self->server));
+  return port > 0 ? (guint) port : 0;
+}

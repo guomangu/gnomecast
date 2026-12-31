@@ -36,6 +36,7 @@ struct _NdDummyCCSink
   char          *missing_firewall_zone;
 
   CcHttpServer  *http_server;
+  guint          start_id;
 };
 
 enum {
@@ -234,6 +235,7 @@ start_server (NdDummyCCSink *self)
   g_autoptr(GError) error = NULL;
   guint port;
 
+  self->start_id = 0;
   if (!cc_http_server_start_server (self->http_server, &error))
     {
       g_warning ("Error starting http server: %s", error->message);
@@ -304,7 +306,7 @@ nd_dummy_cc_sink_sink_start_stream (NdSink *sink)
   self->state = ND_SINK_STATE_WAIT_SOCKET;
   g_object_notify (G_OBJECT (self), "state");
 
-  g_idle_add (G_SOURCE_FUNC (start_server), self);
+  self->start_id = g_idle_add (G_SOURCE_FUNC (start_server), self);
 
   return g_object_ref (sink);
 
@@ -321,10 +323,11 @@ nd_dummy_cc_sink_sink_stop_stream (NdSink *sink)
 {
   NdDummyCCSink *self = ND_DUMMY_CC_SINK (sink);
 
+  g_clear_handle_id (&self->start_id, g_source_remove);
   if (self->http_server)
     {
-      cc_http_server_finalize (G_OBJECT (self->http_server));
-      self->http_server = NULL;
+      g_signal_handlers_disconnect_by_data (self->http_server, self);
+      g_clear_object (&self->http_server);
     }
 
   self->state = ND_SINK_STATE_DISCONNECTED;
@@ -365,4 +368,10 @@ nd_dummy_cc_sink_from_uri (gchar *uri)
     }
 
   return nd_dummy_cc_sink_new ();
+}
+
+guint
+nd_dummy_cc_sink_listening_port (NdDummyCCSink *self)
+{
+  return self->http_server ? cc_http_server_listening_port (self->http_server) : 0;
 }
