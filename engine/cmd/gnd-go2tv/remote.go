@@ -170,6 +170,14 @@ func monitorWithProgress(ctx context.Context, playing chan<- struct{}, status re
 				if ok && ctx.Err() == nil {
 					cmd.FinishMixer(mixer.state)
 				} else {
+					// Publish a revoked capability together with the rejection.
+					// A new command can arrive before the next status poll.
+					if mixer != nil && terminal == nil && ctx.Err() == nil {
+						select {
+						case cmd.mixed <- mixer.state.checked():
+						default:
+						}
+					}
 					cmd.Finish(false)
 				}
 			} else if cmd.Seek {

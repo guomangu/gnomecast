@@ -317,11 +317,15 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			}
 		case confirmed := <-control.command.result:
 			kind := "control_failed"
-			if confirmed && control.command.Mixer != "" {
+			refreshMixer := false
+			if control.command.Mixer != "" {
 				select {
-				case mixer = <-control.command.mixed:
-					knownMixer = true
-					kind = "mixer_changed"
+				case reading := <-control.command.mixed:
+					refreshMixer = !confirmed && (!knownMixer || mixer != reading)
+					mixer, knownMixer = reading, true
+					if confirmed {
+						kind = "mixer_changed"
+					}
 				default:
 				}
 			} else if confirmed && control.command.Seek {
@@ -340,6 +344,11 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			control = pendingControl{}
 			if err := event(kind); err != nil {
 				return err
+			}
+			if refreshMixer {
+				if err := event("mixer"); err != nil {
+					return err
+				}
 			}
 		case <-playing:
 			if err := drainTransport(); err != nil {
