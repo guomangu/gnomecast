@@ -487,7 +487,7 @@ connection_error_detail (NdSink *sink)
   if (g_strcmp0 (reason, "activation-denied") == 0)
     return _("NetworkManager denied Wi-Fi Direct activation. Check your network permissions and try again.");
   if (g_strcmp0 (reason, "supplicant-timeout") == 0)
-    return _("NetworkManager reported a Wi-Fi Direct supplicant timeout. Reopen display mirroring and refresh the receiver list.");
+    return _("Wi-Fi Direct pairing timed out before an IP address was assigned. Check the receiver’s screen mirroring mode.");
   if (g_strcmp0 (reason, "config-failed") == 0)
     return _("Wi-Fi Direct setup stopped before IP configuration. On Fire TV, reopen display mirroring, refresh the list and try again.");
   if (g_strcmp0 (reason, "ip-failed") == 0)
