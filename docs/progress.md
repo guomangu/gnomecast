@@ -265,3 +265,6 @@ Les 24 tests Meson et 30 répétitions cc-http passent. Sur les binaires extrait
 ## Recherche dans un fichier Miracast
 
 À 1467778 et tests complétés à f904d2b, Fedora 44 et 45 ont chacune validé douze tests Meson ciblés, le parcours GTK fichiers et onze scénarios GTK P2P. En boucle locale, la mire 1080p décodée après trois sauts (8, 1 puis 10 secondes) montre des images clés et des DTS continus, sans paquets perdus ou tardifs. Les changements de tonalité détectés sur les trames AAC reçues suivent l’image de 93, 88 et 77 ms sous Fedora 44 et 96, 91 et 82 ms sous 45. Mesure indicative sur la mire, sans téléviseur. La reprise des sous-titres intégrés MKV est vérifiée par comparaison des pixels. Avec un fichier de sous-titres externe, la recherche est désactivée.
+
+### 8z — Volume et sourdine sur fichier
+Contrôles séparés Cast et DLNA, sans écriture initiale. AirPlay indisponible faute de mesure fiable. À 6f04a3a, 15 scénarios locaux, Go -race, 10 tests Meson et parcours GTK par Fedora 44 et 45 réussis. Aucun essai matériel.
