@@ -223,6 +223,9 @@ exercise (void)
   activation_changed (sink, NULL, G_OBJECT (active_link));
   g_assert_cmpstr (sink->p2p_phase, ==, "config");
   g_assert_cmpstr (sink->p2p_group, ==, "p2p-wlo1-2");
+  group_visible = FALSE;
+  observe_group (sink);
+  g_assert_cmpstr (sink->p2p_group, ==, "p2p-wlo1-2");
   device_state = NM_DEVICE_STATE_IP_CONFIG;
   activation_changed (sink, NULL, G_OBJECT (sink->nm_device));
   g_assert_cmpstr (sink->p2p_phase, ==, "ip-config");
@@ -238,6 +241,7 @@ exercise (void)
   g_assert_cmpuint (attached, ==, 1);
   g_assert_cmpuint (removed, ==, 1);
   g_assert_cmpstr (sink->p2p_error, ==, "server");
+  g_assert_cmpstr (sink->p2p_group, ==, "p2p-wlo1-2");
   g_assert_null (sink->nm_ac);
   g_assert_cmpuint (sink->group_poll, ==, 0);
   group_visible = FALSE;

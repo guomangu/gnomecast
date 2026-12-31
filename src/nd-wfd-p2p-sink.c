@@ -189,7 +189,10 @@ observe_group (NdWFDP2PSink *self)
 
   g_autofree char *group = nd_p2p_group (nm_device_get_iface (self->nm_device), ip_iface,
                                          self->interfaces_before, self->interfaces_seen);
-  if (group && !g_hash_table_contains (now, group))
+  /* The group can disappear before NM reports failure. Retain a prior
+   * observation from this attempt, but never publish an unseen or now
+   * ambiguous candidate merely because it appeared in an old snapshot. */
+  if (group && !g_hash_table_contains (now, group) && g_strcmp0 (group, self->p2p_group))
     g_clear_pointer (&group, g_free);
   if (g_strcmp0 (group, self->p2p_group) != 0)
     {
