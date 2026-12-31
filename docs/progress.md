@@ -181,3 +181,7 @@ RPM local non signé, empreinte SHA-256 1c93b9d5bca76c18b1141afe0e3e57801f2eab4f
 Sur les mires du moteur Go, le témoin antérieur 3655a26, avec la requête sans champ window, a transmis 10 images noires sur 179 en DLNA et 2 sur 30 dans chaque segment HLS Cast et AirPlay 1. Avec la correction, 0/179 en DLNA et 0/30 dans les deux segments HLS. Le témoin écran conserve 10/180 et le noir durable en fenêtre 122/176. Ce protocole reproduit un signal possible du compositeur, sans établir la cause sur le poste réel.
 
 Fedora 44 et 45 passent chacune 22 tests Meson et 10 scénarios GTK simulés. AddressSanitizer sans détection de fuites couvre le filtre natif. Le détecteur de concurrence Go couvre le moteur et la capture. Pour reproduire, voir les [modes de test](../scripts/README.md).
+
+## RPM Fedora 44 préversion 11
+
+À 5622522, contrôle des empreintes, installation et retrait DNF isolés, mise à niveau et retour arrière depuis les préversions 5, 7, 8 et 10. Sur les binaires extraits, 24 essais PipeWire et 10 scénarios GTK, 12 sélections audio et 5 essais de sous-titres réussis. Aucun flash transmis en mode fenêtre dans les trois simulations. RTSP local 1080p avec son, 150 images et 235 blocs audio après reprise, aucune perte RTP. Ce test commence après ouverture du serveur et ne mesure pas la négociation Wi-Fi Direct.
