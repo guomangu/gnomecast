@@ -12,6 +12,7 @@ import (
 
 type fakeRemote struct {
 	connected, stopped, finished, closed, paired, loaded bool
+	live                                                 bool
 	polls                                                int
 	cancel                                               context.CancelFunc
 }
@@ -34,7 +35,7 @@ type castDouble struct{ *fakeRemote }
 
 func (c castDouble) ConnectContext(context.Context) error { c.connected = true; return nil }
 func (c castDouble) LoadMediaContext(_ context.Context, r castprotocol.LoadRequest) error {
-	c.loaded = c.connected && r.MediaURL == testRemoteURL && r.ContentType == "video/mp4"
+	c.loaded = c.connected && r.MediaURL == testRemoteURL && r.Live == c.live && ((!c.live && r.ContentType == "video/mp4") || (c.live && r.ContentType == "application/vnd.apple.mpegurl"))
 	return nil
 }
 func (c castDouble) GetStatus() (*castprotocol.CastStatus, error) {
@@ -53,7 +54,7 @@ func (c airDouble) Connect(context.Context) error {
 	return nil
 }
 func (c airDouble) Load(_ context.Context, r airplaycast.LoadRequest) error {
-	c.loaded = c.connected && r.URL == testRemoteURL && !r.Image
+	c.loaded = c.connected && r.URL == testRemoteURL && !r.Image && r.Live == c.live
 	return nil
 }
 func (c airDouble) GetStatus(context.Context) (airplaycast.Status, error) {
@@ -65,11 +66,11 @@ func (c airDouble) Stop() error   { c.stopped = true; return nil }
 
 func TestRemoteAdapters(t *testing.T) {
 	for _, protocol := range []string{"cast", "airplay"} {
-		for _, mode := range []string{"finish", "cancel"} {
+		for _, mode := range []string{"finish", "cancel", "desktop"} {
 			t.Run(protocol+"/"+mode, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				f := &fakeRemote{}
+				f := &fakeRemote{live: mode == "desktop"}
 				interrupted := mode == "cancel"
 				if interrupted {
 					f.cancel = cancel
@@ -99,7 +100,12 @@ func TestRemoteAdapters(t *testing.T) {
 					},
 				}
 				playing := make(chan struct{})
-				err := adapters.play(ctx, r, testRemoteURL, "video/mp4", playing, func(context.Context) (string, error) { return "1234", nil }, &pairCache{})
+				mime := "video/mp4"
+				if f.live {
+					r.Source.Kind = "desktop"
+					mime = "application/vnd.apple.mpegurl"
+				}
+				err := adapters.play(ctx, r, testRemoteURL, mime, playing, func(context.Context) (string, error) { return "1234", nil }, &pairCache{})
 				if interrupted && !errors.Is(err, context.Canceled) || !interrupted && err != nil {
 					t.Fatal("result", err)
 				}
