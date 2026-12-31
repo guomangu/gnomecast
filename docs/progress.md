@@ -239,3 +239,7 @@ Contrôles complémentaires sur Fedora 44 et 45 réussis avec 24 tests Meson par
 ## Pause et reprise après la préversion 13
 
 À ba4e168, Fedora 44 et 45 passent les 24 tests Meson et GTK Fichiers. Go avec détection de courses réussi. Sept scénarios test-controls réussis après reconstruction, dont refus AirPlay 1, remplacement DLNA et arrêt immédiat après remplacement Cast. Simulations uniquement.
+
+## Appairage après la préversion 13
+
+Voir [audit Fire TV](audit-fire-tv.md). Délais séparés et cause NetworkManager à 2134e90. Sur Fedora 44 et 45, huit tests Meson ciblés et sept parcours GTK simulés réussis par version. Les doublures GTK avertissent que la liste de codecs est absente. Aucune nouvelle association réelle validée.
