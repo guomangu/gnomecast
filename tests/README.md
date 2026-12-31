@@ -71,3 +71,5 @@ cast-loop.py répond aux commandes Cast V2 sur la boucle locale du test PipeWire
 rtsp-start.py mesure sur la mire le premier tampon MPEG-TS reçu puis la première image et le premier tampon audio décodés. Les horloges partent de la mise en lecture du récepteur de test, après démarrage du serveur. Vérifier aussi les compteurs RTP.
 
 Dans les essais HLS de suspension, le lecteur vérifie trois segments distincts avant, pendant et après la pause. La mire doit rester visible et immobile pendant la pause et le son doit continuer. Les modes silencieux contrôlent une seule piste H.264 malgré le son émis par le système isolé.
+
+Le test capture-source contrôle également les échantillons du silence de remplacement sur la voie native. Le faux portail vérifie que le choix sans son précède le démarrage de la capture.
