@@ -22,11 +22,34 @@ type request struct {
 	Generation                 uint64
 	Route                      route
 	PIN                        string
-	Source                     struct {
-		Kind, Path string
-		Node       uint32
-		Audio      *bool
+	Source                     sourceSpec
+}
+
+type sourceSpec struct {
+	Kind, Path string
+	Node       uint32
+	Audio      *bool
+	Fill       bool `json:"fill,omitempty"`
+}
+
+// A pointer to bool would conflate an absent property with explicit null.
+func (s *sourceSpec) UnmarshalJSON(data []byte) error {
+	type plain sourceSpec
+	var wire struct {
+		plain
+		Fill json.RawMessage `json:"fill"`
 	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.Fill != nil {
+		if wire.Kind != "desktop" || (string(wire.Fill) != "true" && string(wire.Fill) != "false") {
+			return errors.New("fill requires a desktop source and a boolean")
+		}
+		wire.plain.Fill = string(wire.Fill) == "true"
+	}
+	*s = sourceSpec(wire.plain)
+	return nil
 }
 
 type message map[string]any
@@ -57,7 +80,7 @@ func readCommands(ctx context.Context, in io.Reader, out chan<- request) {
 
 func validStart(r request) bool {
 	_, err := destination(r.Route)
-	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && filepath.IsAbs(r.Source.Path)
+	return err == nil && r.Session != "" && r.Generation > 0 && r.Source.Kind == "file" && !r.Source.Fill && filepath.IsAbs(r.Source.Path)
 }
 
 func serveIPC(parent context.Context, in io.Reader, out io.Writer) error {
