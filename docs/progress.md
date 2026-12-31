@@ -223,3 +223,9 @@ Avec la préversion 12, un Fire Stick reste sans réaction lors de la duplicatio
 ## Diagnostic Wi-Fi Direct
 
 À d2617af, sept tests Meson ciblés et quatre scénarios GTK sous Xvfb passent par version Fedora 44 et 45. Expiration, perte du lien, erreur et annulation donnent un compte rendu sélectionnable, conservé au retour à la liste puis effacé lors du nouvel essai. Le récepteur de test ne démarre pas le serveur vidéo, d’où un avertissement sur la liste des codecs. Le test ne démontre pas une connexion radio. La vérification du pair et la connexion passent uniquement par NetworkManager.
+
+## RPM Fedora 44 préversion 13
+
+Construit à d2617af, installation et retrait isolés, mise à jour et retour arrière depuis les préversions 5, 7, 8, 10, 11 et 12. Le test GTK sur mire avec la temporisation normale rapporte 00:45 et conserve le résultat jusqu’à la tentative suivante. Le binaire extrait passe les deux négociations WFD simulées 720p avec 228 images chacune et le rejet du mode entrelacé seul. RTSP standard 1080p et reprise sans perte, 10 parcours GTK, 12 contrôles de piste et 5 sous-titres réussis.
+
+Sur 30 scénarios PipeWire, 25 réussis au premier passage. Les cinq générateurs de flash Python ont hérité du signal SIGINT ignoré en arrière-plan. Les cinq essais passent au premier plan avec le même RPM. Un contrôle supplémentaire en arrière-plan valide le changement du lanceur à 6243b42 après construction. Les binaires distribués restent identiques. La connexion radio au Fire Stick reste à vérifier.
