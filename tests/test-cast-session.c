@@ -137,6 +137,27 @@ test_restart (void)
 }
 
 static void
+test_cancel_before_transport (void)
+{
+  g_autoptr(TestSink) route = g_object_new (test_sink_get_type (), NULL);
+  g_autoptr(NdCastSession) session = nd_cast_session_new ();
+  g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+  guint64 first = nd_cast_session_begin (session, ND_SINK (route), source);
+  g_autoptr(GCancellable) token = g_object_ref (nd_cast_session_get_cancellable (session));
+  g_autofree gchar *uuid = g_strdup (nd_cast_session_get_uuid (session));
+
+  nd_cast_session_stop (session);
+  g_assert_true (g_cancellable_is_cancelled (token));
+  guint64 next = nd_cast_session_begin (session, ND_SINK (route), source);
+  g_assert_cmpstr (uuid, !=, nd_cast_session_get_uuid (session));
+  g_assert_null (nd_cast_session_start (session, first, NULL, NULL, NULL));
+  g_assert_cmpuint (route->starts, ==, 0);
+  g_assert_true (nd_cast_session_start (session, next, NULL, NULL, NULL) == ND_SINK (route));
+  g_clear_object (&session);
+  g_assert_cmpuint (route->stops, ==, 1);
+}
+
+static void
 test_interrupt (void)
 {
   g_autoptr(TestSink) route = g_object_new (test_sink_get_type (), NULL);
@@ -170,6 +191,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
   g_test_add_func ("/cast/restart", test_restart);
+  g_test_add_func ("/cast/cancel-before-transport", test_cancel_before_transport);
   g_test_add_func ("/cast/interrupt", test_interrupt);
   g_test_add_func ("/cast/portal", test_portal);
   return g_test_run ();
