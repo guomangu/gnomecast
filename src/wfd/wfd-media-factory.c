@@ -186,6 +186,21 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
       success &= gst_element_link (source, input);
     }
 
+  gboolean fill = g_object_get_data (G_OBJECT (source), "nd-fill") != NULL;
+  if (fill)
+    {
+      GstElement *crop = make_in_bin (bin, "aspectratiocrop", "wfd-fill-crop");
+      if (crop)
+        {
+          g_object_set (crop, "aspect-ratio", 16, 9, NULL);
+          if (!gst_element_link (input, crop))
+            return NULL;
+          input = crop;
+        }
+      else
+        g_message ("Missing aspectratiocrop; preserving the complete frame");
+    }
+
   scale = make_in_bin (bin, "videoscale", "wfd-scale");
   if (!scale)
     return NULL;
@@ -198,6 +213,8 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                               "width", G_TYPE_INT, 1920,
                               "height", G_TYPE_INT, 1080,
                               NULL);
+  if (fill)
+    gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
   sinkfilter = make_in_bin (bin, "capsfilter", "wfd-sinkfilter");
   if (!sinkfilter)
     return NULL;
@@ -655,6 +672,16 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
                               "height", G_TYPE_INT, resolution->height,
                               NULL);
 
+  /* The negotiated display may be 4:3 or 16:10. Match its actual
+   * geometry rather than cropping every capture to the initial 16:9. */
+  g_autoptr (GstElement) crop = gst_bin_get_by_name (bin, "wfd-fill-crop");
+  if (crop)
+    {
+      if (resolution->width <= 0 || resolution->height <= 0)
+        return WFD_MEDIA_CONFIG_FAILED;
+      g_object_set (crop, "aspect-ratio", resolution->width, resolution->height, NULL);
+      gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
+    }
   sinkfilter = gst_bin_get_by_name (bin, "wfd-sinkfilter");
   if (!sinkfilter)
     return WFD_MEDIA_CONFIG_FAILED;

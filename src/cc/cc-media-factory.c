@@ -101,6 +101,22 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
   if (!gst_bin_add (bin, source))
     return NULL;
 
+  GstElement *input = source;
+  gboolean fill = g_object_get_data (G_OBJECT (source), "nd-fill") != NULL;
+  if (fill)
+    {
+      GstElement *crop = make_in_bin (bin, "aspectratiocrop", "cc-fill-crop");
+      if (crop)
+        {
+          g_object_set (crop, "aspect-ratio", 16, 9, NULL);
+          if (!gst_element_link (input, crop))
+            return NULL;
+          input = crop;
+        }
+      else
+        g_message ("Missing aspectratiocrop; preserving the complete frame");
+    }
+
   scale = make_in_bin (bin, "videoscale", "cc-scale");
   if (!scale)
     return NULL;
@@ -113,6 +129,8 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
                               "width", G_TYPE_INT, 1920,
                               "height", G_TYPE_INT, 1080,
                               NULL);
+  if (fill)
+    gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
   sinkfilter = make_in_bin (bin, "capsfilter", "cc-sinkfilter");
   if (!sinkfilter)
     return NULL;
@@ -225,7 +243,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
   if (!queue_post_encoder)
     return NULL;
 
-  success &= gst_element_link_many (source,
+  success &= gst_element_link_many (input,
                                     scale,
                                     sinkfilter,
                                     convert,
