@@ -8,3 +8,5 @@ Pour les tests Go2TV amont, ajouter les en-têtes PipeWire et X11 avec `podman b
 L’image `podman build -f build-aux/Containerfile.ui -t localhost/gnomecast-ui:45 build-aux` ajoute Xvfb, les outils de test GTK et procps-ng. Utiliser un serveur X virtuel, un bus privé et `--network none`. Cette image sans encodeur H.264 permet de tester le diagnostic de codecs absents.
 
 Pour le test RTSP, construire `podman build -t localhost/gnomecast-media:45 -f build-aux/Containerfile.media build-aux`. Cette image ajoute les codecs disponibles chez Fedora et OpenH264. Vérifier les éléments GStreamer requis avec gst-inspect-1.0 avant de qualifier une nouvelle version.
+
+Le travail GitLab facultatif `gnomecast-offline` attend une image de compilation locale définie par GNOMECAST_BUILD_IMAGE et un module déjà préparé, monté en lecture seule au chemin GNOMECAST_GO_MODULE dans le runner. Le travail natif lance également les tests Meson. Voir [la matrice](../scripts/README.md).
