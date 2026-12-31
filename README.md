@@ -10,15 +10,17 @@ Le paquet de test lance **Gnomecast** sous l’identité `org.gnomecast.Preview`
 - **Fichier**. Choisir un MP4 local H.264/AAC court, puis une route Go2TV DLNA, Cast ou AirPlay. Le sélecteur d’écran ne doit pas s’ouvrir. Changer d’espace de travail, arrêter et relancer. Pour AirPlay, saisir le code affiché sur le récepteur. Oublier les appairages au repos ou fermer la fenêtre pour vider les clés en mémoire.
 - **Réseau**. Essayer d’abord deux appareils sur un même réseau IPv4 de confiance. Sélectionner l’interface puis actualiser. Le VPN, le pare-feu ou l’isolation Wi-Fi peuvent empêcher découverte ou lecture. Ne pas désactiver ces protections. La diffusion locale peut transmettre le média en clair.
 
-Cette préversion ne propose pas encore la lecture de fichier via Miracast ni le partage de bureau via DLNA ou AirPlay. Un Fire TV Stick limité à Miracast requiert un récepteur supplémentaire pour les autres protocoles. Les essais automatisés et les mires locales ne certifient aucun téléviseur. Les noms de commandes peuvent encore apparaître en anglais.
+En cas de liste vide, choisir **Toutes les interfaces**, effacer le champ de recherche et actualiser. **Diagnostic réseau** indique les erreurs par interface. La découverte IPv4 cible en UDP `224.0.0.251:5353` (mDNS) et `239.255.255.250:1900` (SSDP) depuis `/usr/libexec/gnomecast/gnd-go2tv`. Avahi utilise aussi mDNS. Un refus EPERM indique un envoi interdit, sans identifier la règle responsable. Le lecteur de la Freebox doit annoncer un protocole de réception vidéo. La détection du routeur seul ne suffit pas. Miracast en Wi-Fi Direct utilise un chemin indépendant.
 
-## Essayer Miracast fichier depuis les sources
+La preview7 ajoute la lecture de fichier via Miracast et le partage de bureau via DLNA ou AirPlay. Un Fire TV Stick limité à Miracast requiert un récepteur supplémentaire pour les autres protocoles. Les essais automatisés et les mires locales ne certifient aucun téléviseur. Les noms de commandes peuvent encore apparaître en anglais.
+
+## Essayer Miracast fichier dans la preview7
 
 Cette fonction est postérieure aux RPM preview5. Dans une compilation récente, choisir **Fichier**, ouvrir un média local, puis choisir la route Miracast **GND**. La lecture utilise le fichier et sa propre piste audio sans demander de partage d’écran. Pour une photo, régler sa durée avant de démarrer. Pour un fichier audio, l’écran reste noir. Vérifier pause, reprise et retour à la liste en fin de lecture. Les codecs GStreamer disponibles déterminent les formats lisibles. La sélection manuelle des pistes, les sous-titres et le déplacement dans le film ne sont pas encore proposés sur ce trajet.
 
 Le [test local RTSP](scripts/README.md) et les [tests natifs](tests/README.md) fonctionnent sans téléviseur. Une validation sur récepteur Miracast physique reste nécessaire.
 
-## Partager le bureau avec le moteur Go depuis les sources
+## Partager le bureau avec le moteur Go dans la preview7
 
 Dans une compilation avec auxiliaire, sélectionner **Bureau** puis un lecteur vidéo DLNA, AirPlay ou le bouton Go2TV d’une cible Cast. Choisir un écran ou une fenêtre dans l’unique demande de GNOME. Le bouton d’arrêt ou la révocation du partage interrompt le direct. Le moteur demande le son de la sortie système et signale si seule la vidéo est disponible. DLNA exige un lecteur compatible avec le flux MPEG-TS sans durée connue. AirPlay et Cast emploient HLS et peuvent avoir plusieurs secondes de retard. Ces parcours ne figurent pas dans preview5 et restent à vérifier sur appareils physiques.
 
