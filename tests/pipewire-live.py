@@ -107,6 +107,8 @@ def encoder_sample():
 
 
 def flashes():
+    # Non-interactive shells may pass SIG_IGN to background tests.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     import gi
     gi.require_version("Gst", "1.0")
     from gi.repository import Gst
