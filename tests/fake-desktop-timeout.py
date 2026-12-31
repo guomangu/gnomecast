@@ -22,7 +22,8 @@ assert os.read(3, 1) == b"X"
 command("hello")
 start = command("start")
 mode = start["route"]["device"]
-assert start["source"] == {"kind": "desktop", "node": 42, "fill": mode == "legacy-auth"}
+assert start["source"] == {"kind": "desktop", "node": 42, "fill": mode == "legacy-auth",
+                           "audio": mode != "success"}
 identity = dict(session=start["session"], generation=start["generation"])
 emit(**identity, seq=1, event="transport", phase="listening", port=45678,
      url="http://127.0.0.1:45678/private-test-token")
