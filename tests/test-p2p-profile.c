@@ -6,6 +6,8 @@
 #include "nd-firewalld.h"
 
 static NMDeviceState device_state;
+static NMDeviceStateReason device_reason = NM_DEVICE_STATE_REASON_NONE;
+#define nm_device_get_state_reason(dev) device_reason
 static NMActiveConnectionState ac_state;
 static NMActiveConnection *active_link;
 static GPtrArray *mock_addresses;
@@ -174,6 +176,8 @@ test_link_loss (void)
   activation_changed (sink, NULL, old);
   ac_state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATING;
   activation_changed (sink, NULL, old);
+  while (g_main_context_iteration (NULL, FALSE))
+    ;
   g_autofree char *phase = NULL, *reason = NULL;
   g_object_get (sink, "p2p-phase", &phase, "p2p-error", &reason, NULL);
   g_assert_cmpstr (phase, ==, "config");
@@ -187,6 +191,61 @@ test_link_loss (void)
   nd_sink_stop_stream (ND_SINK (sink));
 }
 
+/* NetworkManager can publish AC teardown before the device reason.
+ * Stop and restart during this interval must invalidate the deferred error. */
+static void
+test_deferred_link_loss (void)
+{
+  for (guint cancel = 0; cancel < 2; cancel++)
+    {
+      g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+      sink->nm_device = g_object_new (G_TYPE_OBJECT, NULL);
+      sink->state = ND_SINK_STATE_WAIT_P2P;
+      active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
+      g_autoptr(GObject) old = g_object_ref (G_OBJECT (active_link));
+      g_autoptr(P2PAttempt) attempt = attempt_new (sink);
+      removed = 0;
+      ac_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATING;
+      device_state = NM_DEVICE_STATE_CONFIG;
+      activation_changed (sink, NULL, old);
+      ac_state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATING;
+      activation_changed (sink, NULL, old);
+      g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
+      g_assert_cmpuint (removed, ==, 0);
+      if (cancel)
+        {
+          nd_sink_stop_stream (ND_SINK (sink));
+          g_assert_true (g_cancellable_is_cancelled (attempt->token));
+          sink->state = ND_SINK_STATE_WAIT_P2P;
+          sink->p2p_phase = "authorization";
+          active_link = sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
+        }
+      device_state = NM_DEVICE_STATE_FAILED;
+      device_reason = NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT;
+      activation_changed (sink, NULL, cancel ? old : G_OBJECT (sink->nm_device));
+      while (g_main_context_iteration (NULL, FALSE))
+        ;
+      device_reason = NM_DEVICE_STATE_REASON_NONE;
+      g_assert_cmpuint (removed, ==, 1);
+      g_assert_null (sink->server);
+      if (cancel)
+        {
+          g_assert_true (sink->nm_ac == active_link);
+          g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
+          g_assert_cmpstr (sink->p2p_phase, ==, "authorization");
+          g_assert_null (sink->p2p_error);
+        }
+      else
+        {
+          g_assert_cmpint (sink->state, ==, ND_SINK_STATE_ERROR);
+          g_assert_cmpstr (sink->p2p_phase, ==, "config");
+          g_assert_cmpstr (sink->p2p_error, ==, "supplicant-timeout");
+        }
+      nd_sink_stop_stream (ND_SINK (sink));
+      active_link = NULL;
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -195,5 +254,6 @@ main (int argc, char **argv)
   g_test_add_func ("/p2p/profile", exercise);
   g_test_add_func ("/p2p/stale-peer", test_stale_peer);
   g_test_add_func ("/p2p/link-loss", test_link_loss);
+  g_test_add_func ("/p2p/deferred-link-loss", test_deferred_link_loss);
   return g_test_run ();
 }

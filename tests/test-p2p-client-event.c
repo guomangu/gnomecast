@@ -5,6 +5,8 @@
 #include <NetworkManager.h>
 static NMActiveConnection *simulated_connection;
 static NMDeviceState simulated_state;
+static NMDeviceStateReason simulated_reason = NM_DEVICE_STATE_REASON_NONE;
+#define nm_device_get_state_reason(device) simulated_reason
 static guint deactivations;
 #define nm_device_get_active_connection(device) simulated_connection
 #define nm_device_get_state(device) simulated_state
@@ -225,15 +227,21 @@ test_activation_errors (void)
 static void
 test_activation_phases (void)
 {
-  const struct { NMDeviceState state; const char *phase; const char *failure; } steps[] = {
-    { NM_DEVICE_STATE_NEED_AUTH, "authorization", "activation" },
-    { NM_DEVICE_STATE_PREPARE, "prepare", "activation" },
-    { NM_DEVICE_STATE_CONFIG, "config", "config-failed" },
-    { NM_DEVICE_STATE_IP_CONFIG, "ip-config", "ip-failed" },
-    { NM_DEVICE_STATE_IP_CHECK, "ip-check", "ip-failed" },
-    { NM_DEVICE_STATE_SECONDARIES, "ip-check", "ip-failed" },
+  const struct { NMDeviceState state; const char *phase; const char *failure; NMDeviceStateReason reason; } steps[] = {
+    { NM_DEVICE_STATE_NEED_AUTH, "authorization", "activation", NM_DEVICE_STATE_REASON_NONE },
+    { NM_DEVICE_STATE_PREPARE, "prepare", "activation", NM_DEVICE_STATE_REASON_NONE },
+    { NM_DEVICE_STATE_CONFIG, "config", "config-failed", NM_DEVICE_STATE_REASON_NONE },
+    { NM_DEVICE_STATE_IP_CONFIG, "ip-config", "ip-failed", NM_DEVICE_STATE_REASON_NONE },
+    { NM_DEVICE_STATE_IP_CHECK, "ip-check", "ip-failed", NM_DEVICE_STATE_REASON_NONE },
+    { NM_DEVICE_STATE_SECONDARIES, "ip-check", "ip-failed", NM_DEVICE_STATE_REASON_NONE },
     /* Activated without an IPv4 configuration must not start RTSP. */
-    { NM_DEVICE_STATE_ACTIVATED, "ip-check", "ip-failed" },
+    { NM_DEVICE_STATE_ACTIVATED, "ip-check", "ip-failed", NM_DEVICE_STATE_REASON_NONE },
+    { NM_DEVICE_STATE_CONFIG, "config", "supplicant-timeout", NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT },
+    { NM_DEVICE_STATE_IP_CONFIG, "ip-config", "ip-failed", NM_DEVICE_STATE_REASON_IP_CONFIG_UNAVAILABLE },
+    /* Device failure may arrive without a separate IP_CONFIG notification. */
+    { NM_DEVICE_STATE_CONFIG, "config", "ip-failed", NM_DEVICE_STATE_REASON_IP_CONFIG_UNAVAILABLE },
+    { NM_DEVICE_STATE_CONFIG, "config", "ip-failed", NM_DEVICE_STATE_REASON_DHCP_FAILED },
+    { NM_DEVICE_STATE_IP_CONFIG, "ip-config", "config-failed", NM_DEVICE_STATE_REASON_SUPPLICANT_FAILED },
   };
   g_autoptr(NdWFDP2PSink) sink = new_sink ();
   sink->nm_device = g_object_new (G_TYPE_OBJECT, NULL);
@@ -250,8 +258,10 @@ test_activation_phases (void)
       g_object_get (sink, "p2p-phase", &phase, NULL);
       g_assert_cmpstr (phase, ==, steps[i].phase);
       g_assert_null (sink->server);
+      simulated_reason = steps[i].reason;
       simulated_state = NM_DEVICE_STATE_FAILED;
       activation_changed (sink, NULL, G_OBJECT (sink->nm_ac));
+      simulated_reason = NM_DEVICE_STATE_REASON_NONE;
       simulated_connection = NULL;
       g_assert_cmpint (sink->state, ==, ND_SINK_STATE_ERROR);
       g_autofree char *failure = NULL;
@@ -283,7 +293,10 @@ test_activation_cancel (void)
   sink->nm_ac = g_object_new (G_TYPE_OBJECT, NULL);
   simulated_connection = sink->nm_ac;
   simulated_state = NM_DEVICE_STATE_FAILED;
+  simulated_reason = NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT;
   activation_changed (sink, NULL, old);
+  simulated_reason = NM_DEVICE_STATE_REASON_NONE;
+  g_assert_null (sink->p2p_error);
   g_assert_false (attempt_current (attempt, sink, ND_SINK_STATE_WAIT_P2P));
   g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
   g_assert_cmpstr (sink->p2p_phase, ==, "authorization");
