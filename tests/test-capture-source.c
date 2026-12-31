@@ -128,6 +128,37 @@ test_pipewire (void)
   close (fds[1]);
 }
 
+static void
+test_virtual (void)
+{
+  if (!available ("pipewiresrc") || !available ("intervideosink") || !available ("intervideosrc"))
+    return;
+  int fds[2];
+  g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM, 0, fds), ==, 0);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(NdCaptureSource) source = nd_capture_source_new_pipewire (fds[0], 42, 4, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (source);
+  nd_capture_source_set_fill (source, TRUE);
+  g_autoptr(GstElement) video = nd_capture_source_take_video (source);
+  g_assert_nonnull (video);
+  g_assert_cmpint (GST_STATE (video), ==, GST_STATE_NULL);
+  g_assert_null (g_object_get_data (G_OBJECT (video), "nd-fill"));
+  g_autoptr(GstElement) filter = gst_bin_get_by_name (GST_BIN (video), "srcfilter");
+  g_assert_nonnull (filter);
+  g_autoptr(GstCaps) caps = NULL;
+  g_object_get (filter, "caps", &caps, NULL);
+  g_assert_nonnull (caps);
+  g_autoptr(GstCaps) expected = gst_caps_from_string ("video/x-raw,width=1920,height=1080,max-framerate=30/1");
+  g_assert_true (gst_caps_is_equal (caps, expected));
+  gst_clear_object (&filter);
+  g_clear_object (&source);
+  g_assert_cmpint (fcntl (fds[0], F_GETFD), >=, 0);
+  gst_clear_object (&video);
+  assert_closed (fds[0]);
+  close (fds[1]);
+}
+
 typedef struct {
   NdCaptureSource *source;
   GstElement *video;
@@ -203,6 +234,7 @@ main (int argc, char **argv)
   g_test_add_func ("/capture/invalid", test_invalid);
   g_test_add_func ("/capture/missing", test_missing);
   g_test_add_func ("/capture/pipewire", test_pipewire);
+  g_test_add_func ("/capture/virtual", test_virtual);
   g_test_add_func ("/capture/x11", test_x11);
   return g_test_run ();
 }
