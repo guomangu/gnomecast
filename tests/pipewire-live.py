@@ -54,6 +54,19 @@ def verify(data):
     raise AssertionError("440 Hz system output not recovered")
 
 
+def encoders():
+    # Process namespace is private to the test. Ignore already exited children.
+    active = []
+    for status in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = status.read_text().split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if fields[1] == "(ffmpeg)" and fields[2] != "Z":
+            active.append(fields[0])
+    return active
+
+
 def run():
     if (os.getenv("PIPEWIRE_RUNTIME_DIR") != "/tmp/runtime" or
             Path("/tmp/runtime/pipewire-0").exists() or not Path("/renderer.py").is_file()):
@@ -111,6 +124,33 @@ def run():
     assert device.actions.get(timeout=8)[0] == "Play"
     source = urlsplit(url)
     assert source.hostname == "127.0.0.1" and source.port == msg["port"]
+    mode = os.environ.get("GND_TEST_END", "stop")
+    assert encoders(), "no live FFmpeg process"
+    if mode != "stop":
+        if mode == "no-get":
+            # Deliberately acknowledge playback without requesting the TS.
+            assert select.select([proc.stdout], [], [], 24)[0], "missing HTTP timeout"
+            failure = json.loads(proc.stdout.readline(262145))
+            assert failure.get("event") == "error"
+            assert failure["code"] == "HTTP_UNREACHABLE"
+            assert failure["session"] == session["session"]
+            assert failure["generation"] == session["generation"]
+            assert "://" not in json.dumps(failure)
+            assert receive().get("event") == "ended"
+        if mode == "kill":
+            proc.kill()
+        proc.stdin.close()
+        assert proc.wait(timeout=7) == (-9 if mode == "kill" else 0)
+        until = time.monotonic() + 3
+        while encoders() and time.monotonic() < until:
+            time.sleep(.05)
+        assert not encoders(), "FFmpeg still active"
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            assert probe.connect_ex(("127.0.0.1", source.port)) != 0
+        case.doCleanups()
+        print(f"PASS PipeWire → DLNA: {mode}, encoder exit and port closure")
+        return
     reader = http.client.HTTPConnection("127.0.0.1", source.port, timeout=12)
     reader.request("GET", source.path)
     reply = reader.getresponse()
