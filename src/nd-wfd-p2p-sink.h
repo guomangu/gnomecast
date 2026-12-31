@@ -40,4 +40,10 @@ guint nd_wfd_p2p_sink_listening_port (NdWFDP2PSink *self);
 const char *nd_wfd_p2p_phase_for_state (NMDeviceState state);
 const char *nd_wfd_p2p_activation_error (const GError *error);
 
+/* Strict RFC1918 host/prefix. NULL selects automatic mode only in the setter.
+ * Change only while disconnected. The getter returns a borrowed string. */
+gboolean nd_wfd_p2p_ipv4_valid (const char *cidr);
+gboolean nd_wfd_p2p_sink_set_ipv4 (NdWFDP2PSink *self, const char *cidr);
+const char *nd_wfd_p2p_sink_get_ipv4 (NdWFDP2PSink *self);
+
 G_END_DECLS
