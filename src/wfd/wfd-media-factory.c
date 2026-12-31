@@ -2,6 +2,7 @@
 #include "gnome-network-displays-config.h"
 #include "wfd-media-factory.h"
 #include "wfd-media.h"
+#include <gst/rtsp-server/rtsp-context.h>
 
 static const gchar * wfd_gst_elements[ELEMENT_NONE + 1] = {
   [ELEMENT_OPENH264] = "openh264enc",
@@ -144,8 +145,8 @@ add_ghost_pad (GstElement *bin, GstElement *element, const gchar *name)
   return FALSE;
 }
 
-GstElement *
-wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
+static GstElement *
+create_video (WfdMediaFactory *self, GstBin *bin, gint index)
 {
   g_autoptr(GstCaps) caps = NULL;
   g_autoptr(GstPad) encoding_perf_sink = NULL;
@@ -236,7 +237,7 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
   /* The VA encoder only accepts NV12, so convert on the GPU when it is in use.
    * vapostproc is absent if the driver has no VideoProc entrypoint. */
   convert = NULL;
-  if (wfd_media_factory_profiles[self->factory_profile].video_encoder == ELEMENT_VAH264)
+  if (wfd_media_factory_profiles[index].video_encoder == ELEMENT_VAH264)
     convert = make_in_bin (bin, "vapostproc", "wfd-videoconvert");
   if (!convert)
     convert = make_in_bin (bin, "videoconvert", "wfd-videoconvert");
@@ -254,7 +255,7 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                 "leaky", 0,
                 NULL);
 
-  switch (wfd_media_factory_profiles[self->factory_profile].video_encoder)
+  switch (wfd_media_factory_profiles[index].video_encoder)
     {
     case ELEMENT_OPENH264:
       encoder = make_in_bin (bin, "openh264enc", "wfd-encoder");
@@ -351,7 +352,7 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
     default:
       return NULL;
     }
-  g_object_set_data (G_OBJECT (encoder_elem), "wfd-encoder-impl", GINT_TO_POINTER (wfd_media_factory_profiles[self->factory_profile].video_encoder));
+  g_object_set_data (G_OBJECT (encoder_elem), "wfd-encoder-impl", GINT_TO_POINTER (wfd_media_factory_profiles[index].video_encoder));
 
   encoding_perf = make_in_bin (bin, "identity", "wfd-measure-encoder-realtime");
   if (!encoding_perf)
@@ -420,13 +421,13 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
   return (GstElement *) g_steal_pointer (&queue_mpegmux_video);
 }
 
-GstBin *
-wfd_media_factory_create_audio_element (WfdMediaFactory *self)
+static GstBin *
+create_audio (WfdMediaFactory *self, gint index)
 {
   g_autoptr(GstElement) audio_source = NULL;
   gboolean success = TRUE;
 
-  if (wfd_media_factory_profiles[self->factory_profile].audio_encoder == ELEMENT_AUDIO_NONE)
+  if (wfd_media_factory_profiles[index].audio_encoder == ELEMENT_AUDIO_NONE)
     return NULL;
 
   g_signal_emit (self, signals[SIGNAL_CREATE_AUDIO_SOURCE], 0, &audio_source);
@@ -460,7 +461,7 @@ wfd_media_factory_create_audio_element (WfdMediaFactory *self)
   if (!audioconvert)
     return NULL;
 
-  switch (wfd_media_factory_profiles[self->factory_profile].audio_encoder)
+  switch (wfd_media_factory_profiles[index].audio_encoder)
     {
     case ELEMENT_AAC_FDK:
       audioencoder = make_in_bin (audio_pipeline, "fdkaacenc", "wfd-audio-aac-enc");
@@ -517,6 +518,18 @@ wfd_media_factory_create_audio_element (WfdMediaFactory *self)
 }
 
 GstElement *
+wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
+{
+  return create_video (self, bin, g_atomic_int_get (&self->factory_profile));
+}
+
+GstBin *
+wfd_media_factory_create_audio_element (WfdMediaFactory *self)
+{
+  return create_audio (self, g_atomic_int_get (&self->factory_profile));
+}
+
+GstElement *
 wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl *url)
 {
   g_autoptr(GstBin) bin = NULL;
@@ -529,9 +542,20 @@ wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl
   GstElement *payloader;
   gboolean success = TRUE;
 
+  GstRTSPContext *ctx = gst_rtsp_context_get_current ();
+  gint index = g_atomic_int_get (&self->factory_profile);
+  if (ctx && ctx->client)
+    {
+      gint selected = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (ctx->client), "wfd-encoder-index"));
+      if (selected < 0 || selected > (gint) G_N_ELEMENTS (wfd_media_factory_profiles))
+        return NULL;
+      if (selected)
+        index = selected - 1;
+    }
+
   bin = GST_BIN (gst_bin_new ("nd-wfd-pipeline"));
 
-  queue_mpegmux_video = wfd_media_factory_create_video_element (self, bin);
+  queue_mpegmux_video = create_video (self, bin, index);
   if (!queue_mpegmux_video)
     return NULL;
 
@@ -580,7 +604,7 @@ wfd_media_factory_create_element (GstRTSPMediaFactory *factory, const GstRTSPUrl
 
 
   /* Add audio elements */
-  audio_pipeline = wfd_media_factory_create_audio_element (self);
+  audio_pipeline = create_audio (self, index);
   if (audio_pipeline != NULL)
     {
       gst_object_ref_sink (audio_pipeline);
@@ -702,6 +726,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
   switch (encoder_impl)
     {
     case ELEMENT_OPENH264:
+      if (codec->profile == WFD_H264_PROFILE_HIGH)
+        return WFD_MEDIA_CONFIG_FAILED;
       /* We could set multi-thread/num-slices to codec->max_slice_num; but not sure
        * if that works realiably, and simply using one slice is on the safe side
        */
@@ -733,7 +759,7 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
                     "rc-lookahead", 1,
                     "threads", 1,
                     "vbv-buf-capacity", 50,
-                    "dct8x8", FALSE,
+                    "dct8x8", profile == WFD_H264_PROFILE_HIGH,
                     "ref", 1,
                     "cabac", FALSE,
                     "sync-lookahead", 0,
@@ -755,6 +781,7 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
         profile = WFD_H264_PROFILE_BASE;
 
       g_object_set (encoder,
+                    "dct8x8", profile == WFD_H264_PROFILE_HIGH,
                     "key-int-max", (guint) gop_size,
                     "bitrate",  bitrate_kbit,
                     NULL);
@@ -767,6 +794,7 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
         profile = WFD_H264_PROFILE_BASE;
 
       g_object_set (encoder,
+                    "dct8x8", profile == WFD_H264_PROFILE_HIGH,
                     "keyframe-period", (guint) gop_size,
                     "bitrate",  bitrate_kbit,
                     NULL);
@@ -894,29 +922,10 @@ wfd_gst_element_present (WfdGstElement element)
 {
   g_autoptr(GstElementFactory) encoder_factory = NULL;
 
-  /* -1 = not found
-   *  0 = not checked
-   *  1 = found
-   */
-  static gint8 found_elements[ELEMENT_NONE] = {0};
-
   if (element == ELEMENT_VIDEO_NONE || element == ELEMENT_AUDIO_NONE)
-    return TRUE; /* is "nothing" found? yes! */
-
-  if (found_elements[element] != 0)
-    return found_elements[element] == 1;
-
+    return TRUE;
   encoder_factory = gst_element_factory_find (wfd_gst_elements[element]);
-
-  if (encoder_factory != NULL)
-    {
-      g_debug ("WfdMediaFactory: Found %s gst element.", wfd_gst_elements[element]);
-      found_elements[element] = 1;
-      return TRUE;
-    }
-
-  found_elements[element] = -1;
-  return FALSE;
+  return encoder_factory != NULL;
 }
 
 static gint
@@ -962,21 +971,21 @@ wfd_media_factory_lookup_encoders (WfdMediaFactory *self,
       if (factory_profile == -1)
         goto missing_elements;
 
-      self->factory_profile = factory_profile;
+      g_atomic_int_set (&self->factory_profile, factory_profile);
       return TRUE;
     }
 
   /* PROFILE_HIGH_H264 */
   if ((factory_profile = wfd_gst_media_profile_present (PROFILE_HIGH_H264)) != -1)
     {
-      self->factory_profile = factory_profile;
+      g_atomic_int_set (&self->factory_profile, factory_profile);
       return TRUE;
     }
 
   /* PROFILE_BASE_H264 */
   if ((factory_profile = wfd_gst_media_profile_present (PROFILE_BASE_H264)) != -1)
     {
-      self->factory_profile = factory_profile;
+      g_atomic_int_set (&self->factory_profile, factory_profile);
       return TRUE;
     }
 
@@ -1052,4 +1061,120 @@ wfd_media_factory_init (WfdMediaFactory *self)
   gst_rtsp_media_factory_set_media_gtype (media_factory, WFD_TYPE_MEDIA);
   gst_rtsp_media_factory_set_suspend_mode (media_factory, GST_RTSP_SUSPEND_MODE_RESET);
   gst_rtsp_media_factory_set_buffer_size (media_factory, 65536);
+}
+
+/* Caps can advertise a compatible superset. Inspect profile_idc in the
+ * emitted Annex B SPS as well, before offering the encoder to a peer. */
+static gboolean
+probe_sample (GstSample *sample, WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  GstCaps *caps = gst_sample_get_caps (sample);
+  GstBuffer *buffer = gst_sample_get_buffer (sample);
+  GstMapInfo map = GST_MAP_INFO_INIT;
+  gint width, height, num, den;
+  gboolean valid = FALSE;
+
+  if (!caps || !gst_caps_is_fixed (caps) || !buffer)
+    return FALSE;
+  const GstStructure *s = gst_caps_get_structure (caps, 0);
+  if (!gst_structure_get_int (s, "width", &width) || width != mode->width ||
+      !gst_structure_get_int (s, "height", &height) || height != mode->height ||
+      !gst_structure_get_fraction (s, "framerate", &num, &den) ||
+      num != (gint64) mode->refresh_rate * den ||
+      !gst_buffer_map (buffer, &map, GST_MAP_READ))
+    return FALSE;
+
+  for (gsize i = 0; i + 4 < map.size; i++)
+    if (map.data[i] == 0 && map.data[i + 1] == 0 && map.data[i + 2] == 1 &&
+        (map.data[i + 3] & 0x1f) == 7)
+      {
+        valid = map.data[i + 4] == (profile == WFD_H264_PROFILE_HIGH ? 100 : 66);
+        break;
+      }
+  gst_buffer_unmap (buffer, &map);
+  return valid;
+}
+
+static gboolean
+probe_encoder (WfdGstElement encoder, WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  gboolean high = profile == WFD_H264_PROFILE_HIGH;
+  const char *options;
+  switch (encoder)
+    {
+    case ELEMENT_VAH264:
+      options = high ? "cabac=false dct8x8=true" : "cabac=false dct8x8=false";
+      break;
+    case ELEMENT_VAAPIH264:
+      options = high ? "cabac=false dct8x8=true max-bframes=0" : "cabac=false dct8x8=false max-bframes=0";
+      break;
+    case ELEMENT_X264:
+      options = high ? "threads=1 tune=zerolatency speed-preset=ultrafast cabac=false dct8x8=true" :
+                       "threads=1 tune=zerolatency speed-preset=ultrafast cabac=false dct8x8=false";
+      break;
+    case ELEMENT_OPENH264:
+      if (high)
+        return FALSE;
+      options = "enable-frame-skip=false";
+      break;
+    default:
+      return FALSE;
+    }
+
+  g_autofree char *description = g_strdup_printf (
+    "videotestsrc num-buffers=1 pattern=black ! "
+    "video/x-raw,format=%s,width=%d,height=%d,framerate=%d/1 ! %s %s ! "
+    "video/x-h264,profile=%s ! h264parse config-interval=-1 disable-passthrough=true ! "
+    "video/x-h264,stream-format=byte-stream,alignment=au ! fakesink name=result sync=false",
+    encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264 ? "NV12" : "I420",
+    mode->width, mode->height, mode->refresh_rate, wfd_gst_elements[encoder], options,
+    high ? "high" : "(string){constrained-baseline,baseline}");
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GstElement) pipeline = gst_parse_launch (description, &error);
+  if (error || !GST_IS_PIPELINE (pipeline))
+    return FALSE;
+  g_autoptr(GstElement) sink = gst_bin_get_by_name (GST_BIN (pipeline), "result");
+  g_autoptr(GstBus) bus = gst_element_get_bus (pipeline);
+  g_autoptr(GstSample) sample = NULL;
+  if (sink && bus && gst_element_set_state (pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE)
+    {
+      g_autoptr(GstMessage) message =
+        gst_bus_timed_pop_filtered (bus, GST_SECOND, GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+      if (message && GST_MESSAGE_TYPE (message) == GST_MESSAGE_EOS)
+        g_object_get (sink, "last-sample", &sample, NULL);
+    }
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+  return sample && probe_sample (sample, profile, mode);
+}
+
+gint
+wfd_media_factory_probe_profile (WfdH264ProfileFlags profile, const WfdResolution *mode)
+{
+  if (!mode || mode->interlaced || mode->width < 2 || mode->height < 2 ||
+      mode->width > 4096 || mode->height > 2160 || mode->width % 2 || mode->height % 2 ||
+      mode->refresh_rate < 1 || mode->refresh_rate > 60 ||
+      (profile != WFD_H264_PROFILE_HIGH && profile != WFD_H264_PROFILE_BASE))
+    return -1;
+
+  /* Profiles are ordered VA, legacy VA, x264, OpenH264. Keep the best
+   * installed AAC option without re-probing video for each audio codec. */
+  gboolean tried_va = FALSE;
+  for (guint i = 0; i < G_N_ELEMENTS (wfd_media_factory_profiles); i++)
+    {
+      const WfdMediaFactoryProfile *candidate = &wfd_media_factory_profiles[i];
+      WfdGstElement encoder = candidate->video_encoder;
+      gboolean va = encoder == ELEMENT_VAH264 || encoder == ELEMENT_VAAPIH264;
+      if ((va && tried_va) ||
+          (encoder == ELEMENT_OPENH264 && profile == WFD_H264_PROFILE_HIGH) ||
+          !wfd_gst_element_present (candidate->muxer) ||
+          !wfd_gst_element_present (candidate->audio_encoder) ||
+          !wfd_gst_element_present (encoder))
+        continue;
+      if (probe_encoder (encoder, profile, mode))
+        return i;
+      if (!va)
+        break;
+      tried_va = TRUE;
+    }
+  return -1;
 }
