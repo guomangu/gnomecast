@@ -124,11 +124,9 @@ nd_cc_sink_get_property (GObject    * object,
         g_autoptr(GPtrArray) res = NULL;
         res = g_ptr_array_new_with_free_func (g_free);
 
-        if (self->ip)
-          {
-            g_debug ("NdCCSink: Adding IP %s to match list", self->ip);
-            g_ptr_array_add (res, g_strdup (self->ip));
-          }
+        const gchar *id = g_object_get_data (G_OBJECT (self), "nd-cast-id");
+        if (id && self->interface > 0)
+          g_ptr_array_add (res, g_strdup_printf ("cast:%d:%s", self->interface, id));
 
         g_value_take_boxed (value, g_steal_pointer (&res));
         break;

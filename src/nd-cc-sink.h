@@ -35,4 +35,27 @@ NdCCSink * nd_cc_sink_new (GSocketClient * client,
 
 NdCCSink * nd_cc_sink_from_uri (gchar *uri);
 
+/* Cast TXT IDs are 128-bit hex values, sometimes in UUID notation. */
+static inline gchar *
+nd_cc_normalize_id (const gchar *id)
+{
+  gchar hex[33] = { 0 };
+  guint n = 0;
+
+  if (!id)
+    return NULL;
+  for (guint i = 0; id[i]; i++)
+    {
+      if (id[i] == '-' && (i == 8 || i == 13 || i == 18 || i == 23))
+        continue;
+      if (n == 32 || !g_ascii_isxdigit (id[i]))
+        return NULL;
+      hex[n++] = g_ascii_tolower (id[i]);
+    }
+  if (n != 32 || (strlen (id) != 32 && !g_uuid_string_is_valid (id)) ||
+      g_str_equal (hex, "00000000000000000000000000000000"))
+    return NULL;
+  return g_strdup (hex);
+}
+
 G_END_DECLS
