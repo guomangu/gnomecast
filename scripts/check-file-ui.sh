@@ -26,7 +26,7 @@ set -eu
 /tmp/gnome-network-displays &
 app=$!
 trap 'kill "$app" 2>/dev/null || true' EXIT
-window=$(timeout 12 xdotool search --sync --onlyvisible --pid "$app" --name "Network Displays" |head -1)
+window=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --name "Network Displays" |head -1)
 xdotool windowsize "$window" 480 680 windowfocus "$window"
 capture() { sleep 0.9; kill -0 "$app"; }
 click() { xdotool mousemove --window "$window" "$1" "$2" click 1; }

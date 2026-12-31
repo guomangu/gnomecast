@@ -27,8 +27,8 @@ for mode in deny accept cancel fit fill native; do
 set -eu
 LD_PRELOAD=/tmp/portal.so /tmp/gnome-network-displays &
 app=$!
-trap 'cat /tmp/actions; kill "$app" 2>/dev/null || true' EXIT
-window=$(timeout 12 xdotool search --sync --onlyvisible --pid "$app" --name "Network Displays" |head -1)
+trap 'cat /tmp/actions; kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
+window=$(timeout 12 xdotool search --sync --onlyvisible --all --pid "$app" --name "Network Displays" |head -1)
 xdotool windowsize "$window" 480 680 windowfocus "$window"
 sleep 1
 timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
