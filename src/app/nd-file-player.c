@@ -25,6 +25,7 @@ struct _NdFilePlayer
   gint64 deadline_us;
   gint64 remaining_us;
   gboolean confirmed;
+  gboolean completed;
   guint port;
   guint phase;
   guint32 node;
@@ -68,14 +69,29 @@ reset (NdFilePlayer *self)
 }
 
 static void
-finish (NdFilePlayer *self, const gchar *failure)
+finish_with_result (NdFilePlayer *self, const gchar *failure, gboolean completed)
 {
+  g_autoptr(NdFilePlayer) guard = g_object_ref (self);
   gboolean forget = self->forgetting;
   if (self->desktop)
     drop_client (self);
   reset (self);
+  self->completed = completed;
   g_signal_emit (self, state_signal, 0, failure ? "error" : forget ? "forgotten" : "ended",
                  failure ? failure : "");
+  self->completed = FALSE;
+}
+
+static void
+finish (NdFilePlayer *self, const gchar *failure)
+{
+  finish_with_result (self, failure, FALSE);
+}
+
+gboolean
+nd_file_player_completed (NdFilePlayer *self)
+{
+  return self->completed;
 }
 
 static const gchar *error_message (NdFilePlayer *self, const gchar *code);
@@ -276,7 +292,14 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
     }
   self->sequence = seq;
   if (g_str_equal (event, "ended"))
-    finish (self, NULL);
+    {
+      JsonNode *completed = json_object_get_member (obj, "completed");
+      gboolean natural = self->confirmed && !self->desktop && !self->stopping &&
+                         !self->pairing && completed &&
+                         json_node_get_value_type (completed) == G_TYPE_BOOLEAN &&
+                         json_node_get_boolean (completed);
+      finish_with_result (self, NULL, natural);
+    }
   else if (self->stopping)
     return;
   else if (g_str_equal (event, "error"))
@@ -328,6 +351,7 @@ nd_file_player_busy (NdFilePlayer *self)
 static void
 launch (NdFilePlayer *self, const NdRoute *route)
 {
+  self->completed = FALSE;
   self->route = nd_route_copy (route);
   self->uuid = g_uuid_string_random ();
   gint64 generation = ++self->generation;

@@ -150,11 +150,15 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			}
 		}
 	}
+	completed := false
 	event := func(kind string) error {
 		seq++
 		m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": kind, "state": state}
 		if desktop && kind == "state" && state == "playing" {
 			m["detail"] = liveDetail
+		}
+		if kind == "ended" {
+			m["completed"] = completed
 		}
 		if kind == "error" {
 			m["code"] = failureCode
@@ -221,10 +225,23 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				return err
 			}
 			transport = nil
+			// A short file may have both PLAYING and FINISHED queued. Preserve
+			// the observed transition even when select picked FINISHED first.
+			if !desktop && err == nil && playing != nil && state != "stopping" {
+				select {
+				case <-playing:
+					state = "playing"
+					if e := event("state"); e != nil {
+						return e
+					}
+				default:
+				}
+			}
 			playing = nil
 			stateBefore := state
 			state = "idle"
-			if err != nil && stateBefore != "stopping" {
+			completed = !desktop && stateBefore == "playing" && err == nil && ctx.Err() == nil
+			if err != nil && err != errUnconfirmedEnd && stateBefore != "stopping" {
 				switch {
 				case errors.Is(err, errHTTPUnreachable):
 					failureCode = "HTTP_UNREACHABLE"

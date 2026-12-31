@@ -204,13 +204,13 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 		MediaURL:  mediaURL,
 		MediaType: mediaType, Seekable: r.Source.Kind != "desktop", LogOutput: io.Discard,
 	}
-	natural := false
+	receiverStopped := false
 	if tv.SetAVTransportURIContext(startup) != nil {
 		return errors.New("SetAVTransportURI failed")
 	}
 	defer func() {
 		closeHTTP()
-		if natural {
+		if receiverStopped {
 			return
 		}
 		stop, release := context.WithTimeout(context.Background(), 3*time.Second)
@@ -268,7 +268,20 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 			}
 			failures = 0
 			if status[0] == "STOPPED" || status[0] == "NO_MEDIA_PRESENT" {
-				natural = true
+				receiverStopped = true
+				if r.Source.Kind != "file" {
+					return nil
+				}
+				// STOPPED alone cannot distinguish a remote stop from natural EOS.
+				if status[0] == "NO_MEDIA_PRESENT" {
+					return errUnconfirmedEnd
+				}
+				final, release := context.WithTimeout(ctx, 2*time.Second)
+				position, e := tv.GetPositionInfoContext(final)
+				release()
+				if e != nil || !atTrackEnd(position.TrackDuration, position.RelTime, position.TrackURI, mediaURL) {
+					return errUnconfirmedEnd
+				}
 				return nil
 			}
 		}
