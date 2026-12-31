@@ -141,3 +141,7 @@ La preview7 fc44 est installée au moment du retour. L’utilisateur confirme un
 ## Cadrage et reprise
 
 Préversion 9, code f1006da. Le dialogue de fenêtre a été testé sous Xvfb pour les deux cadrages et l’annulation. Meson Fedora 45 avec démon, 19/19 avec Go et 18/18 sans Go. Tests Go avec détection des courses. En complément du recadrage 16/9, le moteur Go exploite VideoCrop de [Mutter 50.7](https://raw.githubusercontent.com/GNOME/mutter/50.7/src/backends/meta-screen-cast-window-stream-src.c) consulté le 31 décembre 2026. Les images signalées vides sont ignorées. La pause de trois secondes du générateur synthétique conserve une image puis le mouvement reprend. Si le compositeur envoie des pixels noirs valides, ceux-ci sont retransmis. Le changement réel de bureau reste à tester.
+
+### Contrôle du RPM interne
+
+Révision f1006da avant la file de médias. Images de construction avec dbus-daemon et encodeurs GStreamer. Préversion 9, Fedora 44 et 45, installation et retrait en conteneur, mise à jour et retour arrière depuis les préversions 5 et 8, également 7 sur Fedora 44. Sur le poste Ultramarine 44, rpm -U --test uniquement. Les archives sources ont la même empreinte. Le contrôle à 24d30d9 élimine le dernier paquet PES incomplet de chaque piste de l’extrait DLNA et impose le décodage strict. Les quatre modes stop, fill, suspend et airplay1 passent avec le moteur extrait du RPM fc44. Aucun essai de la préversion 9 sur un téléviseur. Livraison demandée après intégration et fiabilisation, Fedora 44 prioritaire.
