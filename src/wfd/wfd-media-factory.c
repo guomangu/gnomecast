@@ -1,3 +1,4 @@
+#include "../nd-crop-query.h"
 #include "gnome-network-displays-config.h"
 #include "wfd-media-factory.h"
 #include "wfd-media.h"
@@ -186,6 +187,7 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
       success &= gst_element_link (source, input);
     }
 
+  gboolean cropped = FALSE;
   gboolean fill = g_object_get_data (G_OBJECT (source), "nd-fill") != NULL;
   if (fill)
     {
@@ -193,9 +195,13 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
       if (crop)
         {
           g_object_set (crop, "aspect-ratio", 16, 9, NULL);
+          g_autoptr(GstPad) sink = gst_element_get_static_pad (crop, "sink");
+          gst_pad_add_probe (sink, GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM,
+                             nd_crop_query_resize, NULL, NULL);
           if (!gst_element_link (input, crop))
             return NULL;
           input = crop;
+          cropped = TRUE;
         }
       else
         g_message ("Missing aspectratiocrop; preserving the complete frame");
@@ -204,6 +210,9 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
   scale = make_in_bin (bin, "videoscale", "wfd-scale");
   if (!scale)
     return NULL;
+  /* Integer crop rounding on odd dimensions must not reintroduce bars.
+   * Keep letterboxing when the optional crop plugin is missing. */
+  g_object_set (scale, "add-borders", !cropped, NULL);
   g_object_set (scale,
                 "qos", TRUE,
                 NULL);
@@ -213,8 +222,9 @@ wfd_media_factory_create_video_element (WfdMediaFactory *self, GstBin *bin)
                               "width", G_TYPE_INT, 1920,
                               "height", G_TYPE_INT, 1080,
                               NULL);
-  if (fill)
-    gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
+  /* Fix square pixels so videoscale letterboxes instead of signalling
+   * a non-square display ratio that the receiver may ignore. */
+  gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
   sinkfilter = make_in_bin (bin, "capsfilter", "wfd-sinkfilter");
   if (!sinkfilter)
     return NULL;
@@ -679,8 +689,8 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
       if (resolution->width <= 0 || resolution->height <= 0)
         return WFD_MEDIA_CONFIG_FAILED;
       g_object_set (crop, "aspect-ratio", resolution->width, resolution->height, NULL);
-      gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
     }
+  gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
   sinkfilter = gst_bin_get_by_name (bin, "wfd-sinkfilter");
   if (!sinkfilter)
     return WFD_MEDIA_CONFIG_FAILED;

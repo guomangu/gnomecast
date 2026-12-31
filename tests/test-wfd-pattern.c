@@ -3,6 +3,7 @@
 #include "nd-dummy-provider.h"
 #include "wfd/wfd-media-factory.h"
 #include "nd-dummy-wfd-sink.h"
+#include "framing.h"
 
 static void
 add_branch (GstElement *pipeline, NdSink *sink, gboolean audio)
@@ -110,6 +111,7 @@ test_fill (void)
       g_assert_true (wfd_media_factory_lookup_encoders (factory, PROFILE_BASE_H264, &video, &audio));
       g_assert_nonnull (wfd_media_factory_create_video_element (factory, GST_BIN (bin)));
       check_crop (GST_BIN (bin), fill);
+      check_framing (GST_BIN (bin), "wfd", fill);
     }
 }
 
