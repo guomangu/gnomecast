@@ -35,6 +35,8 @@ struct _NdFilePlayer
   gboolean window;
   gboolean desktop_audio;
   gboolean economy;
+  gboolean software;
+  const gchar *encoder;
   gboolean ready;
   gboolean pairing;
   gboolean stopping;
@@ -70,6 +72,8 @@ reset (NdFilePlayer *self)
   self->confirmed = FALSE;
   self->deadline_us = self->remaining_us = 0;
   self->port = self->phase = 0;
+  self->software = FALSE;
+  self->encoder = NULL;
   self->desktop = self->window = self->fill = self->desktop_audio = self->economy = FALSE;
 }
 
@@ -170,6 +174,7 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
           json_object_set_boolean_member (source, "fill", self->fill);
           json_object_set_boolean_member (source, "audio", self->desktop_audio);
           json_object_set_boolean_member (source, "economy", self->economy);
+          json_object_set_boolean_member (source, "software", self->software);
         }
       else
         {
@@ -312,8 +317,21 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       const gchar *phase = phases[self->phase++];
       if (self->phase == 1)
         desktop_deadline (self, TRUE);
-      else if (self->phase == 3 && self->confirmed)
-        g_clear_handle_id (&self->timer, g_source_remove);
+      else if (self->phase == 3)
+        {
+          static const gchar *const names[] = {
+            "libx264", "libopenh264", "h264_vaapi", "h264_nvenc", "h264_qsv", "h264_v4l2m2m"
+          };
+          const gchar *encoder = text_field (obj, "encoder");
+          for (guint i = 0; i < G_N_ELEMENTS (names); i++)
+            if (g_str_equal (encoder, names[i]))
+              {
+                self->encoder = names[i];
+                break;
+              }
+          if (self->confirmed)
+            g_clear_handle_id (&self->timer, g_source_remove);
+        }
       g_signal_emit (self, transport_signal, 0, self->port, phase);
       return;
     }
@@ -414,7 +432,7 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
 }
 
 void
-nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill, gboolean audio, gboolean window, gboolean economy)
+nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill, gboolean audio, gboolean window, gboolean economy, gboolean software)
 {
   if (nd_file_player_busy (self) || !route || fd < 0 || node == 0 || node == G_MAXUINT32 || !nd_route_supports_desktop (route))
     {
@@ -431,6 +449,7 @@ nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, 
   self->fill = window && fill;
   self->desktop_audio = audio;
   self->economy = economy;
+  self->software = software;
 #ifdef ND_TEST_HELPER
   self->client = nd_go_client_new_desktop (ND_TEST_HELPER, fd);
 #else
@@ -505,4 +524,11 @@ NdFilePlayer *
 nd_file_player_new (void)
 {
   return g_object_new (ND_TYPE_FILE_PLAYER, NULL);
+}
+
+
+const gchar *
+nd_file_player_get_encoder (NdFilePlayer *self)
+{
+  return self->encoder;
 }
