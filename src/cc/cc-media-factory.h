@@ -54,9 +54,6 @@ typedef struct
   CcGstElement   muxer;
 } CcMediaFactoryProfile;
 
-/* TODO: investigate black screen with vp8 (audio works)
-         investigate mp4 */
-
 /* video encoder, audio encoder, muxer */
 static const CcMediaFactoryProfile cc_media_factory_profiles[] = {
   /* video + audio profiles */
@@ -93,19 +90,12 @@ static const CcMediaFactoryProfile cc_media_factory_profiles[] = {
   {PROFILE_HIGH_H264,    ELEMENT_X264,       ELEMENT_AUDIO_NONE, ELEMENT_MATROSKA},
 //{PROFILE_HIGH_H264,    ELEMENT_X264,       ELEMENT_AUDIO_NONE, ELEMENT_MP4},
 
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_VORBIS,     ELEMENT_WEBM},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_VORBIS,     ELEMENT_MATROSKA},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_OPUS,       ELEMENT_WEBM},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_OPUS,       ELEMENT_MATROSKA},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_OPUS,       ELEMENT_MP4},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_AAC_FDK,    ELEMENT_MP4},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_AAC_AVENC,  ELEMENT_MP4},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_AAC_FAAC,   ELEMENT_MP4},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_AUDIO_NONE, ELEMENT_WEBM},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_AUDIO_NONE, ELEMENT_MATROSKA},
-//{PROFILE_BASE_VP8,     ELEMENT_VP8,        ELEMENT_AUDIO_NONE, ELEMENT_MP4},
+  /* Software fallback only after all H.264 profiles. */
+  {PROFILE_BASE_VP8, ELEMENT_VP8, ELEMENT_OPUS,       ELEMENT_WEBM},
+  {PROFILE_BASE_VP8, ELEMENT_VP8, ELEMENT_VORBIS,     ELEMENT_WEBM},
+  {PROFILE_BASE_VP8, ELEMENT_VP8, ELEMENT_AUDIO_NONE, ELEMENT_WEBM},
 
-/* audio-only profiles */
+  /* audio-only profiles */
   {PROFILE_AUDIO_VORBIS, ELEMENT_VIDEO_NONE, ELEMENT_VORBIS,     ELEMENT_WEBM},
   {PROFILE_AUDIO_VORBIS, ELEMENT_VIDEO_NONE, ELEMENT_VORBIS,     ELEMENT_MATROSKA},
   {PROFILE_AUDIO_OPUS,   ELEMENT_VIDEO_NONE, ELEMENT_OPUS,       ELEMENT_WEBM},
