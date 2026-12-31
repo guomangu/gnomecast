@@ -4,6 +4,199 @@
 #include <sys/socket.h>
 #include <gst/base/gstbasesrc.h>
 #include <unistd.h>
+#include <gst/video/video.h>
+#include <string.h>
+
+/* Only CPU-readable raw formats with a known byte layout. Copy the visible
+ * rectangle into fresh memory before the intervideo hand-off. In particular,
+ * never forward a crop as metadata on a larger, still readable buffer. */
+#define CROP_CAPS "video/x-raw,format=(string){ RGB, BGR, RGBx, BGRx, xRGB, xBGR, RGBA, BGRA, ARGB, ABGR, GRAY8, I420, YV12, NV12, NV21 }"
+
+typedef struct
+{
+  GstElement parent;
+  GstPad *src;
+  GstVideoInfo input;
+  GstCaps *caps;
+  gint width, height;
+} NdPortalCrop;
+
+typedef GstElementClass NdPortalCropClass;
+static GType nd_portal_crop_get_type (void);
+G_DEFINE_TYPE (NdPortalCrop, nd_portal_crop, GST_TYPE_ELEMENT)
+
+static GstStaticPadTemplate crop_in = GST_STATIC_PAD_TEMPLATE ("sink", GST_PAD_SINK,
+  GST_PAD_ALWAYS, GST_STATIC_CAPS (CROP_CAPS));
+static GstStaticPadTemplate crop_out = GST_STATIC_PAD_TEMPLATE ("src", GST_PAD_SRC,
+  GST_PAD_ALWAYS, GST_STATIC_CAPS (CROP_CAPS));
+
+static gboolean
+crop_set_size (NdPortalCrop *self, gint width, gint height)
+{
+  if (width == self->width && height == self->height)
+    return TRUE;
+  g_autoptr (GstCaps) caps = gst_caps_copy (self->caps);
+  gst_caps_set_simple (caps, "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);
+  if (!gst_pad_set_caps (self->src, caps))
+    return FALSE;
+  self->width = width;
+  self->height = height;
+  return TRUE;
+}
+
+static gboolean
+crop_query (GstPad *pad, GstObject *parent, GstQuery *query)
+{
+  if (GST_QUERY_TYPE (query) == GST_QUERY_ALLOCATION)
+    {
+      gst_query_add_allocation_meta (query, GST_VIDEO_META_API_TYPE, NULL);
+      gst_query_add_allocation_meta (query, GST_VIDEO_CROP_META_API_TYPE, NULL);
+      return TRUE;
+    }
+  return gst_pad_query_default (pad, parent, query);
+}
+
+static gboolean
+crop_event (GstPad *pad, GstObject *parent, GstEvent *event)
+{
+  NdPortalCrop *self = (NdPortalCrop *) parent;
+
+  if (GST_EVENT_TYPE (event) == GST_EVENT_CAPS)
+    {
+      GstCaps *caps;
+      gst_event_parse_caps (event, &caps);
+      gboolean valid = gst_video_info_from_caps (&self->input, caps);
+      gst_caps_replace (&self->caps, valid ? caps : NULL);
+      gst_event_unref (event);
+      self->width = self->height = 0;
+      return valid && crop_set_size (self, self->input.width, self->input.height);
+    }
+  return gst_pad_event_default (pad, parent, event);
+}
+
+static gboolean
+copy_visible (GstVideoInfo *input, GstVideoInfo *output, GstBuffer *in,
+              guint8 *destination, guint x, guint y)
+{
+  GstVideoMeta *meta = gst_buffer_get_video_meta (in);
+  GstMapInfo map;
+  guint planes = GST_VIDEO_INFO_N_PLANES (input);
+  if (meta && (meta->n_planes != planes || meta->format != GST_VIDEO_INFO_FORMAT (input) ||
+               meta->width != (guint) input->width || meta->height != (guint) input->height))
+    return FALSE;
+  if (!gst_buffer_map (in, &map, GST_MAP_READ))
+    return FALSE;
+
+  gboolean valid = TRUE;
+  for (guint i = 0; i < planes && valid; i++)
+    {
+      guint component = i;
+      guint step = GST_VIDEO_INFO_COMP_PSTRIDE (input, component);
+      guint rows = GST_VIDEO_INFO_COMP_HEIGHT (output, component);
+      gsize bytes = (gsize) GST_VIDEO_INFO_COMP_WIDTH (output, component) * step;
+      gint stride = meta ? meta->stride[i] : input->stride[i];
+      gsize start = meta ? meta->offset[i] : input->offset[i];
+      gsize left = (gsize) (i ? x / 2 : x) * step;
+      guint top = i ? y / 2 : y;
+      if (stride <= 0 || left + bytes > (gsize) stride || start > map.size ||
+          (gsize) (top + rows - 1) > (map.size - start) / stride)
+        {
+          valid = FALSE;
+          break;
+        }
+      for (guint row = 0; row < rows; row++)
+        {
+          gsize pos = start + (gsize) (top + row) * stride;
+          if (left + bytes > map.size - pos)
+            {
+              valid = FALSE;
+              break;
+            }
+          gsize dest = output->offset[i] + (gsize) row * output->stride[i];
+          memcpy (destination + dest, map.data + pos + left, bytes);
+        }
+    }
+  gst_buffer_unmap (in, &map);
+  return valid;
+}
+
+static GstFlowReturn
+crop_chain (GstPad *pad G_GNUC_UNUSED, GstObject *parent, GstBuffer *input)
+{
+  NdPortalCrop *self = (NdPortalCrop *) parent;
+  g_autoptr (GstBuffer) buffer = input;
+  GstVideoCropMeta *crop = gst_buffer_get_video_crop_meta (buffer);
+  GstVideoInfo output;
+
+  if (!self->caps)
+    return GST_FLOW_NOT_NEGOTIATED;
+  guint w = self->input.width, h = self->input.height;
+  guint x = crop ? crop->x : 0, y = crop ? crop->y : 0;
+  guint width = crop ? crop->width : w, height = crop ? crop->height : h;
+  if ((crop && gst_buffer_get_n_meta (buffer, GST_VIDEO_CROP_META_API_TYPE) != 1) ||
+      !width || !height || x >= w || y >= h || width > w - x || height > h - y)
+    return GST_FLOW_OK;
+  /* Chroma samples in 4:2:0 cover a 2x2 area. Never share one with a
+   * hidden neighbouring pixel at a cropped edge. */
+  if (GST_VIDEO_INFO_N_PLANES (&self->input) > 1 &&
+      ((x & 1) || (y & 1) || ((width & 1) && x + width < w) ||
+       ((height & 1) && y + height < h)))
+    return GST_FLOW_OK;
+  if (!gst_video_info_set_format (&output, GST_VIDEO_INFO_FORMAT (&self->input), width, height))
+    return GST_FLOW_ERROR;
+  g_autoptr (GstBuffer) out = gst_buffer_new_allocate (NULL, output.size, NULL);
+  GstMapInfo dest;
+  if (!out || !gst_buffer_map (out, &dest, GST_MAP_WRITE))
+    return GST_FLOW_ERROR;
+  /* Packed rows without padding are completely overwritten below. */
+  if (GST_VIDEO_INFO_N_PLANES (&output) != 1 ||
+      (gsize) output.stride[0] != (gsize) width * GST_VIDEO_INFO_COMP_PSTRIDE (&output, 0))
+    memset (dest.data, 0, dest.size);
+  gboolean valid = copy_visible (&self->input, &output, input, dest.data, x, y);
+  gst_buffer_unmap (out, &dest);
+  if (!valid)
+    return GST_FLOW_OK;
+  if (!crop_set_size (self, width, height))
+    return GST_FLOW_NOT_NEGOTIATED;
+  gst_buffer_copy_into (out, buffer, GST_BUFFER_COPY_TIMESTAMPS, 0, -1);
+  return gst_pad_push (self->src, g_steal_pointer (&out));
+}
+
+static void
+nd_portal_crop_finalize (GObject *object)
+{
+  NdPortalCrop *self = (NdPortalCrop *) object;
+  gst_clear_caps (&self->caps);
+  G_OBJECT_CLASS (nd_portal_crop_parent_class)->finalize (object);
+}
+
+static void
+nd_portal_crop_class_init (NdPortalCropClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = nd_portal_crop_finalize;
+  gst_element_class_set_static_metadata (klass, "Portal crop", "Filter/Video",
+                                         "Copy only the visible portal region", "Gnomecast");
+  gst_element_class_add_static_pad_template (klass, &crop_in);
+  gst_element_class_add_static_pad_template (klass, &crop_out);
+}
+
+static void
+nd_portal_crop_init (NdPortalCrop *self)
+{
+  GstPad *sink = gst_pad_new_from_static_template (&crop_in, "sink");
+  self->src = gst_pad_new_from_static_template (&crop_out, "src");
+  gst_pad_set_query_function (sink, crop_query);
+  gst_pad_set_event_function (sink, crop_event);
+  gst_pad_set_chain_function (sink, crop_chain);
+  gst_element_add_pad (GST_ELEMENT (self), sink);
+  gst_element_add_pad (GST_ELEMENT (self), self->src);
+}
+
+GstElement *
+nd_capture_source_new_crop (void)
+{
+  return g_object_new (nd_portal_crop_get_type (), NULL);
+}
 
 struct _NdCaptureSource
 {
@@ -178,6 +371,18 @@ prepare (gboolean x11, int fd, guint32 node, guint32 type, GstElement *audio, GE
       if (!gst_element_link (src, filter))
         goto failed;
       src = filter;
+    }
+  if (!x11)
+    {
+      GstElement *crop = nd_capture_source_new_crop ();
+      if (!gst_bin_add (GST_BIN (self->video), crop))
+        {
+          gst_object_unref (crop);
+          goto failed;
+        }
+      if (!gst_element_link (src, crop))
+        goto failed;
+      src = crop;
     }
   if (!gst_element_link (src, sink))
     goto failed;
