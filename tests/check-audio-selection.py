@@ -32,11 +32,62 @@ def assert_frequency(data, expected, path):
     assert abs(crossings - expected) <= 3, (expected, crossings)
 
 
-def exercise(helper, media, temp, air, track):
+def check_subtitle_timing(path, offset):
+    # The synthetic source is entirely black. Check both cue transitions on
+    # the decoded timeline without relying on a particular font rasterizer.
+    pixels = sp.check_output(["ffmpeg", "-v", "error", "-xerror", "-nostdin",
+        "-i", path, "-an", "-vf", "fps=20,scale=320:180", "-pix_fmt", "gray",
+        "-f", "rawvideo", "-"], timeout=20)
+    size = 320 * 180
+    assert len(pixels) >= size * 78 and len(pixels) % size == 0
+    visible = [max(pixels[i:i+size]) > 50 for i in range(0, len(pixels), size)]
+    changes = [i / 20 for i in range(1, len(visible)) if visible[i] != visible[i-1]]
+    expected = [t + offset / 1000 for t in (.5, 2, 2.5, 3.75) if t + offset / 1000 < 3.94]
+    assert not visible[0] and len(changes) >= len(expected), (changes, expected)
+    assert all(abs(a - b) <= .11 for a, b in zip(changes, expected)), (changes, expected)
+    assert not any(t < 3.94 for t in changes[len(expected):]), changes
+
+
+def check_subtitles(helper, mkv, temp):
+    ff = ["ffmpeg", "-v", "error", "-nostdin"]
+    blank = temp / "fond uni.mkv"
+    sp.run(ff + ["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=4", "-i", mkv,
+        "-map", "0:v", "-map", "1:a", "-map", "1:s:0", "-c", "copy",
+        "-c:v", "ffv1", blank], check=True, timeout=20)
+    for ext, offset in (("embedded", 0), ("srt", 200), ("vtt", -200), ("ass", 0), ("ssa", 0)):
+        option = dict(burn=True, offset_ms=offset)
+        if ext == "embedded":
+            option["track"] = 1
+        else:
+            external = temp / ("légende d'essai, 1." + ext)
+            if ext == "ssa":
+                external.write_text("""[Script Info]
+ScriptType: v4.00
+PlayResX: 640
+PlayResY: 360
+[V4 Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
+Style: Default,Arial,24,16777215,16777215,0,0,0,0,1,1,0,2,10,10,10,0,1
+[Events]
+Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: Marked=0,0:00:00.50,0:00:02.00,Default,,0,0,0,,Écran de contrôle — été
+Dialogue: Marked=0,0:00:02.50,0:00:03.75,Default,,0,0,0,,اختبار العرض
+""", encoding="utf-8")
+            else:
+                sp.run(ff + ["-i", mkv.with_name("légendes.srt"), "-f",
+                              "webvtt" if ext == "vtt" else ext, external],
+                       check=True, timeout=10)
+            option["path"] = str(external)
+        exercise(helper, blank, temp, False, 2, option)
+
+
+def exercise(helper, media, temp, air, track, subtitle=None):
     case = DLNA()
     device = legacy["receiver"](case) if air else case.renderer()
     start = json.loads((HERE.parent / "protocol/v1/start.jsonl").read_text())
     start["source"].update(path=str(media), audio_track=track)
+    if subtitle:
+        start["source"]["subtitle"] = subtitle
     addr = f"127.0.0.1:{device.server_port}"
     if air:
         start["route"].update(protocol="airplay", device="02:00:00:00:00:01",
@@ -87,9 +138,11 @@ def exercise(helper, media, temp, air, track):
             assert receive()["event"] == "ended"
             assert device.actions.get(timeout=5)[0] == "Stop"
             assert_frequency(data, 440 if track == 1 else 660, temp / "received.mp4")
+            if subtitle:
+                check_subtitle_timing(temp / "received.mp4", subtitle["offset_ms"])
         proc.stdin.close()
         assert proc.wait(timeout=5) == 0
-        print("PASS", start["route"]["protocol"], media.suffix, track)
+        print("PASS", start["route"]["protocol"], media.suffix, track, Path(subtitle.get("path", "")).suffix or "embedded" if subtitle else "")
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -103,10 +156,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
     parser.add_argument("fixtures", type=Path)
+    parser.add_argument("--subtitles", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         temp = Path(work)
         mkv = args.fixtures.resolve() / "deux pistes.mkv"
+        if args.subtitles:
+            check_subtitles(args.helper.resolve(), mkv, temp)
+            raise SystemExit(0)
         mp4 = temp / "deux pistes.mp4"
         sp.run(["ffmpeg", "-nostdin", "-v", "error", "-i", mkv, "-map", "0:v:0",
                 "-map", "0:a", "-c", "copy", mp4], check=True, timeout=15)

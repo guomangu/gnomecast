@@ -61,3 +61,5 @@ Pour les pistes audio, lancer `GND_MEDIA_FIXTURES=/chemin/fixtures meson test -C
 Après scripts/media-fixtures.sh, lancer `python3 tests/check-audio-selection.py /chemin/gnd-go2tv /dossier/fixtures`. Deux récepteurs locaux vérifient par décodage la sortie MKV et MP4, pistes 440 et 660 Hz et rejet de la troisième piste absente. FFmpeg et FFprobe requis.
 
 Avec `GND_MEDIA_FIXTURES` défini, le test `/subtitle/pixels` compare cinq images du MKV témoin aux mêmes images avec sous-titres intégrés ou externes (SRT, WebVTT, ASS et SSA). Il contrôle la variation de luminance en bas de l’image pendant les deux répliques en français et en arabe, leur intervalle et un retard de 500 ms. Il ne vérifie pas la forme des glyphes. Le test de file contrôle le déplacement et la désactivation des choix indépendants sur deux occurrences du même fichier.
+
+Avec `--subtitles`, le même test utilise un fond noir, la piste audio 2 et deux répliques. La mesure à 20 images/s contrôle apparition et disparition en DLNA simulé pour MKV intégré, SRT +200 ms, VTT −200 ms, ASS et SSA. Vérifier séparément la lisibilité des glyphes.
