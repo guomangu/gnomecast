@@ -367,6 +367,7 @@ play_request_on_main (GObject *owner, GObject *client)
 
   g_debug ("NdWFDMiceSink: Got play request from client");
 
+  g_object_set_data (owner, "nd-encoder", g_object_get_data (client, "nd-encoder"));
   sink->state = ND_SINK_STATE_STREAMING;
   g_object_notify (G_OBJECT (sink), "state");
 }
@@ -530,6 +531,8 @@ nd_wfd_mice_sink_sink_start_stream (NdSink *sink)
 
   g_assert (self->server == NULL);
   self->server = wfd_server_new ();
+  if (g_object_get_data (G_OBJECT (sink), "nd-software"))
+    g_object_set_data (G_OBJECT (self->server), "nd-software", GINT_TO_POINTER (1));
   if (g_object_get_data (G_OBJECT (sink), "nd-economy"))
     g_object_set_data (G_OBJECT (self->server), "nd-economy", GINT_TO_POINTER (1));
 

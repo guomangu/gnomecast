@@ -34,6 +34,7 @@ struct _NdWFDP2PSink
   GCancellable       *cancellable;
   gboolean            stopping;
   gboolean            economy;
+  gboolean            software;
 
   NMClient           *nm_client;
   NMDevice           *nm_device;
@@ -520,6 +521,7 @@ play_request_on_main (GObject *owner, GObject *client)
 
   g_debug ("NdWfdP2PSink: Got play request from client");
 
+  g_object_set_data (owner, "nd-encoder", g_object_get_data (client, "nd-encoder"));
   sink->state = ND_SINK_STATE_STREAMING;
   g_object_notify (G_OBJECT (sink), "state");
 }
@@ -641,6 +643,7 @@ start_rtsp (NdWFDP2PSink *sink, const char *address)
 
   sink->server = wfd_server_new ();
   g_object_set_data (G_OBJECT (sink->server), "nd-economy", GINT_TO_POINTER (sink->economy));
+  g_object_set_data (G_OBJECT (sink->server), "nd-software", GINT_TO_POINTER (sink->software));
 
   have_wfd_codecs = wfd_server_lookup_encoders (sink->server,
                                                 &missing_video,
@@ -901,6 +904,7 @@ nd_wfd_p2p_sink_sink_start_stream (NdSink *sink)
   g_clear_pointer (&self->missing_firewall_zone, g_free);
 
   self->economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
+  self->software = g_object_get_data (G_OBJECT (sink), "nd-software") != NULL;
   self->p2p_error = NULL;
   self->p2p_phase = NULL;
   self->state = ND_SINK_STATE_ENSURE_FIREWALL;

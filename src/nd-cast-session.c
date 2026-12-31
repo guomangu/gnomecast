@@ -14,6 +14,7 @@ struct _NdCastSession
   gulong video_id;
   gulong audio_id;
   gboolean economy;
+  gboolean software;
   gboolean starting;
   gboolean stopping;
   gboolean disposed;
@@ -76,6 +77,7 @@ begin_generation (NdCastSession *self,
     }
 
   self->economy = FALSE;
+  self->software = FALSE;
   self->route = route;
   self->source = source;
   self->uuid = g_uuid_string_random ();
@@ -105,6 +107,14 @@ nd_cast_session_set_economy (NdCastSession *self, gboolean economy)
   if (self->source && !self->starting && !self->sink &&
       nd_source_spec_get_kind (self->source) != ND_SOURCE_FILE)
     self->economy = economy;
+}
+
+void
+nd_cast_session_set_software (NdCastSession *self, gboolean software)
+{
+  if (self->source && !self->starting && !self->sink &&
+      nd_source_spec_get_kind (self->source) != ND_SOURCE_FILE)
+    self->software = software;
 }
 
 gboolean
@@ -169,7 +179,7 @@ nd_cast_session_start (NdCastSession *self,
   /* start_stream may synchronously dispatch a cancellation or a stop. */
   self->starting = TRUE;
   route = g_object_ref (self->route);
-  sink = nd_sink_start_stream_with_economy (route, self->economy);
+  sink = nd_sink_start_stream_with_options (route, self->economy, self->software);
   if (!sink || !nd_cast_session_is_current (self, generation))
     {
       if (sink)

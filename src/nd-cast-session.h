@@ -19,6 +19,7 @@ guint64        nd_cast_session_begin           (NdCastSession *self,
 /* Manage portal lifetime for an external transport. Native start is disabled. */
 guint64        nd_cast_session_begin_portal    (NdCastSession *self);
 void           nd_cast_session_set_economy     (NdCastSession *self, gboolean economy);
+void           nd_cast_session_set_software     (NdCastSession *self, gboolean software);
 gboolean       nd_cast_session_is_current      (NdCastSession *self,
                                                guint64        generation);
 GCancellable  *nd_cast_session_get_cancellable (NdCastSession *self);

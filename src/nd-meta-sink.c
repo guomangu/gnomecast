@@ -319,8 +319,9 @@ nd_meta_sink_sink_start_stream (NdSink *sink)
 
   if (!meta_sink->current_sink)
     return NULL;
+  gboolean software = g_object_get_data (G_OBJECT (sink), "nd-software") != NULL;
   gboolean economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
-  return nd_sink_start_stream_with_economy (meta_sink->current_sink, economy);
+  return nd_sink_start_stream_with_options (meta_sink->current_sink, economy, software);
 }
 
 static void

@@ -8,6 +8,7 @@ typedef struct {
   NdCastSession *interrupt;
   guint starts, stops, video, audio;
   gboolean economy;
+  gboolean software;
 } TestSink;
 typedef GObjectClass TestSinkClass;
 
@@ -17,6 +18,7 @@ start_stream (NdSink *sink)
   TestSink *self = (TestSink *) sink;
   self->starts++;
   self->economy = g_object_get_data (G_OBJECT (sink), "nd-economy") != NULL;
+  self->software = g_object_get_data (G_OBJECT (sink), "nd-software") != NULL;
   if (self->interrupt)
     nd_cast_session_stop (self->interrupt);
   return g_object_ref (self->effective);
@@ -111,6 +113,7 @@ test_restart (void)
       g_autoptr(GCancellable) cancel = g_object_ref (nd_cast_session_get_cancellable (session));
 
       nd_cast_session_set_economy (session, TRUE);
+      nd_cast_session_set_software (session, TRUE);
       g_assert_true (nd_cast_session_is_current (session, gen));
       g_assert_true (nd_cast_session_get_source (session) == source);
       g_assert_true (g_uuid_string_is_valid (nd_cast_session_get_uuid (session)));
@@ -120,7 +123,9 @@ test_restart (void)
                                             G_CALLBACK (audio), G_OBJECT (route)) == ND_SINK (actual));
       g_assert_true (nd_cast_session_get_sink (session) == ND_SINK (actual));
       g_assert_cmpint (route->economy, ==, i == 1);
+      g_assert_cmpint (route->software, ==, i == 1);
       g_assert_null (g_object_get_data (G_OBJECT (route), "nd-economy"));
+      g_assert_null (g_object_get_data (G_OBJECT (route), "nd-software"));
       g_assert_cmpuint (route->starts, ==, i);
       emit_sources (route);
       emit_sources (actual);

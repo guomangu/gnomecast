@@ -132,12 +132,16 @@ nd_sink_start_stream (NdSink *sink)
 /* Scope the marker to the synchronous call, including when a meta sink
  * forwards the request. An asynchronous transport must snapshot it now. */
 NdSink *
-nd_sink_start_stream_with_economy (NdSink *sink, gboolean economy)
+nd_sink_start_stream_with_options (NdSink *sink, gboolean economy, gboolean software)
 {
   g_autoptr(NdSink) guard = g_object_ref (sink);
+  gpointer old_software = g_object_get_data (G_OBJECT (sink), "nd-software");
+  g_object_set_data (G_OBJECT (sink), "nd-software", GINT_TO_POINTER (!!software));
   gpointer previous = g_object_get_data (G_OBJECT (sink), "nd-economy");
   g_object_set_data (G_OBJECT (sink), "nd-economy", GINT_TO_POINTER (!!economy));
+  g_object_set_data (G_OBJECT (sink), "nd-encoder", NULL);
   NdSink *result = nd_sink_start_stream (sink);
+  g_object_set_data (G_OBJECT (sink), "nd-software", old_software);
   g_object_set_data (G_OBJECT (sink), "nd-economy", previous);
   return result;
 }
