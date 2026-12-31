@@ -13,3 +13,5 @@ Le média circule en HTTP clair. Les contrôles de route et le chemin imprévisi
 Le remplissage d’une fenêtre ajoute aspectratiocrop avant videoscale, au format 16:9. Sans ce plugin, la fenêtre reste entière. Les pixels de sortie sont carrés. Les bandes préservent les proportions en mode entier. Le remplissage désactive les bandes seulement quand le filtre de recadrage est présent. Le test `/cc/fill` mesure le rendu après trois changements de taille.
 
 Le partage vidéo privilégie H.264. En l’absence de profil H.264 utilisable, le moteur essaie VP8 profil 0 dans WebM avec Opus, Vorbis ou sans son. Chaque GET reçoit les en-têtes et attend une image clé. Le test `/cc/http/vp8` décode deux connexions successives sur boucle locale avec deux décodeurs indépendants.
+
+Pour le bureau en mode Économie, la fabrique cible 1280 × 720 à 30 images/s et règle la cible VP8 à 1,8 Mbit/s. Le profil automatique conserve 1920 × 1080 et 3 Mbit/s. Le test `/cc/fill` mesure les pixels avec et sans recadrage sur les deux profils pendant les changements de taille.
