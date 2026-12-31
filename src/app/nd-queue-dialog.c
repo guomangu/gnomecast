@@ -78,12 +78,12 @@ edit (GtkWidget *button, Editor *editor)
 }
 
 static void
-finish (Editor *editor, gboolean failed)
+finish (Editor *editor, gboolean failed, gboolean full)
 {
   if (g_cancellable_is_cancelled (editor->cancel))
     return;
   gtk_widget_set_sensitive (editor->controls, TRUE);
-  gtk_label_set_text (editor->status, failed ?
+  gtk_label_set_text (editor->status, full ? _("The queue can hold up to 1,000 items.") : failed ?
                       _("Could not add media. Choose readable local files or a folder.") : "");
   gtk_widget_set_visible (GTK_WIDGET (editor->status), failed);
 }
@@ -94,7 +94,8 @@ added (GObject *object, GAsyncResult *result, gpointer data)
   g_autoptr(AdwDialog) dialog = data;
   Editor *editor = g_object_get_data (G_OBJECT (dialog), "editor");
   g_autoptr(GError) error = NULL;
-  finish (editor, !nd_media_queue_add_finish (editor->queue, result, &error));
+  gboolean ok = nd_media_queue_add_finish (editor->queue, result, &error);
+  finish (editor, !ok, g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE));
 }
 
 static void
@@ -117,7 +118,7 @@ chosen (GObject *object, GAsyncResult *result, gpointer data)
     files = gtk_file_dialog_open_multiple_finish (GTK_FILE_DIALOG (object), result, &error);
   if (!files || g_cancellable_is_cancelled (editor->cancel))
     {
-      finish (editor, !g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED));
+      finish (editor, !g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED), FALSE);
       return;
     }
   nd_media_queue_add_async (editor->queue, files, editor->selecting_folder, editor->cancel,

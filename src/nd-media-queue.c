@@ -2,6 +2,8 @@
 #include "nd-media-queue.h"
 #include <string.h>
 
+#define MAX_ITEMS 1000
+
 struct _NdMediaQueue
 {
   GObject parent_instance;
@@ -113,8 +115,16 @@ collect_folder (GFile *folder, GPtrArray *batch, GCancellable *cancel, GError **
       if (!info)
         return TRUE;
       if (g_file_info_get_file_type (info) == G_FILE_TYPE_REGULAR &&
-          media_name (g_file_info_get_name (info)))
-        g_ptr_array_add (batch, g_object_ref (child));
+          media_name (g_file_info_get_name (info)) &&
+          g_utf8_validate (g_file_peek_path (child), -1, NULL))
+        {
+          if (batch->len == MAX_ITEMS)
+            {
+              g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Queue limit reached");
+              return FALSE;
+            }
+          g_ptr_array_add (batch, g_object_ref (child));
+        }
     }
 }
 
@@ -142,7 +152,8 @@ collect (GTask *task, gpointer source G_GNUC_UNUSED, gpointer data, GCancellable
       GFile *file = g_ptr_array_index (selection, i);
       if (g_task_return_error_if_cancelled (task))
         return;
-      if (!g_file_is_native (file) || !g_file_peek_path (file))
+      if (!g_file_is_native (file) || !g_file_peek_path (file) ||
+          !g_utf8_validate (g_file_peek_path (file), -1, NULL))
         {
           g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                                    "Only local files are supported");
@@ -194,6 +205,11 @@ nd_media_queue_add_async (NdMediaQueue        *self,
   g_task_set_task_data (task, selection, (GDestroyNotify) g_ptr_array_unref);
   g_object_set_data (G_OBJECT (task), "folder", GINT_TO_POINTER (folder));
   guint count = g_list_model_get_n_items (files);
+  if (count > MAX_ITEMS)
+    {
+      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Queue limit reached");
+      return;
+    }
   for (guint i = 0; i < count; i++)
     {
       g_autoptr (GObject) item = g_list_model_get_item (files, i);
@@ -217,6 +233,11 @@ nd_media_queue_add_finish (NdMediaQueue *self, GAsyncResult *result, GError **er
   g_autoptr (GPtrArray) batch = g_task_propagate_pointer (G_TASK (result), error);
   if (!batch)
     return FALSE;
+  if (batch->len > MAX_ITEMS - self->items->len)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Queue limit reached");
+      return FALSE;
+    }
   g_ptr_array_extend_and_steal (self->items, g_steal_pointer (&batch));
   g_signal_emit (self, changed, 0);
   return TRUE;

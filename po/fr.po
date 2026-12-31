@@ -592,3 +592,6 @@ msgstr "La file est vide."
 
 msgid "Could not add media. Choose readable local files or a folder."
 msgstr "Ajout impossible. Choisissez des fichiers locaux ou un dossier accessibles en lecture."
+
+msgid "The queue can hold up to 1,000 items."
+msgstr "La file peut contenir jusqu’à 1 000 éléments."
