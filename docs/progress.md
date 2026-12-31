@@ -165,3 +165,7 @@ RPM local non signé, empreinte SHA-256 1c93b9d5bca76c18b1141afe0e3e57801f2eab4f
 ## Reprise du partage après la préversion 10
 
 À f10a7ef, 22 tests réussis par version Fedora 44 et 45. Trois essais RTSP locaux Fedora 44 avec mire, pause et reprise de cinq secondes ont donné 149 à 150 images et 234 à 235 blocs audio après reprise, sans perte RTP. La première image clé après reprise arrive entre 262 et 469 ms. Le test ne couvre ni la découverte ni la négociation Wi-Fi Direct. Deux lectures VP8 successives simulées sur le chemin Google Cast natif.
+
+## Choix du son système
+
+À 3655a26, Fedora 44 et 45 passent chacune 22 tests Meson, 10 scénarios GTK de partage et le parcours fichiers avec reprise. Un avertissement GDK de synchronisation est apparu sous Fedora 45 sans échec du parcours. Le test Go avec détection de concurrence passe. La source silencieuse native est vérifiée à 48 kHz. Les trois transports du moteur Go passent le décodage vidéo seule en présence d’une tonalité locale de 440 Hz. Les sources et les récepteurs sont simulés.
