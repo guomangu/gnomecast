@@ -233,3 +233,5 @@ Sur 30 scénarios PipeWire, 25 réussis au premier passage. Les cinq générateu
 ## Encodage du bureau après la préversion 13
 
 Avec le moteur intégré à 42f5657, les neuf essais de `scripts/check-pipewire.sh` combinant dlna, cast et airplay1 avec software, fallback et openh264 passent. Une sonde QSV simulée en échec conduit à une seule exécution vidéo libx264. Les deux modes logiciels lancent directement libx264 ou libopenh264. La valeur annoncée correspond à la commande observée. Décodage vidéo, tonalité AAC et fermeture vérifiés. Les contrôles dlna-eco, cast-flash (0 image noire sur 30 après injection synthétique) et airplay1-silent passent aussi. Ces essais utilisent un graphe PipeWire isolé avec récepteurs simulés. Ils ne reproduisent ni le changement de bureau dans GNOME ni la radio du Fire TV.
+
+Contrôles complémentaires sur Fedora 44 et 45 réussis avec 24 tests Meson par version, dix parcours GTK Bureau et le parcours Fichiers sous Xvfb. Tests Go avec détection de courses réussis pour le moteur, la capture et le pipeline.
