@@ -34,6 +34,12 @@ Les limites de Gnomecast sont de 75 s pour trouver le pair et négocier, 60 s po
 
 Après un échec, sélectionnez le compte rendu **Miracast** qui reste visible au retour à la liste. Copiez-le avant le prochain essai. Si la dernière étape est **Appairage Wi-Fi Direct**, le lien radio reste à établir. Changer de qualité vidéo ne corrige pas cette étape. Si la dernière étape mentionne RTSP, la connexion réseau a progressé jusqu’au démarrage du lecteur.
 
+**IPv4 fixe pour Miracast.** Laissez la configuration automatique si vous ne connaissez pas le sous-réseau du groupe Wi-Fi Direct. Une adresse fixe intervient après l’appairage et ne corrige pas une négociation radio bloquée.
+
+Pour le Bureau ou les Fichiers, activez le réglage avancé IPv4 avant de sélectionner le récepteur Wi-Fi Direct. Saisissez l’adresse du **PC** au format `adresse/préfixe`. Elle doit être libre et appartenir au même sous-réseau que le récepteur. Gnomecast accepte les sous-réseaux inclus dans `10.0.0.0/8`, `172.16.0.0/12` ou `192.168.0.0/16`, jusqu’à /30. Les adresses de réseau et de diffusion sont exclues.
+
+Choisissez le mode automatique dans le dialogue pour laisser NetworkManager attribuer l’adresse. Le réglage manuel ne crée aucune passerelle, aucun DNS et aucune route par défaut. Le système choisit le nom de l’interface. Le profil est temporaire.
+
 **Freebox Révolution.** Allumez le Player et vérifiez les fonctions de réception activées. Cherchez une cible vidéo DLNA ou AirPlay. Une Freebox proposant un partage de fichiers ou une sortie audio seule ne démontre pas la réception vidéo. Si un fichier court fonctionne et que le bureau reste noir, le lecteur peut refuser le direct MPEG-TS ou HLS. Relevez la dernière étape affichée avant de changer de protocole.
 
 **Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 14 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.
