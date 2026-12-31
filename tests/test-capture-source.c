@@ -225,11 +225,41 @@ test_x11 (void)
   g_assert_cmpstr (first, !=, second);
 }
 
+static void
+test_silence (void)
+{
+  g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
+  GstElement *src = nd_capture_source_new_silence ();
+  GstElement *sink = gst_element_factory_make ("fakesink", NULL);
+  g_assert_nonnull (src);
+  g_assert_nonnull (sink);
+  g_assert_cmpstr (GST_OBJECT_NAME (gst_element_get_factory (src)), ==, "audiotestsrc");
+  g_object_set (src, "num-buffers", 2, NULL);
+  gst_bin_add_many (GST_BIN (pipeline), src, sink, NULL);
+  g_autoptr(GstCaps) caps = gst_caps_from_string ("audio/x-raw,format=S16LE,channels=2,rate=48000");
+  g_assert_true (gst_element_link_filtered (src, sink, caps));
+  g_autoptr(GstBus) bus = gst_element_get_bus (pipeline);
+  g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  g_autoptr(GstMessage) msg = gst_bus_timed_pop_filtered (bus, 3 * GST_SECOND, GST_MESSAGE_ERROR | GST_MESSAGE_EOS);
+  g_assert_nonnull (msg);
+  g_assert_cmpint (GST_MESSAGE_TYPE (msg), ==, GST_MESSAGE_EOS);
+  g_autoptr(GstSample) sample = NULL;
+  g_object_get (sink, "last-sample", &sample, NULL);
+  g_assert_nonnull (sample);
+  GstBuffer *buffer = gst_sample_get_buffer (sample);
+  gsize size = gst_buffer_get_size (buffer);
+  g_assert_cmpuint (size, >, 0);
+  g_autofree guint8 *zeros = g_malloc0 (size);
+  g_assert_cmpint (gst_buffer_memcmp (buffer, 0, zeros, size), ==, 0);
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+}
+
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
+  g_test_add_func ("/capture/silence", test_silence);
   g_test_add_func ("/capture/streams", test_streams);
   g_test_add_func ("/capture/invalid", test_invalid);
   g_test_add_func ("/capture/missing", test_missing);

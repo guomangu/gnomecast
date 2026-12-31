@@ -272,6 +272,18 @@ invalid:
   return FALSE;
 }
 
+GstElement *
+nd_capture_source_new_silence (void)
+{
+  GstElement *src = gst_element_factory_make ("audiotestsrc", NULL);
+  if (src)
+    {
+      gst_util_set_object_arg (G_OBJECT (src), "wave", "silence");
+      g_object_set (src, "volume", 0.0, "is-live", TRUE, NULL);
+    }
+  return src;
+}
+
 gboolean
 nd_capture_source_valid_fd (int fd)
 {

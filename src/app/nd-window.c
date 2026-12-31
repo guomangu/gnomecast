@@ -763,6 +763,10 @@ start_native_capture (NdWindow *self, CastRequest *request)
   /* The constructor consumes the audio element and remote descriptor. */
   GstElement *audio = self->share_audio && self->pulse ? nd_pulseaudio_get_source (self->pulse) : NULL;
   self->video_only = audio == NULL;
+  /* WFD may negotiate AAC independently of the source. Never open an
+   * input device just to keep that track alive. */
+  if (!self->share_audio)
+    audio = nd_capture_source_new_silence ();
   g_autoptr(GError) capture_error = NULL;
   self->capture = nd_capture_source_new_pipewire (fd, request->node, request->source_type,
                                                     audio, &capture_error);

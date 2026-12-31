@@ -15,6 +15,8 @@ gboolean nd_capture_source_parse_streams (GVariant *streams, guint32 *node,
 
 /* Floating video filter, before intervideo. */
 GstElement *nd_capture_source_new_crop (void);
+/* Floating, optional substitute when a transport expects a negotiated track. */
+GstElement *nd_capture_source_new_silence (void);
 gboolean nd_capture_source_valid_fd (int fd);
 
 /* Prepare on the main thread, without starting capture. Always consume fd and
