@@ -30,6 +30,22 @@ window=$(timeout 12 xdotool search --sync --onlyvisible --pid "$app" --name "Net
 xdotool windowsize "$window" 480 680 windowfocus "$window"
 capture() { sleep 0.9; kill -0 "$app"; }
 click() { xdotool mousemove --window "$window" "$1" "$2" click 1; }
+# Playback and pair requests are asynchronous. Synchronise with the private
+# helper before sending the next input, even when a build saturates the CPU.
+await_command() {
+  local expected=$1 count=$2
+  for attempt in {1..100}; do
+    kill -0 "$app"
+    if [[ $(grep -cx "$expected" /out/actions || :) == "$count" ]]; then
+      return
+    fi
+    sleep 0.1
+  done
+  echo "Missing command $expected ($count)" >&2
+  cat /out/actions >&2
+  exit 1
+}
+await_command discover 1
 capture start
 click 340 132
 capture queue
@@ -54,17 +70,22 @@ click 422 132
 capture file
 kill -0 "$app"
 click 140 465
+await_command start 1
 capture pair
 xdotool type --delay 50 1234
 capture typed
 click 310 423
+await_command pair_reply 1
 capture playing
 click 126 155
+await_command stop 1
 capture stopped
 printf '%s\n' hello discover hello start pair_reply stop | diff - /out/actions
 click 135 465
+await_command start 3
 capture restarted
 click 130 291
+await_command forget 1
 capture forgotten
 printf '%s\n' hello discover hello start pair_reply stop start start forget | diff - /out/actions
 xdotool mousemove --window "$window" 451 26 click 1
