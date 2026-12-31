@@ -24,7 +24,7 @@ export GTK_A11Y=none NETWORK_DISPLAYS_WFD_PATTERN=1 G_DEBUG=fatal-criticals LC_A
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
-for mode in timeout disconnect error cancel supplicant-timeout ip rtsp ipv4 ipv4-auto; do
+for mode in timeout disconnect error cancel supplicant-timeout ip rtsp ipv4 ipv4-auto group group-stream; do
   echo "GTK P2P $mode"
   timeout -k 2 15 dbus-run-session -- env GND_TEST_P2P="$mode" LD_PRELOAD=/tmp/p2p.so "$app"
 done

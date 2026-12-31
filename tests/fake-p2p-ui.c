@@ -18,6 +18,18 @@ find_widget (GtkWidget *widget, const char *id)
   return NULL;
 }
 
+#define GROUP_PATTERN "\nnftables pattern · p2p-wlan0-*"
+#define UNKNOWN_GROUP "Wi-Fi Direct group · Unknown or ambiguous" GROUP_PATTERN
+#define KNOWN_GROUP "Wi-Fi Direct group · p2p-wlan0-0" GROUP_PATTERN
+
+static void
+check_group (GtkWidget *label, const char *expected)
+{
+  g_assert_true (gtk_widget_get_mapped (label));
+  g_assert_true (gtk_label_get_selectable (GTK_LABEL (label)));
+  g_assert_true (g_str_equal (gtk_label_get_text (GTK_LABEL (label)), expected));
+}
+
 static void
 check_report (GtkLabel *label, const char *mode)
 {
@@ -40,6 +52,7 @@ check_report (GtkLabel *label, const char *mode)
   g_assert_true (g_str_has_prefix (strchr (text, '\n') + 1, reason));
   g_assert_false (g_regex_match_simple ("Dummy|token|password|secret|([0-9a-f]{2}:){5}[0-9a-f]{2}|([0-9]{1,3}\\.){3}[0-9]{1,3}", text, G_REGEX_CASELESS, 0));
   g_assert_null (strstr (text, "://"));
+  g_assert_true (g_str_has_suffix (text, g_str_equal (mode, "group") ? KNOWN_GROUP : UNKNOWN_GROUP));
 }
 
 static gboolean
@@ -60,7 +73,7 @@ press_button (GtkWidget *widget, const gchar *label)
 static gboolean
 exercise (gpointer unused)
 {
-  static enum { START, ADDRESS, CONNECT, RESULT, REPORT, RETRY } step;
+  static enum { START, ADDRESS, CONNECT, WAIT_GROUP, STREAM, STOPPED, RESULT, REPORT, RETRY } step;
   static GObject *dummy;
   static char *saved;
   static gint64 retry_at, started;
@@ -105,6 +118,31 @@ exercise (gpointer unused)
           step = CONNECT;
           break;
         }
+      GtkWidget *group = find_widget (window, "connect_p2p_group");
+      if (step == WAIT_GROUP)
+        {
+          if (g_str_equal (gtk_label_get_text (GTK_LABEL (group)), UNKNOWN_GROUP))
+            break;
+          check_group (group, KNOWN_GROUP);
+          if (g_str_equal (mode, "group-stream"))
+            step = STREAM;
+          else
+            {
+              step = RESULT;
+              g_signal_emit_by_name (cancel, "clicked");
+            }
+          break;
+        }
+      if (step == STREAM)
+        {
+          GtkWidget *stop = find_widget (window, "stream_cancel");
+          if (!gtk_widget_get_mapped (stop))
+            break;
+          check_group (find_widget (window, "stream_p2p_group"), KNOWN_GROUP);
+          step = STOPPED;
+          g_signal_emit_by_name (stop, "clicked");
+          break;
+        }
       if (step == CONNECT || step == RETRY)
         {
           if (!gtk_widget_get_mapped (cancel))
@@ -119,13 +157,15 @@ exercise (gpointer unused)
               GtkWidget *details = find_widget (window, "connect_diagnostics");
               g_assert_null (strstr (gtk_label_get_text (GTK_LABEL (details)), "192.168.49.1"));
             }
+          if (g_str_has_prefix (mode, "group"))
+            check_group (group, UNKNOWN_GROUP);
           if (step == RETRY)
             {
               g_print ("PASS %s: report persisted and cleared on retry\n", mode);
               g_free (saved);
               exit (EXIT_SUCCESS);
             }
-          step = RESULT;
+          step = g_str_has_prefix (mode, "group") ? WAIT_GROUP : RESULT;
           if (advanced || g_str_equal (mode, "cancel"))
             g_signal_emit_by_name (cancel, "clicked");
           break;
@@ -147,7 +187,9 @@ exercise (gpointer unused)
       GtkListBoxRow *row = gtk_list_box_get_row_at_index (GTK_LIST_BOX (list), 0);
       if (!row || !gtk_widget_get_mapped (GTK_WIDGET (row)))
         break;
-      if (step != START)
+      if (step == STOPPED)
+        g_assert_false (gtk_widget_get_visible (report));
+      else if (step != START)
         {
           if (!gtk_widget_get_mapped (report))
             break;
