@@ -23,7 +23,7 @@ controls (gpointer data)
 {
   static guint step;
   static gboolean pending;
-  static const char *labels[] = { "Pause", "Pause", "Resume", "Pause" };
+  static const char *labels[] = { "Pause", "Pause", "Resume", "Resume", "Resume", "Pause" };
   if (!gtk_is_initialized ())
     return G_SOURCE_CONTINUE;
   g_autoptr(GList) windows = gtk_window_list_toplevels ();
@@ -35,20 +35,42 @@ controls (gpointer data)
       GtkWidget *status = lookup (w->data, "control_status");
       g_assert_true (GTK_IS_LABEL (status));
       const char *message = gtk_label_get_text (GTK_LABEL (status));
+      GtkWidget *scale = lookup (w->data, "file_seek");
+      GtkWidget *position = lookup (w->data, "position_status");
+      g_assert_true (GTK_IS_SCALE (scale) && GTK_IS_LABEL (position));
+      const char *time = gtk_label_get_text (GTK_LABEL (position));
       if (!pending)
         {
           if (!gtk_widget_is_sensitive (button))
             break;
           g_assert_cmpstr (gtk_button_get_label (GTK_BUTTON (button)), ==, labels[step]);
-          if (step == 1)
+          if ((step == 0 && !g_str_has_prefix (time, "00:01")) ||
+              (step == 2 && !gtk_widget_is_sensitive (scale)))
+            break;
+          g_assert_true (gtk_widget_get_mapped (scale) && gtk_widget_get_mapped (position));
+          g_assert_cmpint (gtk_widget_is_sensitive (scale), ==, step >= 2);
+          g_assert_cmpfloat (gtk_range_get_value (GTK_RANGE (scale)), ==, step < 4 ? 1234 : 62345);
+          GtkAdjustment *range = gtk_range_get_adjustment (GTK_RANGE (scale));
+          g_assert_cmpfloat (gtk_adjustment_get_lower (range), ==, 0);
+          g_assert_cmpfloat (gtk_adjustment_get_upper (range), ==, 89999);
+          g_assert_true (g_str_has_prefix (time, step < 4 ? "00:01 / 01:30" : "01:02 / 01:30"));
+          if (step < 2)
+            g_assert_nonnull (strstr (time, "Seeking unavailable"));
+          if (step == 1 || step == 3)
             {
               g_assert_true (gtk_widget_get_mapped (status));
-              g_assert_nonnull (strstr (message, "did not confirm the playback command"));
+              g_assert_nonnull (strstr (message, step == 1 ? "did not confirm the playback command" : "did not confirm the seek"));
             }
           else
             g_assert_false (gtk_widget_get_visible (status));
           pending = TRUE;
-          g_signal_emit_by_name (button, "clicked");
+          if (step == 2 || step == 3 || step == 5)
+            {
+              gtk_range_set_value (GTK_RANGE (scale), 4500);
+              gtk_range_set_value (GTK_RANGE (scale), step == 2 ? 22345 : step == 3 ? 62345 : 90000);
+            }
+          else
+            g_signal_emit_by_name (button, "clicked");
           break;
         }
 
@@ -59,7 +81,8 @@ controls (gpointer data)
       g_assert_true (g_str_has_prefix (message, "Waiting for the receiver"));
       g_assert_false (gtk_widget_is_sensitive (button));
       g_assert_cmpstr (gtk_button_get_label (GTK_BUTTON (button)), ==, labels[step]);
-      if (step == 3)
+      g_assert_false (gtk_widget_is_sensitive (scale));
+      if (step == 5)
         {
           GtkWidget *stop = lookup (w->data, "stream_cancel");
           g_assert_true (GTK_IS_BUTTON (stop));
