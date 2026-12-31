@@ -104,29 +104,11 @@ void
 wfd_client_select_codec_and_resolution (WfdClient *self, WfdH264ProfileFlags profile)
 {
   gint i;
-  WfdVideoCodec *codec = NULL;
-
-  for (i = 0; i < self->params->video_codecs->len; i++)
-    {
-      WfdVideoCodec *item = g_ptr_array_index (self->params->video_codecs, i);
-
-      /* Use the first codec we can find. */
-      if (!codec)
-        codec = item;
-
-      if (codec->profile != item->profile && item->profile == profile)
-        codec = item;
-
-      if (codec->profile == item->profile && item->level > codec->level)
-        codec = item;
-    }
-
   g_clear_pointer (&self->params->selected_codec, wfd_video_codec_unref);
   g_clear_pointer (&self->params->selected_resolution, wfd_resolution_free);
-  if (codec)
-    self->params->selected_codec = wfd_video_codec_ref (codec);
-  self->params->selected_resolution = wfd_video_codec_select_resolution (
-    codec, g_object_get_data (G_OBJECT (self), "nd-economy") != NULL);
+  self->params->selected_resolution = wfd_video_codec_select_mode (
+    self->params->video_codecs, profile, g_object_get_data (G_OBJECT (self), "nd-economy") != NULL,
+    &self->params->selected_codec);
   if (!self->params->selected_resolution)
     return;
   g_debug ("selected resolution %i, %i @%i", self->params->selected_resolution->width, self->params->selected_resolution->height, self->params->selected_resolution->refresh_rate);

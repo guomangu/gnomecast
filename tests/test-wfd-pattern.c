@@ -170,6 +170,32 @@ test_economy (void)
     }
 }
 
+static void
+test_multiple_codecs (void)
+{
+  g_autoptr(GPtrArray) codecs = g_ptr_array_new ();
+  g_autoptr(WfdVideoCodec) base = wfd_video_codec_new ();
+  g_autoptr(WfdVideoCodec) high = wfd_video_codec_new ();
+  base->profile = WFD_H264_PROFILE_BASE;
+  high->profile = WFD_H264_PROFILE_HIGH;
+  high->cea_sup = 1u << 5; /* 720p30 */
+  g_ptr_array_add (codecs, base);
+  g_ptr_array_add (codecs, high);
+
+  for (guint i = 0; i < 4; i++)
+    {
+      base->cea_sup = i == 0 ? 1u << 9 : 1u << 7; /* 1080i60 or 1080p30 */
+      if (i == 3)
+        base->cea_sup |= 1u << 5;
+      g_autoptr(WfdVideoCodec) selected = NULL;
+      g_autoptr(WfdResolution) mode = wfd_video_codec_select_mode (
+        codecs, WFD_H264_PROFILE_BASE, i >= 2, &selected);
+      g_assert_true (selected == (i == 0 || i == 2 ? high : base));
+      g_assert_nonnull (mode);
+      g_assert_cmpint (mode->height, ==, i == 1 ? 1080 : 720);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -179,5 +205,6 @@ main (int argc, char **argv)
   g_test_add_func ("/wfd/pattern", test_pattern);
   g_test_add_func ("/wfd/fill", test_fill);
   g_test_add_func ("/wfd/economy", test_economy);
+  g_test_add_func ("/wfd/multiple-codecs", test_multiple_codecs);
   return g_test_run ();
 }
