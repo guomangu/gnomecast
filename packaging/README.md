@@ -14,7 +14,7 @@ Pour retirer la préversion, fermer Gnomecast puis exécuter `sudo dnf remove gn
 
 ## Construction locale
 
-Depuis un checkout propre, utiliser le [module Go préparé avec vendor](../scripts/README.md), Go 1.27.5 et une image Podman locale `localhost/gnomecast:44` avec les dépendances de compilation et rpmbuild. Pour Fedora 45, remplacer 44 par 45 dans l’image et la commande.
+Depuis un checkout propre, utiliser le [module Go préparé avec vendor](../scripts/README.md), pipewire-devel sur l’hôte, Go 1.27.5 et une image Podman locale `localhost/gnomecast:44` avec les dépendances de compilation et rpmbuild. Pour Fedora 45, remplacer 44 par 45 dans l’image et la commande.
 
 ```sh
 PATH="$(GOTOOLCHAIN=go1.27.5 go env GOROOT)/bin:$PATH" packaging/build-preview.sh 44 /module/avec/vendor /destination

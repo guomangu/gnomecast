@@ -12,6 +12,7 @@ type remote struct {
 	fd       int
 	node     uint32
 	consumed bool
+	monitor  bool
 }
 
 var binding struct {
@@ -66,4 +67,20 @@ func takeRemote() (int, uint32, error) {
 	}
 	r.consumed = true
 	return r.fd, r.node, nil
+}
+
+func setMonitor(active bool) {
+	binding.Lock()
+	defer binding.Unlock()
+	if binding.current != nil {
+		binding.current.monitor = active
+	}
+}
+
+// HasMonitor reports whether the current capture opened an audio input.
+// It does not guarantee that non-silent samples have arrived.
+func HasMonitor() bool {
+	binding.Lock()
+	defer binding.Unlock()
+	return binding.current != nil && binding.current.monitor
 }

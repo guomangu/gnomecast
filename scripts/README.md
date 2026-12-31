@@ -33,6 +33,7 @@ Pour qualifier une révision immuable, utiliser `scripts/check-revision.sh HEAD`
 
 Dans le module préparé, fournir les dépendances par `go mod vendor` lors de
 la phase de récupération puis rendre Go 1.27.5 disponible dans le PATH.
+Installer pipewire-devel et lancer `python3 scripts/bind-portal.py /chemin/neuf/module` depuis le dépôt. Le build hors ligne vérifie cette adaptation en lecture seule.
 Depuis le dépôt, lancer `meson setup build -Dgo2tv_module=/chemin/neuf/module`
 puis `meson compile -C build`. Chaque compilation vérifie les fichiers Go
 du moteur et les dépendances sans accès au proxy Go ni téléchargement

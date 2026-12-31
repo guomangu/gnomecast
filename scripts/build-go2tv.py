@@ -27,8 +27,10 @@ def build(go, module, output):
     if not expected or target.is_symlink() or sources(target) != expected:
         raise SystemExit("Stale or modified overlay. Prepare the Go2TV module again.")
 
+    subprocess.run([sys.executable, str(Path(__file__).with_name("bind-portal.py")),
+                    "--check", str(module)], check=True)
     env = dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOWORK="off",
-               GOFLAGS="", GOENV="off", GOTELEMETRY="off")
+               CGO_CFLAGS_ALLOW="^-fno-strict-overflow$", GOFLAGS="", GOENV="off", GOTELEMETRY="off")
     package = "./" + str(COMMAND)
     deps = subprocess.check_output(
         [go, "list", "-mod=vendor", "-deps", package],

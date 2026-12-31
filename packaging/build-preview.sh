@@ -13,6 +13,7 @@ git archive HEAD | tar -x -C "$tmp/gnomecast"
 git rev-parse HEAD >"$tmp/gnomecast/REVISION"
 cd "$tmp/gnomecast"
 export GOTOOLCHAIN=local GOPROXY=off GOWORK=off
+export CGO_CFLAGS_ALLOW='^-fno-strict-overflow$'
 python3 scripts/build-go2tv.py "$(command -v go)" "$module" gnd-go2tv
 python3 packaging/collect-go-licenses.py "$module" go-licenses
 tar -cf "$tmp/gnomecast.tar" -C "$tmp" gnomecast
