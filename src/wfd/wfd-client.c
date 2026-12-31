@@ -194,13 +194,17 @@ wfd_client_configure_client_media (GstRTSPClient * client,
   g_autoptr(GstElement) element = NULL;
   gboolean res;
 
-  g_return_val_if_fail (self->params->selected_codec, FALSE);
-  g_return_val_if_fail (self->params->selected_resolution, FALSE);
-
-  self->media = WFD_MEDIA (media);
+  if (!self->params || !self->params->selected_codec || !self->params->selected_resolution)
+    return FALSE;
 
   element = gst_rtsp_media_get_element (media);
-  self->media_quirks = wfd_configure_media_element (GST_BIN (element), self->params);
+  if (!GST_IS_BIN (element))
+    return FALSE;
+  WfdMediaQuirks quirks = wfd_configure_media_element (GST_BIN (element), self->params);
+  if (quirks == WFD_MEDIA_CONFIG_FAILED)
+    return FALSE;
+  self->media = WFD_MEDIA (media);
+  self->media_quirks = quirks;
 
   res = GST_RTSP_CLIENT_CLASS (wfd_client_parent_class)->configure_client_media (client, media, stream, ctx);
 
