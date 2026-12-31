@@ -46,19 +46,35 @@ class Renderer(http.server.BaseHTTPRequestHandler):
             <CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>
             </u:GetTransportInfoResponse></s:Body></s:Envelope>""".replace(b"PLAYING", self.server.transport))
             self.server.probed.set()
+        elif method == "GetCurrentTransportActions":
+            actions = b"Play,Pause,Stop,Seek" if hasattr(self.server, "position") else b"Play,Pause,Stop"
+            self.wfile.write(b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+            <s:Body><u:GetCurrentTransportActionsResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+            <Actions>VALUES</Actions>
+            </u:GetCurrentTransportActionsResponse></s:Body></s:Envelope>""".replace(b"VALUES", actions))
         elif method == "GetPositionInfo":
+            duration = b"00:02:00" if hasattr(self.server, "position") else b"00:00:04"
+            minutes, seconds = divmod(getattr(self.server, "position", 4), 60)
+            elapsed = f"00:{minutes:02d}:{seconds:02d}".encode()
             track = escape(getattr(self.server, "uri", "")).encode()
             self.wfile.write(b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
             <s:Body><u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
-            <Track>1</Track><TrackDuration>00:00:04</TrackDuration><TrackMetaData/>
-            <TrackURI/><RelTime>00:00:04</RelTime><AbsTime>00:00:04</AbsTime>
+            <Track>1</Track><TrackDuration>DURATION</TrackDuration><TrackMetaData/>
+            <TrackURI/><RelTime>ELAPSED</RelTime><AbsTime>ELAPSED</AbsTime>
             <RelCount>0</RelCount><AbsCount>0</AbsCount>
             </u:GetPositionInfoResponse></s:Body></s:Envelope>""".replace(
-                b"<TrackURI/>", b"<TrackURI>" + track + b"</TrackURI>"))
+                b"<TrackURI/>", b"<TrackURI>" + track + b"</TrackURI>").replace(
+                b"DURATION", duration).replace(b"ELAPSED", elapsed))
         else:
             if getattr(self.server, "controls", False):
                 if method == "SetAVTransportURI":
                     self.server.uri = uri
+                elif method == "Seek":
+                    assert root.findtext(".//{*}Unit") == "REL_TIME"
+                    h, m, sec = root.findtext(".//{*}Target").split(":")
+                    uri = int(h) * 3600 + int(m) * 60 + int(sec)
+                    if not getattr(self.server, "ignore_seek", False):
+                        self.server.position = uri
                 elif method in ("Pause", "Play"):
                     self.server.transport = b"PAUSED_PLAYBACK" if method == "Pause" else b"PLAYING"
             self.server.actions.put((method, uri))

@@ -36,6 +36,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(status=400)
             self.server.session = self.headers["X-Apple-Session-ID"]
             self.server.actions.put(("Play", url))
+        elif self.path.startswith("/scrub?") and self.headers.get("X-Apple-Session-ID") == self.server.session:
+            target = float(parse_qs(urlsplit(self.path).query)["position"][0])
+            assert 0 <= target < 120
+            self.server.actions.put(("Seek", target))
+            if not getattr(self.server, "ignore_seek", False):
+                self.server.position = target
         elif self.path.startswith("/rate?") and self.headers.get("X-Apple-Session-ID") == self.server.session:
             rate = float(parse_qs(urlsplit(self.path).query)["value"][0])
             assert rate in (0, 1)
@@ -52,7 +58,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/playback-info":
-            self.reply(plistlib.dumps(dict(rate=self.server.rate, duration=10.0, position=2.0, readyToPlay=True,
+            self.reply(plistlib.dumps(dict(rate=self.server.rate, duration=120.0 if hasattr(self.server, "position") else 10.0,
+                                           position=float(getattr(self.server, "position", 2)), readyToPlay=True,
                                            playbackBufferEmpty=False, playbackLikelyToKeepUp=True)))
         elif self.path == "/server-info":
             self.reply(plistlib.dumps(dict(features=0x12BFFEBB, model="AppleTV3,2",

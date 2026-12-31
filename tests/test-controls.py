@@ -38,14 +38,23 @@ class Controls(unittest.TestCase):
     def test_dlna(self):
         self.dlna_case(False)
 
-    def dlna_case(self, replaced):
+    def test_seek_airplay(self):
+        self.exercise("airplay", air["receiver"](self), seek=True)
+
+    def test_seek_cast(self):
+        self.exercise("cast", cast["receiver"](self, "BUFFERED"), seek=True)
+
+    def test_seek_dlna(self):
+        self.dlna_case(False, seek=True)
+
+    def dlna_case(self, replaced, seek=False):
         case = dlna["DLNA"]()
         self.addCleanup(case.doCleanups)
         device = case.renderer()
         device.controls = True
-        self.exercise("dlna", device, replaced)
+        self.exercise("dlna", device, replaced, seek=seek)
 
-    def exercise(self, protocol, device, replaced=False, stop_now=False):
+    def exercise(self, protocol, device, replaced=False, stop_now=False, seek=False):
         start = json.loads((HERE.parent / "protocol/v1/start.jsonl").read_text())
         addr = f"127.0.0.1:{device.server_port}"
         route = start["route"]
@@ -55,6 +64,9 @@ class Controls(unittest.TestCase):
         elif protocol == "airplay":
             route.update(device="02:00:00:00:00:01", airplay1=True, airplay1_hls=True)
         start["source"]["path"] = str(media.resolve(strict=True))
+        if seek:
+            device.position = 2
+            start["progress"] = True
         proc = subprocess.Popen([helper, "--ipc"], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, bufsize=0)
         self.addCleanup(proc.stdout.close)
@@ -62,11 +74,23 @@ class Controls(unittest.TestCase):
         self.addCleanup(proc.wait, timeout=5)
         self.addCleanup(proc.kill)
 
-        def read():
+        updates = []
+
+        def receive():
             self.assertTrue(select.select([proc.stdout], [], [], 15)[0], "IPC timeout")
             msg = json.loads(proc.stdout.readline(262145))
             self.assertEqual(msg["v"], 1)
             return msg
+
+        def read():
+            for _ in range(20):
+                msg = receive()
+                if msg.get("event") != "progress":
+                    return msg
+                self.assertTrue(seek, "unexpected progress without opt-in")
+                self.assertEqual((msg["session"], msg["generation"]), ("s1", 1))
+                updates.append(msg)
+            self.fail("too many progress messages")
 
         def send(req, ok=True):
             proc.stdin.write(json.dumps(req).encode() + b"\n")
@@ -100,6 +124,39 @@ class Controls(unittest.TestCase):
         wire("Play")
         self.assertEqual(command(8, "pause", 2)["error"], "STALE_SESSION")
         self.assertTrue(device.actions.empty())
+        if seek:
+            for _ in range(8):
+                progress = updates.pop(0) if updates else receive()
+                self.assertEqual(progress.get("event"), "progress", progress)
+                if progress.get("seekable"):
+                    break
+            self.assertTrue(progress["seekable"], progress)
+            self.assertEqual((progress["position_ms"], progress["duration_ms"]), (2000, 120000))
+
+            def jump(i, ms, expected="seeked", gen=1, playback="playing"):
+                req = dict(v=1, id=str(i), op="seek", session="s1", generation=gen, position_ms=ms)
+                if expected in ("INVALID_POSITION", "STALE_SESSION"):
+                    self.assertEqual(send(req, False)["error"], expected)
+                    self.assertTrue(device.actions.empty())
+                    return
+                send(req)
+                self.assertEqual(device.actions.get(timeout=5), ("Seek", ms / 1000))
+                result = read()
+                self.assertEqual(result.get("event"), expected, result)
+                self.assertEqual((result["session"], result["generation"]), ("s1", 1))
+                self.assertEqual(result["state"], playback)
+                if expected == "seeked":
+                    self.assertEqual(result["position_ms"], ms)
+                else:
+                    self.assertEqual(result["code"], "CONTROL_FAILED")
+
+            jump(20, 45000, "STALE_SESSION", gen=2)
+            jump(21, 120000, "INVALID_POSITION")
+            jump(22, 75000)
+            device.ignore_seek = True
+            jump(23, 24000, "control_failed")
+            device.ignore_seek = False
+            jump(24, 0)
         if getattr(device, "deny_pause", False):
             command(13, "pause")
             wire("Denied")
@@ -129,6 +186,8 @@ class Controls(unittest.TestCase):
             self.assertTrue(device.actions.empty())
         else:
             self.toggle(command, state, wire)
+            if seek:
+                jump(25, 31000, playback="paused")
         command(12, "stop")
         self.assertEqual(read()["event"], "ended")
         if not replaced:

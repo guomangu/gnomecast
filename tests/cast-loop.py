@@ -56,7 +56,20 @@ class Handler(socketserver.StreamRequestHandler):
                 if action == "LOAD":
                     media = body["media"]
                     assert media["streamType"] == self.server.stream_type
+                    if hasattr(self.server, "position"):
+                        media["duration"] = 120
                     self.server.actions.put(("Play", media["contentId"]))
+                elif action == "SEEK":
+                    assert media and body["mediaSessionId"] == self.server.media_id
+                    if body.get("resumeState") == "PLAYBACK_START":
+                        state = "PLAYING"
+                    elif body.get("resumeState") == "PLAYBACK_PAUSE":
+                        state = "PAUSED"
+                    target = body["currentTime"]
+                    assert 0 <= target < media["duration"]
+                    self.server.actions.put(("Seek", target))
+                    if not getattr(self.server, "ignore_seek", False):
+                        self.server.position = target
                 elif action in ("PLAY", "PAUSE"):
                     assert media and body["mediaSessionId"] == 1
                     # Live Cast also sends PLAY after the initial LOAD.
@@ -66,7 +79,8 @@ class Handler(socketserver.StreamRequestHandler):
                 elif action == "STOP":
                     self.server.actions.put(("Stop", None))
                     media = None
-                status = dict(mediaSessionId=self.server.media_id, currentTime=1, playbackRate=1,
+                status = dict(mediaSessionId=self.server.media_id, currentTime=getattr(self.server, "position", 1),
+                              playbackRate=1,
                               playerState=state, supportedMediaCommands=3, media=media)
                 reply = dict(type="MEDIA_STATUS", status=[status] if media else [])
             else:
