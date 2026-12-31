@@ -2,10 +2,16 @@
 #include <adwaita.h>
 #include <glib/gi18n.h>
 #include "nd-queue-dialog.h"
+#include "nd-file-info.h"
 
 typedef struct {
   NdMediaQueue *queue;
-  GCancellable *cancel;
+  GCancellable *cancel, *probe;
+  GtkDropDown *audio;
+  gboolean configuring;
+  guint available;
+  gulong changed;
+  AdwDialog *dialog;
   GtkListBox *list;
   GtkWidget *controls, *files, *folder, *up, *down, *remove;
   GtkLabel *status;
@@ -16,6 +22,7 @@ static void
 editor_free (gpointer data)
 {
   Editor *editor = data;
+  g_clear_object (&editor->probe);
   g_object_unref (editor->queue);
   g_object_unref (editor->cancel);
   g_free (editor);
@@ -26,6 +33,97 @@ closed (AdwDialog *dialog, Editor *editor)
 {
   g_signal_handlers_disconnect_by_data (editor->queue, dialog);
   g_cancellable_cancel (editor->cancel);
+  if (editor->probe)
+    g_cancellable_cancel (editor->probe);
+}
+
+typedef struct {
+  GWeakRef dialog;
+  GCancellable *cancel;
+  guint index;
+} Probe;
+
+static void
+set_choices (Editor *editor, GtkStringList *choices, guint track, gboolean enabled)
+{
+  editor->configuring = TRUE;
+  gtk_drop_down_set_model (editor->audio, G_LIST_MODEL (choices));
+  gtk_drop_down_set_selected (editor->audio, track);
+  gtk_widget_set_sensitive (GTK_WIDGET (editor->audio), enabled);
+  editor->configuring = FALSE;
+}
+
+static void
+audio_status (Editor *editor, const gchar *message)
+{
+  const gchar *strings[] = { message, NULL };
+  g_autoptr(GtkStringList) choices = gtk_string_list_new (strings);
+  set_choices (editor, choices, 0, FALSE);
+}
+
+static void
+audio_ready (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Probe *probe = data;
+  g_autoptr(AdwDialog) dialog = g_weak_ref_get (&probe->dialog);
+  g_autoptr(GCancellable) cancel = probe->cancel;
+  guint index = probe->index;
+  g_weak_ref_clear (&probe->dialog);
+  g_free (probe);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(NdFileInfo) info = nd_file_info_discover_finish (result, &error);
+  if (!dialog || g_cancellable_is_cancelled (cancel))
+    return;
+  Editor *editor = g_object_get_data (G_OBJECT (dialog), "editor");
+  if (editor->probe != cancel)
+    return;
+  guint count = info ? MIN (64u, nd_file_info_audio_count (info)) : 0;
+  editor->available = count;
+  guint track = nd_media_queue_get_audio (editor->queue, index);
+  if (!count && !track)
+    {
+      audio_status (editor, info ? _("No audio tracks") : _("Audio tracks unavailable"));
+      return;
+    }
+  g_autoptr(GtkStringList) choices = gtk_string_list_new (NULL);
+  gtk_string_list_append (choices, _("Audio · Automatic"));
+  for (guint i = 1; i <= count; i++)
+    {
+      const gchar *lang = nd_file_info_audio_language (info, i);
+      g_autofree gchar *label = g_strdup_printf (_("Audio %u · %s"), i,
+                                                  lang && *lang ? lang : _("Unknown language"));
+      gtk_string_list_append (choices, label);
+    }
+  if (track > count)
+    {
+      gtk_string_list_append (choices, _("Selected track unavailable"));
+      track = count + 1;
+    }
+  set_choices (editor, choices, track, TRUE);
+}
+
+static void
+audio_changed (GtkDropDown *audio, GParamSpec *pspec, Editor *editor)
+{
+  if (editor->configuring || !gtk_widget_is_sensitive (GTK_WIDGET (audio)))
+    return;
+  GtkListBoxRow *row = gtk_list_box_get_selected_row (editor->list);
+  int index = row ? gtk_list_box_row_get_index (row) : -1;
+  guint track = gtk_drop_down_get_selected (audio);
+  if (index < (editor->playing ? 1 : 0) || track > editor->available)
+    return;
+  /* Keep the focused row and the discovered choices for this same file. */
+  g_signal_handler_block (editor->queue, editor->changed);
+  nd_media_queue_set_audio (editor->queue, index, track);
+  g_signal_handler_unblock (editor->queue, editor->changed);
+  GtkStringList *choices = GTK_STRING_LIST (gtk_drop_down_get_model (audio));
+  if (g_list_model_get_n_items (G_LIST_MODEL (choices)) > editor->available + 1)
+    {
+      editor->configuring = TRUE;
+      gtk_string_list_remove (choices, editor->available + 1);
+      gtk_widget_set_sensitive (GTK_WIDGET (audio), editor->available > 0);
+      editor->configuring = FALSE;
+    }
 }
 
 static void
@@ -37,6 +135,25 @@ selection (GtkListBox *list, GtkListBoxRow *row, Editor *editor)
   gtk_widget_set_sensitive (editor->down, index >= first &&
                             (guint) (index + 1) < nd_media_queue_length (editor->queue));
   gtk_widget_set_sensitive (editor->remove, index >= first);
+  if (editor->probe)
+    {
+      g_cancellable_cancel (editor->probe);
+      g_clear_object (&editor->probe);
+    }
+  if (index < first)
+    {
+      audio_status (editor, index < 0 ? _("Select a file for audio options") :
+                                        _("Audio locked during playback"));
+      return;
+    }
+  audio_status (editor, _("Checking audio tracks…"));
+  editor->probe = g_cancellable_new ();
+  Probe *probe = g_new0 (Probe, 1);
+  probe->index = index;
+  probe->cancel = g_object_ref (editor->probe);
+  g_weak_ref_init (&probe->dialog, editor->dialog);
+  nd_file_info_discover_async (nd_media_queue_get (editor->queue, index),
+                               editor->probe, audio_ready, probe);
 }
 
 static void
@@ -157,6 +274,7 @@ nd_queue_dialog_show (GtkWindow *parent, NdMediaQueue *queue, gboolean playing)
 {
   AdwDialog *dialog = adw_dialog_new ();
   Editor *editor = g_new0 (Editor, 1);
+  editor->dialog = dialog;
   editor->queue = g_object_ref (queue);
   editor->cancel = g_cancellable_new ();
   editor->playing = playing;
@@ -195,6 +313,12 @@ nd_queue_dialog_show (GtkWindow *parent, NdMediaQueue *queue, gboolean playing)
   gtk_widget_add_css_class (GTK_WIDGET (editor->list), "boxed-list");
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), GTK_WIDGET (editor->list));
 
+  editor->audio = GTK_DROP_DOWN (gtk_drop_down_new (NULL, NULL));
+  gtk_accessible_update_property (GTK_ACCESSIBLE (editor->audio), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                  _("Audio track"), -1);
+  gtk_box_append (GTK_BOX (editor->controls), GTK_WIDGET (editor->audio));
+  g_signal_connect (editor->audio, "notify::selected", G_CALLBACK (audio_changed), editor);
+
   GtkWidget *actions = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
   gtk_widget_set_halign (actions, GTK_ALIGN_CENTER);
   gtk_box_append (GTK_BOX (editor->controls), actions);
@@ -203,7 +327,7 @@ nd_queue_dialog_show (GtkWindow *parent, NdMediaQueue *queue, gboolean playing)
   editor->remove = action (editor, actions, "list-remove-symbolic", _("Remove from queue"));
   g_signal_connect (editor->list, "row-selected", G_CALLBACK (selection), editor);
   g_signal_connect (dialog, "closed", G_CALLBACK (closed), editor);
-  g_signal_connect_object (queue, "changed", G_CALLBACK (refresh), dialog, 0);
+  editor->changed = g_signal_connect_object (queue, "changed", G_CALLBACK (refresh), dialog, 0);
   refresh (queue, dialog);
   adw_dialog_present (dialog, GTK_WIDGET (parent));
 }
