@@ -53,3 +53,5 @@ Les tests Meson route et desktop-timeout couvrent les capacités AirPlay 1 et la
 Les modes fill et suspend vérifient respectivement les bords de la vidéo décodée et une pause de trois secondes du producteur synthétique suivie de sa reprise.
 
 Pour le cadrage, vérifier `meson test -C build capture-source wfd-pattern cc-http desktop-timeout`, puis le [scénario GTK](../scripts/README.md) sous Xvfb. Les tests de fabrique utilisent une mire marquée et une mire témoin. La doublure du portail distingue fenêtre et moniteur et le lecteur vérifie le booléen reçu.
+
+`meson test -C build media-queue --print-errorlogs` vérifie le tri et l’ajout atomique de sélections et de dossiers locaux, le filtrage, l’annulation, les erreurs et les opérations sur les pistes futures. Les fichiers temporaires sont vides, aucun décodage n’est attendu. Dans `test-dlna.py`, le lecteur simulé rapporte quatre secondes sur quatre via GetPositionInfo. Seule la fin naturelle doit produire `ended.completed=true` et permettre l’enchaînement.

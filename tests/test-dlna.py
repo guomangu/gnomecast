@@ -45,6 +45,13 @@ class Renderer(http.server.BaseHTTPRequestHandler):
             <CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>
             </u:GetTransportInfoResponse></s:Body></s:Envelope>""".replace(b"PLAYING", self.server.transport))
             self.server.probed.set()
+        elif method == "GetPositionInfo":
+            self.wfile.write(b"""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+            <s:Body><u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+            <Track>1</Track><TrackDuration>00:00:04</TrackDuration><TrackMetaData/>
+            <TrackURI/><RelTime>00:00:04</RelTime><AbsTime>00:00:04</AbsTime>
+            <RelCount>0</RelCount><AbsCount>0</AbsCount>
+            </u:GetPositionInfoResponse></s:Body></s:Envelope>""")
         else:
             self.server.actions.put((method, uri))
 
@@ -187,6 +194,7 @@ class DLNA(unittest.TestCase):
                     self.assertEqual((ended["event"], ended["session"], ended["generation"]),
                                      ("ended", "s1", 1))
                     self.assertGreater(ended["seq"], previous)
+                    self.assertIs(ended.get("completed"), True)
                     self.assertTrue(device.actions.empty(), "redundant Stop after natural end")
                     with self.assertRaises(ConnectionRefusedError):
                         conn.connect()
@@ -210,6 +218,7 @@ class DLNA(unittest.TestCase):
                     send(dict(old, id="new", generation=2))
                     ended = receive()
                     self.assertEqual((ended["event"], ended["generation"]), ("ended", 2))
+                    self.assertIs(ended.get("completed", False), False)
                 elif shutdown:
                     command = {"v": 1, "id": "8", "op": shutdown, "session": "s1", "generation": 2}
                     proc.stdin.write(json.dumps(command).encode() + b"\n")
@@ -220,6 +229,7 @@ class DLNA(unittest.TestCase):
                     send(command)
                     ended = receive()
                     self.assertEqual(ended["event"], "ended")
+                    self.assertIs(ended.get("completed", False), False)
                     self.assertGreater(ended["seq"], previous)
                     command.update(id="10")
                     send(command)
