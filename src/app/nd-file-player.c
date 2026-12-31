@@ -17,6 +17,7 @@ struct _NdFilePlayer
   NdGoClient *client;
   NdRoute *route;
   gchar *path;
+  guint audio_track;
   gchar *uuid;
   gchar *pending;
   gint64 generation;
@@ -60,6 +61,7 @@ reset (NdFilePlayer *self)
   g_clear_pointer (&self->uuid, g_free);
   g_clear_pointer (&self->pending, g_free);
   g_clear_pointer (&self->path, g_free);
+  self->audio_track = 0;
   self->pairing = self->stopping = self->forgetting = FALSE;
   self->sequence = 0;
   self->confirmed = FALSE;
@@ -167,6 +169,8 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
         {
           json_object_set_string_member (source, "kind", "file");
           json_object_set_string_member (source, "path", self->path);
+          if (self->audio_track)
+            json_object_set_int_member (source, "audio_track", self->audio_track);
         }
       json_object_set_object_member (request, "source", source);
     }
@@ -218,6 +222,8 @@ static const gchar *
 error_message (NdFilePlayer *self, const gchar *code)
 {
 
+  if (g_str_equal (code, "AUDIO_TRACK_UNAVAILABLE"))
+    return _("The selected audio track is unavailable. Choose another track or Automatic.");
   if (g_str_equal (code, "AIRPLAY_AUTH_REQUIRED"))
     return _("This AirPlay receiver requires authentication. Choose another receiver or protocol.");
   if (g_str_equal (code, "PAIRING_REJECTED") || g_str_equal (code, "INVALID_PIN"))
@@ -376,6 +382,7 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
 {
   if (nd_file_player_busy (self) || nd_source_spec_get_kind (source) != ND_SOURCE_FILE)
     return;
+  self->audio_track = nd_source_spec_get_audio_track (source);
   self->path = g_file_get_path (nd_source_spec_get_file (source));
   if (!self->path || !g_path_is_absolute (self->path) || !g_utf8_validate (self->path, -1, NULL))
     {

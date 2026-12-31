@@ -673,6 +673,12 @@ media_discovered (GObject *object, GAsyncResult *result, gpointer data)
   g_autoptr(NdWindow) self = cast_request_window (request);
   if (!self)
     return;
+  guint track = nd_source_spec_get_audio_track (nd_cast_session_get_source (self->cast));
+  if (track && (!info || !nd_file_info_select_audio (info, track)))
+    {
+      file_failure (self, _("The selected audio track is unavailable. Choose another track or Automatic."));
+      return;
+    }
   if (!info || !(self->file_stream = nd_file_stream_new (info)))
     {
       file_failure (self, _("Cannot open this file. Check access permissions and installed decoders."));
@@ -1008,11 +1014,13 @@ static void
 queue_changed (NdWindow *self)
 {
   GFile *head = nd_media_queue_length (self->queue) ? nd_media_queue_get (self->queue, 0) : NULL;
-  if (self->media && nd_source_spec_get_file (self->media) == head)
+  guint track = head ? nd_media_queue_get_audio (self->queue, 0) : 0;
+  if (self->media && nd_source_spec_get_file (self->media) == head &&
+      nd_source_spec_get_audio_track (self->media) == track)
     return;
   g_clear_object (&self->media);
   if (head)
-    self->media = nd_source_spec_new_file (head);
+    self->media = nd_source_spec_new_file_audio (head, track);
   source_changed (self);
 }
 

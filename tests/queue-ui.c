@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <adwaita.h>
+#include <gst/gst.h>
 #include "app/nd-queue-dialog.h"
 
 static GtkWidget *
@@ -94,6 +95,7 @@ exercise (NdMediaQueue *queue, gboolean playing)
 int
 main (void)
 {
+  gst_init (NULL, NULL);
   adw_init ();
   g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
   g_autoptr(NdMediaQueue) queue = nd_media_queue_new ();

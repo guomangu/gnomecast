@@ -7,6 +7,7 @@ struct _NdSourceSpec
   GObject parent_instance;
   NdSourceKind kind;
   GFile *file;
+  guint audio_track;
 };
 
 G_DEFINE_TYPE (NdSourceSpec, nd_source_spec, G_TYPE_OBJECT)
@@ -50,13 +51,27 @@ nd_source_spec_new_pattern (void)
 NdSourceSpec *
 nd_source_spec_new_file (GFile *file)
 {
+  return nd_source_spec_new_file_audio (file, 0);
+}
+
+guint
+nd_source_spec_get_audio_track (NdSourceSpec *self)
+{
+  return self->audio_track;
+}
+
+NdSourceSpec *
+nd_source_spec_new_file_audio (GFile *file, guint track)
+{
   NdSourceSpec *self;
+  g_return_val_if_fail (track <= 64, NULL);
 
   g_return_val_if_fail (G_IS_FILE (file), NULL);
 
   self = g_object_new (ND_TYPE_SOURCE_SPEC, NULL);
   self->kind = ND_SOURCE_FILE;
   self->file = g_object_ref (file);
+  self->audio_track = track;
   return self;
 }
 
