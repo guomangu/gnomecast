@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,37 +102,95 @@ func ssdp(packet []byte, source net.IP, iface string) []announcement {
 	return []announcement{{route{"dlna", id, iface, loc, id, false}, uint32(ttl)}}
 }
 
+type fragment struct {
+	srv               *dns.SRV
+	txt               *dns.TXT
+	first, expiry     time.Time
+	conflict, removed bool
+}
+type fragments map[[3]string]*fragment
+
 func mdns(packet []byte, source net.IP, iface string) []announcement {
+	return make(fragments).merge(packet, source, iface, time.Now())
+}
+
+// Each probe owns one cache, accessed only by its receive loop.
+func (cache fragments) merge(packet []byte, source net.IP, iface string, now time.Time) []announcement {
 	var msg dns.Msg
 	if msg.Unpack(packet) != nil || !msg.Response || msg.Truncated || msg.Rcode != dns.RcodeSuccess {
 		return nil
 	}
-	records := append(msg.Answer, msg.Extra...)
-	texts := map[string]*dns.TXT{}
-	ptr := map[string]uint32{}
-	for _, rr := range records {
+	for k, f := range cache {
+		if now.Sub(f.first) >= 2*time.Second || !now.Before(f.expiry) {
+			delete(cache, k)
+		}
+	}
+	touched := map[[3]string]*fragment{}
+	for _, rr := range append(msg.Answer, msg.Extra...) {
+		h := rr.Header()
+		if h.Class&0x7fff != dns.ClassINET {
+			continue
+		}
+		name := strings.ToLower(h.Name)
+		switch rec := rr.(type) {
+		case *dns.PTR:
+			if name != castService && name != airService || !strings.HasSuffix(strings.ToLower(rec.Ptr), "."+name) {
+				continue
+			}
+			name = strings.ToLower(rec.Ptr)
+		case *dns.TXT, *dns.SRV:
+		default:
+			continue
+		}
+		if !safeText(name) || !(strings.HasSuffix(name, "."+castService) || strings.HasSuffix(name, "."+airService)) {
+			continue
+		}
+		k := [3]string{iface, source.String(), name}
+		f := cache[k]
+		if f == nil {
+			if len(cache) >= 128 {
+				continue
+			}
+			f = &fragment{first: now, expiry: now.Add(time.Hour)}
+			cache[k] = f
+		}
+		touched[k] = f
+		if h.Ttl == 0 {
+			f.removed = true
+		}
+		if end := now.Add(time.Duration(h.Ttl) * time.Second); end.Before(f.expiry) {
+			f.expiry = end
+		}
 		switch rec := rr.(type) {
 		case *dns.TXT:
-			texts[strings.ToLower(rec.Hdr.Name)] = rec
-		case *dns.PTR:
-			ptr[strings.ToLower(rec.Ptr)] = rec.Hdr.Ttl
+			if f.txt != nil && !slices.Equal(f.txt.Txt, rec.Txt) {
+				f.conflict = true
+			}
+			f.txt = rec
+		case *dns.SRV:
+			if f.srv != nil && (f.srv.Port != rec.Port || !strings.EqualFold(f.srv.Target, rec.Target)) {
+				f.conflict = true
+			}
+			f.srv = rec
 		}
 	}
 	var found []announcement
-	for _, rr := range records {
-		srv, ok := rr.(*dns.SRV)
-		if !ok || srv.Port == 0 {
-			continue
+	for k, f := range touched {
+		if f.removed {
+			delete(cache, k)
 		}
-		key := strings.ToLower(srv.Hdr.Name)
-		txt := texts[key]
-		if txt == nil {
+		srv, txt, key := f.srv, f.txt, k[2]
+		if f.conflict || srv == nil || txt == nil || srv.Port == 0 || srv.Target == "." {
 			continue
 		}
 		fields := map[string]string{}
 		for _, field := range txt.Txt {
 			k, v, _ := strings.Cut(field, "=")
-			fields[strings.ToLower(k)] = v
+			k = strings.ToLower(k)
+			if old, exists := fields[k]; exists && old != v {
+				f.conflict = true
+			}
+			fields[k] = v
 		}
 		r := route{Interface: iface, Location: net.JoinHostPort(source.String(), strconv.Itoa(int(srv.Port)))}
 		switch {
@@ -150,16 +209,13 @@ func mdns(packet []byte, source net.IP, iface string) []announcement {
 		default:
 			continue
 		}
-		if !safeText(r.Device) {
+		if f.conflict || !safeText(r.Device) {
 			continue
 		}
 		if !safeText(r.Name) {
 			r.Name = r.Device
 		}
-		ttl := min(srv.Hdr.Ttl, txt.Hdr.Ttl)
-		if t, ok := ptr[key]; ok {
-			ttl = min(ttl, t)
-		}
+		ttl := uint32((f.expiry.Sub(now) + time.Second - 1) / time.Second)
 		found = append(found, announcement{r, ttl})
 	}
 	return found
@@ -187,7 +243,10 @@ func openProbe(iface *net.Interface, ip net.IP, isDNS bool) *probe {
 	p := &probe{conn: c, index: iface.Index, name: iface.Name}
 	if isDNS {
 		p.destination = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
-		p.decode = mdns
+		cache := make(fragments)
+		p.decode = func(packet []byte, source net.IP, iface string) []announcement {
+			return cache.merge(packet, source, iface, time.Now())
+		}
 		var m dns.Msg
 		for _, name := range []string{castService, airService} {
 			m.Question = append(m.Question, dns.Question{Name: name, Qtype: dns.TypePTR, Qclass: dns.ClassINET})

@@ -56,3 +56,47 @@ func TestMDNSIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitRecords(t *testing.T) {
+	packet := func(rr dns.RR) []byte {
+		msg := dns.Msg{Answer: []dns.RR{rr}}
+		msg.Response = true
+		raw, err := msg.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	name := "Room." + castService
+	txt := &dns.TXT{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: 1, Ttl: 12}, Txt: []string{"id=one"}}
+	srv := &dns.SRV{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeSRV, Class: 1, Ttl: 60}, Port: 8009, Target: "room.local."}
+	now := time.Unix(0, 0)
+	ip := net.ParseIP("192.0.2.1")
+	c := make(fragments)
+	c.merge(packet(txt), ip, "en0", now)
+	if len(c.merge(packet(srv), ip, "en1", now)) != 0 || len(c.merge(packet(srv), net.ParseIP("192.0.2.2"), "en0", now)) != 0 {
+		t.Fatal("cross-route merge")
+	}
+	got := c.merge(packet(srv), ip, "en0", now.Add(time.Second))
+	if len(got) != 1 || got[0].ttl != 11 {
+		t.Fatal(got)
+	}
+	srv.Hdr.Ttl = 0
+	got = c.merge(packet(srv), ip, "en0", now.Add(time.Second))
+	if len(got) != 1 || got[0].ttl != 0 {
+		t.Fatal("missing goodbye", got)
+	}
+	srv.Hdr.Ttl = 60
+	clear(c)
+	c.merge(packet(srv), ip, "en0", now)
+	if len(c.merge(packet(txt), ip, "en0", now.Add(3*time.Second))) != 0 {
+		t.Fatal("late fragment")
+	}
+	clear(c)
+	c.merge(packet(txt), ip, "en0", now)
+	txt.Txt = []string{"id=two"}
+	c.merge(packet(txt), ip, "en0", now)
+	if len(c.merge(packet(srv), ip, "en0", now)) != 0 {
+		t.Fatal("ambiguous identity")
+	}
+}
