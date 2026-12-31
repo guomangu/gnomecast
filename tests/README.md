@@ -47,3 +47,5 @@ Le test `pipewire-live.py` s’exécute exclusivement via [check-pipewire.sh](..
 `meson test -C build firewalld p2p-client-event desktop-timeout --print-errorlogs` utilise un bus privé avec dbus-daemon et un moteur JSONL factice. Vérifier la lecture lente (650 ms), le refus et l’absence de zone, la réponse tardive à une ancienne tentative, le lecteur sans GET et la suspension pendant la saisie du PIN. Seule la cible de test injecte un délai de 600 ms et le chemin du faux auxiliaire. Les essais de processus et de transport isolés figurent dans le [guide des scripts](../scripts/README.md).
 
 `airplay-loop.py` simule un lecteur AirPlay 1 pour `pipewire-live.py`. Lancer via `scripts/check-pipewire.sh /chemin/du/helper airplay1`.
+
+Les tests Meson route et desktop-timeout couvrent les capacités AirPlay 1 et la transmission du refus d’authentification à GTK. Le faux récepteur de `airplay-loop.py` est réservé au scénario isolé `scripts/check-pipewire.sh /chemin/gnd-go2tv airplay1`. Le profil TXT de la Freebox est une donnée de test, sans preuve de restitution physique.
