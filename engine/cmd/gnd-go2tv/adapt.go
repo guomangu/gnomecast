@@ -95,7 +95,7 @@ func conversion(info mediaInfo, ext string) (args []string, suffix string) {
 			if still {
 				filter += ",tpad=stop_mode=clone:stop_duration=30"
 			}
-			args = append(args, "-vf", filter, "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "21")
+			args = append(args, "-vf", filter, "-c:v", "libx264", "-threads", "2")
 		}
 	} else {
 		suffix = ".m4a"
@@ -155,6 +155,26 @@ func prepareFile(ctx context.Context, r request) (string, func(), error) {
 	limit := space.Bavail * uint64(space.Bsize) * 3 / 4
 	dest := filepath.Join(dir, "play"+suffix)
 	flags := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", localFormats, "-i", "/proc/self/fd/3", "-map_metadata", "-1", "-map_chapters", "-1"}
+	for i, arg := range args {
+		if arg != "libx264" {
+			continue
+		}
+		encoders, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders").Output()
+		if err != nil {
+			cleanup()
+			return "", noop, errors.New("encoder query failed")
+		}
+		if strings.Contains(string(encoders), " libx264 ") {
+			args = append(args, "-preset", "veryfast", "-crf", "21")
+		} else if strings.Contains(string(encoders), " libopenh264 ") {
+			args[i] = "libopenh264"
+			args = append(args, "-b:v", "3M")
+		} else {
+			cleanup()
+			return "", noop, errors.New("H.264 encoder unavailable")
+		}
+		break
+	}
 	flags = append(flags, args...)
 	flags = append(flags, "-fs", strconv.FormatUint(limit, 10), "-movflags", "+faststart", dest)
 	cmd := exec.CommandContext(ctx, "ffmpeg", flags...)
