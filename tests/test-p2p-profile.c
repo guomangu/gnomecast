@@ -12,6 +12,7 @@ static NMActiveConnectionState ac_state;
 static NMActiveConnection *active_link;
 static GPtrArray *mock_addresses;
 static guint attached, removed, requested;
+static gboolean expect_manual;
 
 static void
 check_profile (NMConnection *connection, GVariant *options)
@@ -31,6 +32,34 @@ check_profile (NMConnection *connection, GVariant *options)
   g_assert_false (nm_setting_ip_config_get_may_fail (ip4));
   g_assert_true (nm_setting_ip_config_get_never_default (ip4));
   g_assert_true (nm_setting_ip_config_get_never_default (ip6));
+  g_assert_null (nm_setting_connection_get_id (setting));
+  g_assert_null (nm_setting_connection_get_interface_name (setting));
+  g_assert_null (nm_setting_ip_config_get_gateway (ip4));
+  g_assert_null (nm_setting_ip_config_get_gateway (ip6));
+  g_assert_cmpuint (nm_setting_ip_config_get_num_routes (ip4), ==, 0);
+  g_assert_cmpuint (nm_setting_ip_config_get_num_routes (ip6), ==, 0);
+  g_assert_cmpuint (nm_setting_ip_config_get_num_dns (ip4), ==, 0);
+  g_assert_cmpuint (nm_setting_ip_config_get_num_dns (ip6), ==, 0);
+  if (expect_manual)
+    {
+      g_assert_cmpstr (nm_setting_ip_config_get_method (ip4), ==, NM_SETTING_IP4_CONFIG_METHOD_MANUAL);
+      g_assert_cmpstr (nm_setting_ip_config_get_method (ip6), ==, NM_SETTING_IP6_CONFIG_METHOD_DISABLED);
+      g_assert_true (nm_setting_ip_config_get_ignore_auto_dns (ip4));
+      g_assert_true (nm_setting_ip_config_get_ignore_auto_routes (ip4));
+      g_assert_cmpuint (nm_setting_ip_config_get_num_addresses (ip4), ==, 1);
+      NMIPAddress *address = nm_setting_ip_config_get_address (ip4, 0);
+      g_assert_cmpint (nm_ip_address_get_family (address), ==, AF_INET);
+      g_assert_cmpstr (nm_ip_address_get_address (address), ==, "192.168.49.2");
+      g_assert_cmpuint (nm_ip_address_get_prefix (address), ==, 24);
+    }
+  else
+    {
+      g_assert_cmpstr (nm_setting_ip_config_get_method (ip4), ==, NM_SETTING_IP4_CONFIG_METHOD_AUTO);
+      g_assert_cmpstr (nm_setting_ip_config_get_method (ip6), ==, NM_SETTING_IP6_CONFIG_METHOD_AUTO);
+      g_assert_cmpuint (nm_setting_ip_config_get_num_addresses (ip4), ==, 0);
+      g_assert_false (nm_setting_ip_config_get_ignore_auto_dns (ip4));
+      g_assert_false (nm_setting_ip_config_get_ignore_auto_routes (ip4));
+    }
   requested++;
 }
 
@@ -94,6 +123,61 @@ finish_firewall (NdWFDP2PSink *sink)
   g_task_return_boolean (task, TRUE);
   while (g_main_context_iteration (NULL, FALSE))
     ;
+}
+
+static void
+test_manual_ipv4 (void)
+{
+  static const char *valid[] = {
+    "10.0.0.1/8", "10.255.255.254/8", "172.16.0.1/12", "172.31.255.254/12",
+    "192.168.0.1/16", "192.168.255.254/16", "192.168.49.1/30", "10.1.2.6/30",
+    "10.0.1.0/16", "172.20.0.255/16"
+  };
+  static const char *invalid[] = {
+    "", "10.1.2.3", "10.0.0.1/7", "172.16.0.1/11", "192.168.0.1/15",
+    "172.15.0.1/24", "172.32.0.1/24", "192.169.0.1/24", "100.64.0.1/24",
+    "127.0.0.1/8", "169.254.1.2/16", "192.0.2.1/24", "::ffff:10.0.0.1/24",
+    "10.0.0.0/8", "10.255.255.255/8", "172.16.0.0/12", "172.31.255.255/12",
+    "192.168.49.4/30", "192.168.49.7/30", "192.168.49.2/31", "10.1.2.3/32",
+    "10.1.2.3/0", "10.1.2.3/024", "10.1.2.3/+24", "10.1.2.3/24 ",
+    " 10.1.2.3/24", "10.1.2.3/24/24", "10.01.2.3/24", "10.256.2.3/24",
+    "10.1.2.3/4294967320", "10.1.2.3/24x", "10.1.2.3/"
+  };
+  g_autoptr(NdWFDP2PSink) sink = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+  g_autoptr(NdWFDP2PSink) other = g_object_new (ND_TYPE_WFD_P2P_SINK, NULL);
+  g_autoptr(GBytes) fire = g_bytes_new_static ("\x00\x11\x1c\x44\x00\x32", 6);
+  char cidr[] = "192.168.49.2/24";
+  prepare_peer (sink, fire);
+  g_assert_false (nd_wfd_p2p_ipv4_valid (NULL));
+  g_assert_null (nd_wfd_p2p_sink_get_ipv4 (sink));
+  for (guint i = 0; i < G_N_ELEMENTS (valid); i++)
+    g_assert_true (nd_wfd_p2p_ipv4_valid (valid[i]));
+  g_assert_true (nd_wfd_p2p_sink_set_ipv4 (sink, cidr));
+  cidr[0] = '0';
+  for (guint i = 0; i < G_N_ELEMENTS (invalid); i++)
+    {
+      g_assert_false (nd_wfd_p2p_ipv4_valid (invalid[i]));
+      g_assert_false (nd_wfd_p2p_sink_set_ipv4 (sink, invalid[i]));
+    }
+  g_assert_cmpstr (nd_wfd_p2p_sink_get_ipv4 (sink), ==, "192.168.49.2/24");
+  g_assert_null (nd_wfd_p2p_sink_get_ipv4 (other));
+  g_assert_true (nd_wfd_p2p_sink_set_ipv4 (other, "10.0.0.1/8"));
+  requested = 0;
+  expect_manual = TRUE;
+  finish_firewall (sink);
+  g_assert_cmpuint (requested, ==, 1);
+  g_assert_cmpint (sink->state, ==, ND_SINK_STATE_WAIT_P2P);
+  g_assert_false (nd_wfd_p2p_sink_set_ipv4 (sink, NULL));
+  g_assert_false (nd_wfd_p2p_sink_set_ipv4 (sink, "10.0.0.2/8"));
+  g_assert_cmpstr (nd_wfd_p2p_sink_get_ipv4 (sink), ==, "192.168.49.2/24");
+  nd_sink_stop_stream (ND_SINK (sink));
+  g_assert_true (nd_wfd_p2p_sink_set_ipv4 (sink, NULL));
+  g_assert_null (nd_wfd_p2p_sink_get_ipv4 (sink));
+  g_assert_cmpstr (nd_wfd_p2p_sink_get_ipv4 (other), ==, "10.0.0.1/8");
+  expect_manual = FALSE;
+  finish_firewall (sink);
+  g_assert_cmpuint (requested, ==, 2);
+  nd_sink_stop_stream (ND_SINK (sink));
 }
 
 static void
@@ -252,6 +336,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
   g_test_add_func ("/p2p/profile", exercise);
+  g_test_add_func ("/p2p/manual-ipv4", test_manual_ipv4);
   g_test_add_func ("/p2p/stale-peer", test_stale_peer);
   g_test_add_func ("/p2p/link-loss", test_link_loss);
   g_test_add_func ("/p2p/deferred-link-loss", test_deferred_link_loss);
