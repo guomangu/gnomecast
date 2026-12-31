@@ -88,6 +88,8 @@ struct _NdWindow
   GtkStack        *step_stack;
 
   GtkToggleButton *desktop_source;
+  GtkCheckButton  *system_audio;
+  gboolean         share_audio;
   GtkButton       *choose_file;
   GtkButton       *forget_pairing;
   GtkLabel        *media_name;
@@ -739,24 +741,8 @@ capture_failed (NdWindow *self, const gchar *detail)
 }
 
 static void
-pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
+start_native_capture (NdWindow *self, CastRequest *request)
 {
-  g_autoptr(CastRequest) request = data;
-  g_autoptr(NdWindow) self = cast_request_window (request);
-  g_autoptr(GError) error = NULL;
-
-  if (g_async_initable_init_finish (G_ASYNC_INITABLE (object), result, &error))
-    {
-      if (!self)
-        {
-          nd_pulseaudio_unload (ND_PULSEAUDIO (object));
-          return;
-        }
-      self->pulse = g_object_ref (ND_PULSEAUDIO (object));
-    }
-  if (!self)
-    return;
-
   if (!self->session)
     return;
   g_autoptr(XdpSession) session = g_object_ref (self->session);
@@ -775,7 +761,7 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
     }
 
   /* The constructor consumes the audio element and remote descriptor. */
-  GstElement *audio = self->pulse ? nd_pulseaudio_get_source (self->pulse) : NULL;
+  GstElement *audio = self->share_audio && self->pulse ? nd_pulseaudio_get_source (self->pulse) : NULL;
   self->video_only = audio == NULL;
   g_autoptr(GError) capture_error = NULL;
   self->capture = nd_capture_source_new_pipewire (fd, request->node, request->source_type,
@@ -788,6 +774,28 @@ pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
   if (request->source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW)
     nd_capture_source_set_fill (self->capture, self->fill_window);
   start_transport (self, request->generation);
+}
+
+static void
+pulse_ready (GObject *object, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(CastRequest) request = data;
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  g_autoptr(GError) error = NULL;
+
+  if (g_async_initable_init_finish (G_ASYNC_INITABLE (object), result, &error))
+    {
+      if (!self)
+        {
+          nd_pulseaudio_unload (ND_PULSEAUDIO (object));
+          return;
+        }
+      self->pulse = g_object_ref (ND_PULSEAUDIO (object));
+    }
+  if (!self)
+    return;
+
+  start_native_capture (self, request);
 }
 
 static void
@@ -847,7 +855,10 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   update_diagnostics (self);
   if (!self->desktop_route)
     {
-      prepare_audio (self, request->generation, node, type);
+      if (self->share_audio)
+        prepare_audio (self, request->generation, node, type);
+      else
+        start_native_capture (self, request);
       return;
     }
   if (!desktop_route_present (self))
@@ -872,7 +883,8 @@ start_portal_stream (NdWindow *self, CastRequest *request)
       capture_failed (self, _("The PipeWire connection could not be opened."));
       return;
     }
-  nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window);
+  nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
+                                self->share_audio);
 }
 
 static void
@@ -971,6 +983,7 @@ portal_created (GObject *object, GAsyncResult *result, gpointer data)
 static void
 request_portal (NdWindow *self, guint64 generation)
 {
+  self->share_audio = gtk_check_button_get_active (self->system_audio);
   g_autoptr(GError) error = NULL;
   gtk_label_set_text (self->connect_state_label, _("Starting to stream"));
   gtk_stack_set_visible_child_name (self->step_stack, "connect");
@@ -1013,9 +1026,9 @@ source_changed (NdWindow *self)
   g_autofree gchar *basename = file && self->media ?
     g_file_get_basename (nd_source_spec_get_file (self->media)) : NULL;
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
-  gtk_label_set_text (self->media_name, file ?
-                      (display ? display : _("Choose a local file before selecting a receiver.")) :
-                      _("Select a receiver to share a screen or window."));
+  gtk_widget_set_visible (GTK_WIDGET (self->system_audio), !file);
+  gtk_widget_set_visible (GTK_WIDGET (self->media_name), file);
+  gtk_label_set_text (self->media_name, display ? display : _("Choose a local file before selecting a receiver."));
   gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), TRUE);
   gtk_widget_set_visible (GTK_WIDGET (self->conversion_note), file);
   gtk_widget_set_visible (self->photo_options, file);
@@ -1134,7 +1147,7 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
             }
           target = self->desktop_route->name;
           source = !playing ? _("Desktop") :
-                   g_strcmp0 (detail, "video_only") == 0 ? _("Live · No system audio") : _("Live");
+                   (!self->share_audio || g_strcmp0 (detail, "video_only") == 0) ? _("Live · No system audio") : _("Live");
         }
       g_autofree gchar *label = g_strdup_printf ("%s → %s · Go2TV", source, target);
       gtk_label_set_text (playing ? self->stream_state_label : self->connect_state_label, label);
@@ -1784,6 +1797,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, has_providers_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, system_audio);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, choose_file);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, queue_edit);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, media_name);

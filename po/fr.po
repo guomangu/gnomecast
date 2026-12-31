@@ -424,9 +424,9 @@ msgstr "En direct · Sans le son du système"
 msgid "Preparing the live stream…"
 msgstr "Préparation de la diffusion en direct…"
 
-#: src/app/nd-window.c
-msgid "Select a receiver to share a screen or window."
-msgstr "Sélectionnez un récepteur pour partager un écran ou une fenêtre."
+#: src/nd-window.ui
+msgid "System audio · All apps, no microphone"
+msgstr "Son système · Toutes les applications, sans micro"
 
 #: src/app/nd-window.c
 msgid "Share the desktop through Go2TV"

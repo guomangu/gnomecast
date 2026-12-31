@@ -96,6 +96,21 @@
                                                   </object>
                                                 </child>
                                                 <child>
+                                                  <object class="GtkCheckButton" id="system_audio">
+                                                    <property name="active">True</property>
+                                                    <property name="child">
+                                                      <object class="GtkLabel">
+                                                        <property name="label" translatable="yes">System audio · All apps, no microphone</property>
+                                                        <property name="wrap">True</property>
+                                                        <property name="xalign">0</property>
+                                                      </object>
+                                                    </property>
+                                                    <accessibility>
+                                                      <property name="label" translatable="yes">System audio · All apps, no microphone</property>
+                                                    </accessibility>
+                                                  </object>
+                                                </child>
+                                                <child>
                                                   <object class="GtkLabel" id="media_name">
                                                     <property name="xalign">0</property>
                                                     <property name="wrap">True</property>
