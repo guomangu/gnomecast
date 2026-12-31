@@ -52,6 +52,13 @@ func main() {
 	}
 }
 
+func dlnaHTTPClient(local string) *http.Client {
+	return &http.Client{
+		Transport:     &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}).DialContext, DisableKeepAlives: true, MaxResponseHeaderBytes: 16384},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 func controlURL(ctx context.Context, device, peer, local string) (string, error) {
 	u, err := url.Parse(device)
 	if err != nil || u.Scheme != "http" || u.Hostname() != peer || u.User != nil {
@@ -61,10 +68,7 @@ func controlURL(ctx context.Context, device, peer, local string) (string, error)
 	if err != nil {
 		return "", errors.New("invalid description URL")
 	}
-	client := http.Client{
-		Transport:     &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}).DialContext, DisableKeepAlives: true, MaxResponseHeaderBytes: 16384},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := dlnaHTTPClient(local)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", errors.New("description unavailable")
@@ -275,6 +279,14 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 	if playing != nil && r.Source.Kind == "file" {
 		controls = fileControls(ctx)
 	}
+	progress := controls != nil && wantsProgress(ctx)
+	var actionClient *http.Client
+	if progress {
+		actionClient = dlnaHTTPClient(local)
+	}
+	var actionState string
+	var actionExpiry time.Time
+	var seekable bool
 	failures := 0
 	for {
 		if ctx.Err() != nil {
@@ -292,6 +304,25 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 			}
 			if ctx.Err() != nil || replaced {
 				cmd.Finish(false)
+				continue
+			}
+			if cmd.Seek {
+				if !progress {
+					cmd.Finish(false)
+					continue
+				}
+				seek, cancel := context.WithTimeout(ctx, 4*time.Second)
+				pos, total := int64(-1), int64(-1)
+				if dlnaAllowsSeek(seek, actionClient, control) {
+					pos, total, replaced = seekDLNA(seek, &tv, mediaURL, cmd.PositionMS, cmd.Pause)
+				}
+				if pos >= 0 && seek.Err() == nil {
+					cmd.FinishSeek(pos, total)
+				} else {
+					cmd.Finish(false)
+				}
+				cancel()
+				actionState = ""
 				continue
 			}
 			ok, changed := controlDLNA(ctx, &tv, mediaURL, cmd.Pause)
@@ -312,6 +343,19 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 				continue
 			}
 			failures = 0
+			if progress && !replaced && (status[0] == "PLAYING" || status[0] == "PAUSED_PLAYBACK") {
+				query, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+				pos, total, changed := dlnaPosition(query, &tv, mediaURL)
+				replaced = changed
+				if pos >= 0 && total > 0 && (actionState != status[0] || time.Now().After(actionExpiry)) {
+					seekable = dlnaAllowsSeek(query, actionClient, control)
+					actionState, actionExpiry = status[0], time.Now().Add(10*time.Second)
+				}
+				cancel()
+				if ctx.Err() == nil {
+					reportProgress(ctx, pos, total, seekable && pos >= 0 && total > 0)
+				}
+			}
 			if status[0] == "STOPPED" || status[0] == "NO_MEDIA_PRESENT" {
 				receiverStopped = true
 				if r.Source.Kind != "file" {
