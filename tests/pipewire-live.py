@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import select
+import signal
 import socket
 import subprocess as sp
 import time
@@ -84,8 +85,10 @@ def run():
     sp.run(FF + ["-f", "lavfi", "-i", "sine=frequency=440:duration=55:sample_rate=48000",
                 "-ac", "2", "test.wav"], check=True)
     sp.Popen(["pw-play", "--target", "SimOutput", "test.wav"])
-    sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "!",
-              "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!",
+    mode = os.environ.get("GND_TEST_END", "stop")
+    height = 480 if mode == "fill" else 360
+    generator = sp.Popen(["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
+              f"video/x-raw,format=BGRA,width=640,height={height},framerate=30/1", "!",
               "pipewiresink", "mode=provide",
               "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"])
     video = wait_until(lambda: node("GnomecastTest"))
@@ -95,7 +98,6 @@ def run():
         proc = sp.Popen(["/helper", "--ipc-desktop"], pass_fds=(3,), stdin=sp.PIPE,
                         stdout=sp.PIPE, bufsize=0)
     case = runpy.run_path("/renderer.py")["DLNA"]()
-    mode = os.environ.get("GND_TEST_END", "stop")
     air = runpy.run_path("/airplay-loop.py") if mode == "airplay1" else None
     device = air["receiver"](case) if air else case.renderer()
 
@@ -111,7 +113,7 @@ def run():
     send(op="hello", id="1", features=["desktop"])
     assert receive()["ok"]
     session = dict(session="sim", generation=1)
-    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True),
+    send(op="start", id="2", **session, source=dict(kind="desktop", node=video, audio=True, **({"fill": True} if mode == "fill" else {})),
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
          if air else dict(protocol="dlna", device="uuid:test", interface="lo",
@@ -164,7 +166,19 @@ def run():
         reader.request("GET", source.path)
         reply = reader.getresponse()
         assert reply.status == 200
-        data = reply.read(188 * 600)
+        if mode == "suspend":
+            chunks = []
+            start = time.monotonic()
+            for sig, seconds in [(None, 3), (signal.SIGSTOP, 6), (signal.SIGCONT, 10)]:
+                if sig:
+                    generator.send_signal(sig)
+                while time.monotonic() - start < seconds:
+                    chunk = reply.read(188 * 20)
+                    assert chunk
+                    chunks.append(chunk)
+            data = b"".join(chunks)
+        else:
+            data = reply.read(188 * 600)
     assert encoders()
     send(op="stop", id="3", **session)
     events = []
@@ -186,6 +200,16 @@ def run():
         probe.settimeout(2)
         assert probe.connect_ex(("127.0.0.1", source.port)) != 0
     verify(data)
+    if mode in ("fill", "suspend"):
+        pixels = sp.check_output(FF + ["-i", "pipe:0", "-an", "-vf", "scale=64:36",
+            "-pix_fmt", "gray", "-f", "rawvideo", "-"], input=data, timeout=12)
+        size = 64 * 36
+        images = [pixels[i:i+size] for i in range(0, len(pixels), size)]
+        assert all(min(frame) > 35 for frame in images), "black image or border"
+        if mode == "suspend":
+            spots = [max(range(size), key=frame.__getitem__) for frame in images]
+            assert len(spots) > 180 and len(set(spots[-30:])) > 5, "motion did not resume"
+            assert any(len(set(spots[i:i+40])) <= 4 for i in range(len(spots)-40)), "no hold"
     print(f"PASS PipeWire → {mode}: moving 640x360 H.264, AAC 440 Hz, stop and port closure")
 
 
