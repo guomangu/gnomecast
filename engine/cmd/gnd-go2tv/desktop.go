@@ -81,7 +81,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 		}
 	}()
 
-	audio := r.Source.Audio == nil || *r.Source.Audio
+	audio := r.Source.desktopAudio()
 	if r.Route.AirPlay1 {
 		if !r.Route.AirPlay1HLS {
 			return errRoute
@@ -183,4 +183,8 @@ func startHLS(ffmpeg string, audio bool) (*hls.Session, error) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	return hls.Start(&hls.Options{FFmpegPath: ffmpeg, IncludeAudio: audio, StartupTimeout: 12 * time.Second, TempDirPrefix: "gnomecast-" + hex.EncodeToString(nonce[:]) + "-", LogOutput: io.Discard})
+}
+
+func (s sourceSpec) desktopAudio() bool {
+	return s.Kind == "desktop" && (s.Audio == nil || *s.Audio)
 }

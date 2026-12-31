@@ -46,7 +46,7 @@ Le processus dédié `--ipc-desktop` reçoit le socket PipeWire UNIX connecté s
 {"v":1,"id":"2","op":"start","session":"demo","generation":1,"route":{"protocol":"cast","device":"unit","interface":"lo","location":"127.0.0.1:8009","name":"Simulation"},"source":{"kind":"desktop","node":42,"audio":true}}
 ```
 
-L’exemple suppose un portail simulé et une cible locale. Le processus n’accepte qu’une session. Un nœud nul, une source ambiguë, un récepteur audio seul ou une seconde session sont refusés. Le son système est demandé par défaut. Sur l’événement de lecture, `detail` vaut `live` quand le moniteur audio a été ouvert ou `video_only` en vidéo seule. Une erreur de capture remonte `CAPTURE_FAILED`. À la révocation, GTK ferme l’entrée du processus et libère la session. Une nouvelle diffusion requiert une nouvelle autorisation.
+L’exemple suppose un portail simulé et une cible locale. Le processus n’accepte qu’une session. Un nœud nul, une source ambiguë, un récepteur audio seul ou une seconde session sont refusés. Pour une source `desktop`, `source.audio` est un booléen facultatif. Une omission ou `true` demande le moniteur de sortie système. Avec `false`, les transports TS et HLS ne recherchent ni n’ouvrent de source audio. Aucun microphone ne sert de repli. Toute valeur nulle ou non booléenne et toute présence du champ sur une source fichier entraînent `INVALID_REQUEST`. Sur l’événement de lecture, `detail` vaut `live` quand le moniteur audio a été ouvert ou `video_only` en vidéo seule. Une erreur de capture remonte `CAPTURE_FAILED`. À la révocation, GTK ferme l’entrée du processus et libère la session. Une nouvelle diffusion requiert une nouvelle autorisation.
 
 ## Diagnostic du transport bureau
 
