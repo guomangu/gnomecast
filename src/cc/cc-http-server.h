@@ -29,7 +29,7 @@ G_BEGIN_DECLS
 extern const gchar *content_types[ELEMENT_NONE];
 
 #define CC_TYPE_HTTP_SERVER (cc_http_server_get_type ())
-G_DECLARE_FINAL_TYPE (CcHttpServer, cc_http_server, CC, HTTP_SERVER, GObject)
+G_DECLARE_FINAL_TYPE (CcHttpServer, cc_http_server, CC, HTTP_SERVER, CcMediaFactory)
 
 CcHttpServer * cc_http_server_new (gchar * remote_address);
 
@@ -37,11 +37,12 @@ gboolean cc_http_server_lookup_encoders (CcHttpServer *self,
                                          GStrv        *missing_video,
                                          GStrv        *missing_audio);
 
-void cc_http_server_set_pipeline_state (CcHttpServer *self,
-                                        GstState      state);
-
 gboolean cc_http_server_start_server (CcHttpServer *self,
+                                      const gchar  *local_address,
+                                      guint         interface_index,
                                       GError      **error);
+gchar *cc_http_server_dup_url (CcHttpServer *self);
+void cc_http_server_stop (CcHttpServer *self);
 guint cc_http_server_listening_port (CcHttpServer *self);
 
 G_END_DECLS
