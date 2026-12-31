@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "archive_format": "tar",
+  "archive_command": "git archive --format=tar <commit>",
+  "git_version": "2.98.0",
+  "gnd": {
+    "url": "https://github.com/GNOME/gnome-network-displays",
+    "commit": "2b26c9093e8a58e71bce024ca9f98ece5c81bea1",
+    "tag": null,
+    "describe": "0.99.0-37-g2b26c90",
+    "sha256": "cfbafc2a72d64700ea9d4cad1f821211bf035e45b05534cb89dad7a1e65ee9d2",
+    "license": "GPL-3.0-or-later",
+    "license_file": "COPYING",
+    "build": {
+      "meson_minimum": "0.59.0",
+      "buildtype": "debugoptimized",
+      "build_app": true,
+      "build_daemon": true,
+      "firewalld_zone": true,
+      "systemd_resolved": false
+    }
+  },
+  "go2tv": {
+    "url": "https://github.com/alexballas/go2tv",
+    "commit": "d0fcfc5cf8a4f8c30806a7ec9cc695b794f030bc",
+    "tag": "v3.0.0",
+    "describe": "v3.0.0",
+    "sha256": "f532e7718cd40880931c89ebf5ad776145af1a954ecbceb897586c24281ea1b9",
+    "license": "MIT",
+    "license_file": "LICENSE",
+    "build": {
+      "go_minimum": "1.27.5",
+      "module": "go2tv.app/go2tv/v3",
+      "screencast": "v0.0.0-20261220125559-a6d8f21af3bf"
+    }
+  }
+}
