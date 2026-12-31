@@ -39,6 +39,10 @@
 #include "nd-file-info.h"
 #include "nd-file-stream.h"
 #include "nd-meta-sink.h"
+#include "nd-wfd-p2p-sink.h"
+#ifdef ND_TEST_P2P_TIMEOUT
+#include "nd-dummy-wfd-sink.h"
+#endif
 #include "nd-go-client.h"
 #include <json-glib/json-glib.h>
 #include <net/if.h>
@@ -118,6 +122,9 @@ struct _NdWindow
   GtkButton       *queue_edit;
   NdRoute         *file_route;
   GtkWidget       *route_controls;
+  GtkCheckButton  *ipv4_advanced;
+  AdwDialog       *ipv4_dialog;
+  NdSink          *ipv4_target;
   GtkDropDown     *network_choice;
   GtkButton       *refresh_routes;
   GtkSearchEntry  *device_search;
@@ -333,6 +340,22 @@ set_native_discovery (NdWindow *self, gboolean enabled)
     g_object_set (self->meta_provider, "discover", enabled, NULL);
 }
 
+static gboolean
+set_peer_ipv4 (NdSink *target, const gchar *cidr)
+{
+#ifdef ND_TEST_P2P_TIMEOUT
+  if (ND_IS_DUMMY_WFD_SINK (target))
+    {
+      if (cidr && !nd_wfd_p2p_ipv4_valid (cidr))
+        return FALSE;
+      g_object_set_data_full (G_OBJECT (target), "nd-test-ipv4", g_strdup (cidr), g_free);
+      return TRUE;
+    }
+#endif
+  return ND_IS_WFD_P2P_SINK (target) &&
+         nd_wfd_p2p_sink_set_ipv4 (ND_WFD_P2P_SINK (target), cidr);
+}
+
 static void
 stop_cast (NdWindow *self)
 {
@@ -363,6 +386,13 @@ stop_cast (NdWindow *self)
   gtk_label_set_text (self->stream_state_label, "");
   g_ptr_array_set_size (self->sink_property_bindings, 0);
   nd_cast_session_stop (self->cast);
+  if (self->ipv4_dialog)
+    adw_dialog_force_close (g_steal_pointer (&self->ipv4_dialog));
+  if (self->ipv4_target)
+    {
+      set_peer_ipv4 (self->ipv4_target, NULL);
+      g_clear_object (&self->ipv4_target);
+    }
   g_clear_object (&self->file_stream);
   g_clear_object (&self->stream_sink);
   release_capture (self);
@@ -674,7 +704,7 @@ file_failure (NdWindow *self, const gchar *message)
   adw_dialog_present (dialog, GTK_WIDGET (self));
 }
 
-static void start_native_file (NdWindow *self, NdSink *target);
+static void start_native_file (NdWindow *self, NdSink *target, const gchar *cidr);
 
 static gboolean
 finish_drain (gpointer data)
@@ -682,9 +712,13 @@ finish_drain (gpointer data)
   NdWindow *self = data;
   self->file_drain = 0;
   g_autoptr(GObject) target = self->stream_sink ? g_object_ref (G_OBJECT (self->stream_sink)) : NULL;
+  /* Only a natural queue advance on this exact peer inherits the choice. */
+  g_autofree gchar *cidr = NULL;
+  if (target && target == G_OBJECT (self->ipv4_target) && ND_IS_WFD_P2P_SINK (target))
+    cidr = g_strdup (nd_wfd_p2p_sink_get_ipv4 (ND_WFD_P2P_SINK (target)));
   stop_cast (self);
   if (target && !self->test_file && nd_media_queue_advance (self->queue))
-    start_native_file (self, ND_SINK (target));
+    start_native_file (self, ND_SINK (target), cidr);
   return G_SOURCE_REMOVE;
 }
 
@@ -1874,17 +1908,122 @@ refresh_networks (NdWindow *self)
 }
 
 static void
-start_native_file (NdWindow *self, NdSink *target)
+continue_native (NdWindow *self, NdSink *target, guint64 generation)
 {
-  guint64 generation = nd_cast_session_begin (self->cast, target, self->media);
+  NdSourceSpec *source = nd_cast_session_get_source (self->cast);
+  if (nd_source_spec_get_kind (source) == ND_SOURCE_FILE)
+    {
+      gtk_label_set_text (self->connect_state_label, _("Checking media…"));
+      gtk_stack_set_visible_child_name (self->step_stack, "connect");
+      nd_file_info_discover_async (nd_source_spec_get_file (source),
+                                   nd_cast_session_get_cancellable (self->cast),
+                                   media_discovered, cast_request_new (self, generation));
+      return;
+    }
+  begin_diagnostics (self, target);
+  if (self->test_pattern)
+    start_transport (self, generation);
+  else
+    request_portal (self, generation);
+}
+
+static void
+apply_ipv4 (NdWindow *self, guint64 generation, const gchar *cidr)
+{
+  if (!set_peer_ipv4 (self->ipv4_target, cidr))
+    {
+      stop_cast (self);
+      AdwDialog *error = adw_alert_dialog_new (_("Wi-Fi Direct IPv4"),
+        _("Could not apply the address. Select the receiver again or use Automatic."));
+      adw_alert_dialog_add_response (ADW_ALERT_DIALOG (error), "close", _("_Close"));
+      adw_dialog_present (error, GTK_WIDGET (self));
+      return;
+    }
+  continue_native (self, self->ipv4_target, generation);
+}
+
+static void
+ipv4_response (AdwAlertDialog *dialog, const gchar *response, CastRequest *request)
+{
+  g_autoptr(NdWindow) self = cast_request_window (request);
+  if (!self || self->ipv4_dialog != ADW_DIALOG (dialog))
+    return;
+  self->ipv4_dialog = NULL;
+  GtkEditable *entry = g_object_get_data (G_OBJECT (dialog), "address-entry");
+  g_autofree gchar *cidr = g_strdup (gtk_editable_get_text (entry));
+  gtk_editable_set_text (entry, "");
+  if (g_str_equal (response, "manual") && nd_wfd_p2p_ipv4_valid (cidr))
+    apply_ipv4 (self, request->generation, cidr);
+  else if (g_str_equal (response, "auto"))
+    apply_ipv4 (self, request->generation, NULL);
+  else
+    stop_cast (self);
+}
+
+static void
+validate_ipv4 (GtkEditable *entry, AdwAlertDialog *dialog)
+{
+  adw_alert_dialog_set_response_enabled (dialog, "manual",
+                                        nd_wfd_p2p_ipv4_valid (gtk_editable_get_text (entry)));
+}
+
+static void
+begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar *cidr)
+{
+  guint64 generation = nd_cast_session_begin (self->cast, target, source);
   if (!generation)
     return;
   clear_p2p_result (self);
-  gtk_label_set_text (self->connect_state_label, _("Checking media…"));
-  gtk_stack_set_visible_child_name (self->step_stack, "connect");
-  nd_file_info_discover_async (nd_source_spec_get_file (self->media),
-                               nd_cast_session_get_cancellable (self->cast),
-                               media_discovered, cast_request_new (self, generation));
+  gboolean p2p = ND_IS_WFD_P2P_SINK (target);
+#ifdef ND_TEST_P2P_TIMEOUT
+  p2p |= ND_IS_DUMMY_WFD_SINK (target);
+#endif
+  if (!p2p)
+    {
+      continue_native (self, target, generation);
+      return;
+    }
+
+  self->ipv4_target = g_object_ref (target);
+  if (cidr || !gtk_check_button_get_active (self->ipv4_advanced))
+    {
+      apply_ipv4 (self, generation, cidr);
+      return;
+    }
+  gtk_check_button_set_active (self->ipv4_advanced, FALSE);
+  self->ipv4_dialog = adw_alert_dialog_new (_("Wi-Fi Direct IPv4"),
+    _("Automatic is recommended. Only enter an unused private IPv4 address and prefix for this computer if you know the receiver’s subnet. This applies only to this session."));
+  AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->ipv4_dialog);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+  g_autofree gchar *name = NULL;
+  g_object_get (target, "display-name", &name, NULL);
+  GtkWidget *receiver = gtk_label_new (name);
+  gtk_label_set_ellipsize (GTK_LABEL (receiver), PANGO_ELLIPSIZE_END);
+  gtk_box_append (GTK_BOX (box), receiver);
+  GtkWidget *entry = gtk_entry_new ();
+  gtk_entry_set_max_length (GTK_ENTRY (entry), 128);
+  gtk_entry_set_placeholder_text (GTK_ENTRY (entry), _("Private IPv4 address/prefix"));
+  gtk_accessible_update_property (GTK_ACCESSIBLE (entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                  _("Private IPv4 address/prefix"), -1);
+  gtk_box_append (GTK_BOX (box), entry);
+  g_object_set_data (G_OBJECT (dialog), "address-entry", entry);
+  adw_alert_dialog_set_extra_child (dialog, box);
+  adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "auto", _("Automatic"),
+                                  "manual", _("Use fixed address"), NULL);
+  adw_alert_dialog_set_default_response (dialog, "auto");
+  adw_alert_dialog_set_close_response (dialog, "cancel");
+  adw_alert_dialog_set_response_enabled (dialog, "manual", FALSE);
+  g_signal_connect_object (entry, "changed", G_CALLBACK (validate_ipv4), dialog, 0);
+  g_signal_connect_data (dialog, "response", G_CALLBACK (ipv4_response),
+                         cast_request_new (self, generation), release_state_request, 0);
+  adw_dialog_set_focus (self->ipv4_dialog, entry);
+  adw_dialog_present (self->ipv4_dialog, GTK_WIDGET (self));
+}
+
+static void
+start_native_file (NdWindow *self, NdSink *target, const gchar *cidr)
+{
+  begin_native (self, target, self->media, cidr);
 }
 
 static void
@@ -1917,7 +2056,7 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
             file_failure (self, _("The test requires an absolute file path."));
           return;
         }
-      start_native_file (self, target);
+      start_native_file (self, target, NULL);
       return;
     }
   g_autoptr(NdSourceSpec) source = self->test_pattern ? nd_source_spec_new_pattern () :
@@ -1930,18 +2069,7 @@ find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox 
     target = nd_meta_sink_get_sink (ND_META_SINK (target));
   if (!target)
     return;
-  guint64 generation = nd_cast_session_begin (self->cast, target, source);
-  if (!generation)
-    return;
-  clear_p2p_result (self);
-  begin_diagnostics (self, target);
-  if (self->test_pattern)
-    {
-      start_transport (self, generation);
-      return;
-    }
-
-  request_portal (self, generation);
+  begin_native (self, target, source, NULL);
 }
 
 static void
@@ -2079,6 +2207,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, conversion_note);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, forget_pairing);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, route_controls);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, ipv4_advanced);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, device_search);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, network_choice);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, refresh_routes);
@@ -2178,6 +2307,9 @@ gnome_nd_window_init (NdWindow *self)
   g_signal_connect_object (self->find_sink_list_model, "items-changed",
                            G_CALLBACK (queue_routes), self, G_CONNECT_SWAPPED);
   gtk_widget_set_visible (self->route_controls, !self->test_pattern && !self->test_file);
+#ifndef ND_TEST_P2P_TIMEOUT
+  gtk_widget_set_visible (GTK_WIDGET (self->ipv4_advanced), !self->test_pattern && !self->test_file);
+#endif
   if (!self->test_pattern && !self->test_file)
     {
       g_signal_connect_object (self->device_search, "search-changed",

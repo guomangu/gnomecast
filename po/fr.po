@@ -771,3 +771,24 @@ msgstr "Le délai local de configuration IP a expiré. Vérifiez la connexion Wi
 
 msgid "Wi-Fi Direct connection timed out. Local pairing deadline reached. On Fire TV, keep display mirroring open and refresh the list."
 msgstr "Le délai local de découverte et d’appairage Wi-Fi Direct a expiré. Sur Fire TV, laissez la duplication d’affichage ouverte et actualisez la liste."
+
+msgid "Advanced Wi-Fi Direct IPv4"
+msgstr "IPv4 avancée pour Wi-Fi Direct"
+
+msgid "Choose a local address after selecting a Wi-Fi Direct receiver. Leave unchecked for automatic configuration."
+msgstr "Choisissez une adresse locale après avoir sélectionné un récepteur Wi-Fi Direct. Laissez la case décochée pour une configuration automatique."
+
+msgid "Wi-Fi Direct IPv4"
+msgstr "IPv4 Wi-Fi Direct"
+
+msgid "Automatic is recommended. Only enter an unused private IPv4 address and prefix for this computer if you know the receiver’s subnet. This applies only to this session."
+msgstr "Le mode automatique est recommandé. Si vous connaissez le sous-réseau du récepteur, vous pouvez saisir une adresse IPv4 privée libre et son préfixe pour cet ordinateur. Ce réglage vaut uniquement pour cette session."
+
+msgid "Private IPv4 address/prefix"
+msgstr "Adresse IPv4 privée/préfixe"
+
+msgid "Use fixed address"
+msgstr "Utiliser l’adresse fixe"
+
+msgid "Could not apply the address. Select the receiver again or use Automatic."
+msgstr "Impossible d’appliquer l’adresse. Sélectionnez à nouveau le récepteur ou choisissez le mode automatique."
