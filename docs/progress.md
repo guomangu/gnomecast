@@ -75,3 +75,9 @@ La variante fc45 au commit 20dd3ec (SHA-256 edebd473721ebbab83f7b8ec3f24850c7d4b
 ## Miracast fichier au commit 6a72dde
 
 13/13 tests Meson réussis sous Fedora 45, dont les essais du pont GStreamer avec annulation, pause de deux secondes, audio inactif, photo, audio seul et vidéo. Les parcours GTK de mire et de lecture avec faux moteur Go passent sous Xvfb. Le script scripts/check-file-rtsp.sh reçoit et décode les deux pistes du WebM de neuf secondes à trois reprises avec 20 ms de tampon local. À 150 ms une dernière trame AAC a été tronquée à la fermeture. Reprendre cette limite en testant le drainage des paquets avec des délais variables. Le trajet RTSP standard ne qualifie ni la négociation P2P/MICE ni la synchronisation sur téléviseur. Les commandes de piste et de recherche restent au lot 8.
+
+## Bureau via le moteur privé au commit 490599e
+
+Fedora 45, 14/14 tests Meson avec le moteur, 13/13 sans celui-ci. Six essais DLNA simulés, tests Go sous -race, HTTP TS et HLS en boucle locale et refus puis révocation du portail simulé sous Xvfb. Vérification du passage du socket sur FD 3. Encodage OpenH264 d'une mire synthétique sous Fedora 45 réussi. Il reste à vérifier les trames Wayland, le son système et la restitution physique.
+
+La préversion 5 répond positivement à discover mais ferme immédiatement les deux sockets sur le Wi-Fi testé. Des requêtes indépendantes vers les deux groupes multicast ont reçu EPERM. Un pair Fire annonce WFD via NetworkManager. Ne pas confondre les deux chemins de découverte. Aucun réglage du réseau modifié.
