@@ -25,7 +25,7 @@ failed (NdFileStream *stream, const gchar *message, gpointer data)
 }
 
 static void
-render (NdFileInfo *info, guint track, GFile *external, gint offset, guint8 *pixels)
+render (NdFileInfo *info, guint track, GFile *external, gint offset, guint8 *pixels, gboolean seek)
 {
   g_autoptr(NdFileStream) stream = nd_file_stream_new (info);
   g_autoptr(GstElement) pipeline = gst_pipeline_new (NULL);
@@ -45,16 +45,36 @@ render (NdFileInfo *info, guint track, GFile *external, gint offset, guint8 *pix
   g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   gint64 limit = g_get_monotonic_time () + 12 * G_TIME_SPAN_SECOND;
   guint frame = 0, index = 0;
-  while (index < G_N_ELEMENTS (frames))
+  /* Seek from the first cue to the gap at 2.2 s. At 30 fps, sample
+   * the gap at ~2.3 s and the second (Arabic) cue at ~3 s. */
+  const guint after_seek[] = { 3, 24 };
+  gboolean requested = FALSE, landed = FALSE;
+  while (index < (seek ? G_N_ELEMENTS (after_seek) : G_N_ELEMENTS (frames)))
     {
       g_assert_true (g_get_monotonic_time () < limit);
       g_main_context_iteration (NULL, FALSE);
       g_autoptr(GstSample) sample = gst_app_sink_try_pull_sample (GST_APP_SINK (sink), 5 * GST_MSECOND);
       if (!sample)
         continue;
-      if (frame++ != frames[index])
-        continue;
       GstBuffer *buffer = gst_sample_get_buffer (sample);
+      if (seek && !requested)
+        {
+          if (frame++ == 22)
+            {
+              g_assert_true (nd_file_stream_seek (stream, 2200));
+              requested = TRUE;
+            }
+          continue;
+        }
+      if (seek && !landed)
+        {
+          if (!GST_BUFFER_FLAG_IS_SET (buffer, GST_BUFFER_FLAG_DISCONT))
+            continue;
+          landed = TRUE;
+          frame = 0;
+        }
+      if (frame++ != (seek ? after_seek[index] : frames[index]))
+        continue;
       g_assert_cmpuint (gst_buffer_extract (buffer, 0, pixels + index * LUMA, LUMA), ==, LUMA);
       index++;
     }
@@ -63,7 +83,7 @@ render (NdFileInfo *info, guint track, GFile *external, gint offset, guint8 *pix
 }
 
 static void
-test_pixels (void)
+test_pixels (gconstpointer data)
 {
   const gchar *dir = g_getenv ("GND_MEDIA_FIXTURES");
   if (!dir)
@@ -80,7 +100,32 @@ test_pixels (void)
   g_assert_null (nd_file_info_subtitle_language (info, 2));
   g_autofree guint8 *original = g_malloc (LUMA * G_N_ELEMENTS (frames));
   g_autofree guint8 *rendered = g_malloc (LUMA * G_N_ELEMENTS (frames));
-  render (info, 0, NULL, 0, original);
+  if (GPOINTER_TO_INT (data))
+    {
+      render (info, 0, NULL, 0, original, TRUE);
+      render (info, 1, NULL, 0, rendered, TRUE);
+      for (guint i = 0; i < 2; i++)
+        {
+          guint upper = 0, lower = 0;
+          for (guint k = 0; k < LUMA; k++)
+            {
+              guint index = i * LUMA + k;
+              if (ABS (original[index] - rendered[index]) > 40)
+                {
+                  if (k < LUMA * 2 / 3)
+                    upper++;
+                  else
+                    lower++;
+                }
+            }
+          g_test_message ("After seek %s: %u upper, %u lower pixels changed",
+                          i ? "second cue" : "gap", upper, lower);
+          g_assert_cmpuint (upper, ==, 0);
+          g_assert_cmpint (lower > 50, ==, i == 1);
+        }
+      return;
+    }
+  render (info, 0, NULL, 0, original, FALSE);
   g_autofree gchar *tmp = g_dir_make_tmp ("gnd-subtitles-XXXXXX", NULL);
   g_assert_nonnull (tmp);
   const struct {
@@ -111,7 +156,7 @@ test_pixels (void)
       if (cases[i].text)
         g_assert_true (g_file_set_contents (g_file_peek_path (file), cases[i].text, -1, NULL));
       g_test_message ("%s offset %d", file ? cases[i].name : "MKV", cases[i].delay);
-      render (info, file ? 0 : 1, file, cases[i].delay, rendered);
+      render (info, file ? 0 : 1, file, cases[i].delay, rendered, FALSE);
       if (cases[i].text)
         g_assert_cmpint (g_unlink (g_file_peek_path (file)), ==, 0);
       for (guint j = 0; j < G_N_ELEMENTS (frames); j++)
@@ -132,6 +177,7 @@ main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
   g_test_init (&argc, &argv, NULL);
-  g_test_add_func ("/subtitle/pixels", test_pixels);
+  g_test_add_data_func ("/subtitle/pixels", NULL, test_pixels);
+  g_test_add_data_func ("/subtitle/seek", GINT_TO_POINTER (TRUE), test_pixels);
   return g_test_run ();
 }
