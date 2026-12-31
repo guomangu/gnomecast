@@ -140,6 +140,8 @@ gnome_nd_stream_deps += gnome_nd_common_deps
 
 # App sources and dependencies
 gnome_nd_app_sources = [
+  'nd-source-spec.c',
+  'nd-cast-session.c',
   'app/main.c',
   'app/nd-codec-install.c',
   'app/nd-sink-list-model.c',
