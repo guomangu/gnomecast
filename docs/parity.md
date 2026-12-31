@@ -26,8 +26,8 @@ Les huit parcours sont présents dans les sources. Aucun n’est qualifié sur t
 
 | Priorité et fonction | Entrée amont | Composant à réaliser ou adapter | Test attendu |
 |---|---|---|---|
-| P1 Sélection multiple, dossier, file | `internal/gui/media_selection.go`, `internal/gui/actions.go` | File GTK par session | Ajouter, retirer, réordonner et lire dans l’ordre |
-| P1 Pistes et conversion | `internal/gui/audio_tracks.go`, `internal/playback` | Sélection et FFmpeg | MKV bilingue, repli logiciel, FFmpeg absent |
+| P1 Sélection multiple, dossier, file | `internal/gui/media_selection.go`, `internal/gui/actions.go` | File GTK par session, vérifiée sous Xvfb | Ajouter, retirer, réordonner et lire dans l’ordre |
+| P1 Pistes et conversion | `internal/gui/audio_tracks.go`, `internal/playback` | Choix par entrée GTK, identifiant GStreamer ou remux FFmpeg, contrôle des deux fréquences synthétiques | Vérifier le changement de piste sur appareil réel et la conversion selon ses codecs |
 | P1 Sous-titres | `internal/gui/subtitles.go`, `internal/mkvsubs`, `castsubtitles` | Extraction et adaptation | MKV intégré et SRT/VTT/ASS/SSA externes |
 | P1 Photos | `internal/gui/image_autoskip.go` | Minuterie de diaporama | JPEG puis PNG, arrêt pendant transition |
 | P1 URL et radio | `httphandlers`, `internal/radiobrowser`, `internal/gui/radio_selection.go` | Relais HTTP(S), recherche et favoris | URL locale de test, station interrompue, retrouver un favori |
