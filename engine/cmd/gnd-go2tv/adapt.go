@@ -1,0 +1,172 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Probe only self-contained formats. Never follow network or playlist references.
+const localFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flac,mp3,wav,ogg,aac,asf,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,gif"
+
+type trackInfo struct {
+	Codec       string `json:"codec_name"`
+	Kind        string `json:"codec_type"`
+	Pixel       string `json:"pix_fmt"`
+	Profile     string `json:"profile"`
+	Level       int    `json:"level"`
+	Channels    int    `json:"channels"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	Disposition struct {
+		Art int `json:"attached_pic"`
+	} `json:"disposition"`
+}
+type mediaInfo struct {
+	Streams []trackInfo `json:"streams"`
+	Format  struct {
+		Name string `json:"format_name"`
+	} `json:"format"`
+}
+
+func inspectFile(ctx context.Context, file *os.File) (mediaInfo, error) {
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probe, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", localFormats,
+		"-show_entries", "stream=codec_type,codec_name,pix_fmt,profile,level,channels,width,height:stream_disposition=attached_pic:format=format_name",
+		"-of", "json", "/proc/self/fd/3")
+	cmd.ExtraFiles = []*os.File{file}
+	var result mediaInfo
+	rd, err := cmd.StdoutPipe()
+	if err != nil {
+		return result, err
+	}
+	if err = cmd.Start(); err != nil {
+		return result, err
+	}
+	data, err := io.ReadAll(io.LimitReader(rd, 256*1024+1))
+	rd.Close()
+	wait := cmd.Wait()
+	if err != nil || wait != nil || len(data) > 256*1024 || json.Unmarshal(data, &result) != nil {
+		return mediaInfo{}, errors.New("unsupported media")
+	}
+	return result, nil
+}
+
+// Direct MP4/MP3 when compatible. Otherwise preserve each compatible track
+// independently and use a finite, private seekable MP4 for the receiver.
+func conversion(info mediaInfo, ext string) (args []string, suffix string) {
+	var v, a trackInfo
+	for _, s := range info.Streams {
+		if s.Kind == "video" && s.Disposition.Art == 0 && v.Codec == "" {
+			v = s
+		}
+		if s.Kind == "audio" && a.Codec == "" {
+			a = s
+		}
+	}
+	still := strings.HasSuffix(info.Format.Name, "_pipe")
+	videoOK := v.Codec == "h264" && v.Pixel == "yuv420p" && v.Level <= 42 && v.Width <= 1920 && v.Height <= 1080
+	audioOK := a.Codec == "aac" && a.Channels <= 2
+	if v.Codec == "" && a.Codec == "" {
+		return nil, ""
+	}
+	if v.Codec == "" && a.Codec == "mp3" && ext == ".mp3" {
+		return nil, ""
+	}
+	if (ext == ".mp4" || ext == ".m4a" || ext == ".m4v") && (videoOK || v.Codec == "") && (audioOK || a.Codec == "") {
+		return nil, ""
+	}
+	suffix = ".mp4"
+	if v.Codec != "" {
+		args = append(args, "-map", "0:V:0")
+		if videoOK {
+			args = append(args, "-c:v", "copy")
+		} else {
+			filter := "scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"
+			if still {
+				filter += ",tpad=stop_mode=clone:stop_duration=30"
+			}
+			args = append(args, "-vf", filter, "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "21")
+		}
+	} else {
+		suffix = ".m4a"
+	}
+	if a.Codec != "" {
+		args = append(args, "-map", "0:a:0")
+		if audioOK {
+			args = append(args, "-c:a", "copy")
+		} else {
+			args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "160k")
+		}
+	}
+	return args, suffix
+}
+
+func prepareFile(ctx context.Context, r request) (string, func(), error) {
+	path := r.Source.Path
+	noop := func() {}
+	if r.Route.Protocol == "dlna" || r.Route.AudioOnly {
+		return path, noop, nil
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", noop, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return "", noop, errors.New("not a regular file")
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	info, err := inspectFile(ctx, f)
+	if err != nil {
+		// Missing ffprobe must not disable direct playback of common files.
+		if errors.Is(err, exec.ErrNotFound) && (ext == ".mp4" || ext == ".m4a" || ext == ".mp3") {
+			return path, noop, nil
+		}
+		return "", noop, err
+	}
+	args, suffix := conversion(info, ext)
+	if len(args) == 0 {
+		if len(info.Streams) == 0 {
+			return "", noop, errors.New("empty media")
+		}
+		return path, noop, nil
+	}
+	dir, err := os.MkdirTemp("", "gnd-media-")
+	if err != nil {
+		return "", noop, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	var space syscall.Statfs_t
+	if syscall.Statfs(dir, &space) != nil || space.Bavail*uint64(space.Bsize) < 256<<20 {
+		cleanup()
+		return "", noop, errors.New("insufficient temporary space")
+	}
+	limit := space.Bavail * uint64(space.Bsize) * 3 / 4
+	dest := filepath.Join(dir, "play"+suffix)
+	flags := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", localFormats, "-i", "/proc/self/fd/3", "-map_metadata", "-1", "-map_chapters", "-1"}
+	flags = append(flags, args...)
+	flags = append(flags, "-fs", strconv.FormatUint(limit, 10), "-movflags", "+faststart", dest)
+	cmd := exec.CommandContext(ctx, "ffmpeg", flags...)
+	cmd.ExtraFiles = []*os.File{f}
+	if cmd.Run() != nil {
+		cleanup()
+		return "", noop, errors.New("conversion failed")
+	}
+	out, err := os.Stat(dest)
+	if err != nil || out.Size() == 0 || uint64(out.Size())+8<<20 >= limit {
+		cleanup()
+		return "", noop, errors.New("conversion incomplete")
+	}
+	return dest, cleanup, nil
+}
