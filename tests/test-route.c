@@ -49,6 +49,32 @@ test_identity (void)
 }
 
 static void
+test_airplay1 (void)
+{
+  g_autoptr(NdRouteStore) store = nd_route_store_new ();
+  const char *legacy = FRAME ("changed", "airplay", "tv", "lo", "Salon",
+                              "false,\"airplay1\":true");
+  const char *live = FRAME ("changed", "airplay", "tv", "lo", "Salon",
+                            "false,\"airplay1\":true,\"airplay1_hls\":true");
+  const char *invalid = FRAME ("changed", "airplay", "tv", "lo", "Salon",
+                               "false,\"airplay1_hls\":1");
+  g_assert_true (nd_route_store_apply (store, ADD ("airplay", "tv", "lo")));
+  GPtrArray *routes = nd_route_store_list (store);
+  g_assert_true (nd_route_supports_desktop (g_ptr_array_index (routes, 0)));
+  g_assert_true (nd_route_store_apply (store, legacy));
+  g_assert_false (nd_route_supports_desktop (g_ptr_array_index (routes, 0)));
+  g_assert_true (nd_route_store_apply (store, live));
+  g_assert_false (nd_route_store_apply (store, live));
+  g_assert_false (nd_route_store_apply (store, invalid));
+  g_autoptr(NdRoute) selected = nd_route_copy (g_ptr_array_index (routes, 0));
+  g_assert_true (selected->airplay1);
+  g_assert_true (selected->airplay1_hls);
+  g_assert_true (nd_route_supports_desktop (selected));
+  selected->audio_only = TRUE;
+  g_assert_false (nd_route_supports_desktop (selected));
+}
+
+static void
 test_invalid (void)
 {
   g_autoptr(NdRouteStore) store = nd_route_store_new ();
@@ -172,6 +198,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   gst_init (&argc, &argv);
   g_test_add_func ("/route/wfd-port", test_wfd_port);
+  g_test_add_func ("/route/airplay1", test_airplay1);
   g_test_add_func ("/route/identity", test_identity);
   g_test_add_func ("/route/invalid", test_invalid);
   g_test_add_func ("/route/cast", test_cast);

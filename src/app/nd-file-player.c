@@ -135,6 +135,10 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
       json_object_set_string_member (route, "location", r->location);
       json_object_set_string_member (route, "name", r->name);
       json_object_set_boolean_member (route, "audio_only", r->audio_only);
+      if (r->airplay1)
+        json_object_set_boolean_member (route, "airplay1", TRUE);
+      if (r->airplay1_hls)
+        json_object_set_boolean_member (route, "airplay1_hls", TRUE);
       json_object_set_object_member (request, "route", route);
       if (self->desktop)
         {
@@ -196,6 +200,8 @@ static const gchar *
 error_message (NdFilePlayer *self, const gchar *code)
 {
 
+  if (g_str_equal (code, "AIRPLAY_AUTH_REQUIRED"))
+    return _("This AirPlay receiver requires authentication. Choose another receiver or protocol.");
   if (g_str_equal (code, "PAIRING_REJECTED") || g_str_equal (code, "INVALID_PIN"))
     return _("Pairing failed. Check the code on your receiver.");
   if (g_str_equal (code, "UNSUPPORTED_ROUTE") || g_str_equal (code, "UNSUPPORTED_MEDIA"))
@@ -356,7 +362,7 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
 void
 nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node)
 {
-  if (nd_file_player_busy (self) || !route || fd < 0 || node == 0 || node == G_MAXUINT32 || route->audio_only)
+  if (nd_file_player_busy (self) || !route || fd < 0 || node == 0 || node == G_MAXUINT32 || !nd_route_supports_desktop (route))
     {
       if (fd >= 0)
         close (fd);

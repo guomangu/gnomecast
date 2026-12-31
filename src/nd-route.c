@@ -30,6 +30,8 @@ nd_route_copy (const NdRoute *route)
   copy->name = g_strdup (route->name);
   copy->location = g_strdup (route->location);
   copy->audio_only = route->audio_only;
+  copy->airplay1 = route->airplay1;
+  copy->airplay1_hls = route->airplay1_hls;
   return copy;
 }
 
@@ -161,6 +163,16 @@ nd_route_store_apply (NdRouteStore *self, const gchar *json)
           (node && json_node_get_value_type (node) != G_TYPE_BOOLEAN))
         return FALSE;
       route->audio_only = node && json_node_get_boolean (node);
+      node = json_object_get_member (obj, "airplay1");
+      if (node && json_node_get_value_type (node) != G_TYPE_BOOLEAN)
+        return FALSE;
+      route->airplay1 = node && json_node_get_boolean (node);
+      node = json_object_get_member (obj, "airplay1_hls");
+      if (node && json_node_get_value_type (node) != G_TYPE_BOOLEAN)
+        return FALSE;
+      route->airplay1_hls = node && json_node_get_boolean (node);
+      if ((route->airplay1 || route->airplay1_hls) && !g_str_equal (route->protocol, "airplay"))
+        return FALSE;
     }
 
   for (guint i = 0; i < self->routes->len; i++)
@@ -174,7 +186,9 @@ nd_route_store_apply (NdRouteStore *self, const gchar *json)
         {
           if (g_str_equal (route->name, old->name) &&
               g_str_equal (route->location, old->location) &&
-              route->audio_only == old->audio_only)
+              route->audio_only == old->audio_only &&
+              route->airplay1 == old->airplay1 &&
+              route->airplay1_hls == old->airplay1_hls)
             return FALSE;
           g_ptr_array_index (self->routes, i) = g_steal_pointer (&route);
           nd_route_free (old);
@@ -278,4 +292,10 @@ nd_route_sink_listening_port (NdSink *sink)
   if (ND_IS_DUMMY_CC_SINK (sink))
     return nd_dummy_cc_sink_listening_port (ND_DUMMY_CC_SINK (sink));
   return 0;
+}
+
+gboolean
+nd_route_supports_desktop (const NdRoute *route)
+{
+  return !route->audio_only && (!route->airplay1 || route->airplay1_hls);
 }
