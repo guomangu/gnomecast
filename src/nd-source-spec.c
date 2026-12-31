@@ -8,6 +8,7 @@ struct _NdSourceSpec
   NdSourceKind kind;
   GFile *file;
   guint audio_track;
+  NdSubtitleChoice subtitle;
 };
 
 G_DEFINE_TYPE (NdSourceSpec, nd_source_spec, G_TYPE_OBJECT)
@@ -18,6 +19,7 @@ nd_source_spec_dispose (GObject *object)
   NdSourceSpec *self = ND_SOURCE_SPEC (object);
 
   g_clear_object (&self->file);
+  g_clear_object (&self->subtitle.external);
   G_OBJECT_CLASS (nd_source_spec_parent_class)->dispose (object);
 }
 
@@ -63,8 +65,21 @@ nd_source_spec_get_audio_track (NdSourceSpec *self)
 NdSourceSpec *
 nd_source_spec_new_file_audio (GFile *file, guint track)
 {
+  return nd_source_spec_new_file_full (file, track, NULL);
+}
+
+const NdSubtitleChoice *
+nd_source_spec_get_subtitle (NdSourceSpec *self)
+{
+  return &self->subtitle;
+}
+
+NdSourceSpec *
+nd_source_spec_new_file_full (GFile *file, guint track, const NdSubtitleChoice *choice)
+{
   NdSourceSpec *self;
   g_return_val_if_fail (track <= 64, NULL);
+  g_return_val_if_fail (!choice || nd_subtitle_choice_valid (choice), NULL);
 
   g_return_val_if_fail (G_IS_FILE (file), NULL);
 
@@ -72,6 +87,12 @@ nd_source_spec_new_file_audio (GFile *file, guint track)
   self->kind = ND_SOURCE_FILE;
   self->file = g_object_ref (file);
   self->audio_track = track;
+  if (choice)
+    {
+      self->subtitle = *choice;
+      if (choice->external)
+        g_object_ref (choice->external);
+    }
   return self;
 }
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "nd-media-queue.h"
-#include <string.h>
+#include "nd-subtitle-choice.h"
 
 #define MAX_ITEMS 1000
 
@@ -8,6 +8,7 @@ typedef struct
 {
   GFile *file;
   guint audio;
+  NdSubtitleChoice subtitle;
 } QueueItem;
 
 static void
@@ -15,6 +16,7 @@ queue_item_free (gpointer data)
 {
   QueueItem *item = data;
   g_object_unref (item->file);
+  g_clear_object (&item->subtitle.external);
   g_free (item);
 }
 
@@ -85,6 +87,51 @@ nd_media_queue_set_audio (NdMediaQueue *self, guint index, guint track)
   if (item->audio != track)
     {
       item->audio = track;
+      g_signal_emit (self, changed, 0);
+    }
+  return TRUE;
+}
+
+static const NdSubtitleChoice *
+subtitle_at (NdMediaQueue *self, guint index)
+{
+  static const NdSubtitleChoice empty = { 0 };
+  QueueItem *item = index < self->items->len ? g_ptr_array_index (self->items, index) : NULL;
+  return item ? &item->subtitle : &empty;
+}
+
+guint
+nd_media_queue_get_subtitle (NdMediaQueue *self, guint index)
+{
+  return subtitle_at (self, index)->track;
+}
+
+GFile *
+nd_media_queue_get_subtitle_file (NdMediaQueue *self, guint index)
+{
+  return subtitle_at (self, index)->external;
+}
+
+gint
+nd_media_queue_get_subtitle_offset (NdMediaQueue *self, guint index)
+{
+  return subtitle_at (self, index)->offset_ms;
+}
+
+gboolean
+nd_media_queue_set_subtitle (NdMediaQueue *self, guint index, guint track,
+                             GFile *external, gint offset_ms)
+{
+  NdSubtitleChoice choice = { track, external, offset_ms };
+  if (index >= self->items->len || !nd_subtitle_choice_valid (&choice))
+    return FALSE;
+  QueueItem *item = g_ptr_array_index (self->items, index);
+  if (item->subtitle.track != track || item->subtitle.external != external ||
+      item->subtitle.offset_ms != offset_ms)
+    {
+      g_set_object (&item->subtitle.external, external);
+      item->subtitle.track = track;
+      item->subtitle.offset_ms = offset_ms;
       g_signal_emit (self, changed, 0);
     }
   return TRUE;

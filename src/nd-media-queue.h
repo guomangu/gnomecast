@@ -17,6 +17,12 @@ GFile *nd_media_queue_get (NdMediaQueue *self, guint index);
 /* Audio belongs to the queue entry, not the file. 0 = automatic. */
 guint nd_media_queue_get_audio (NdMediaQueue *self, guint index);
 gboolean nd_media_queue_set_audio (NdMediaQueue *self, guint index, guint track);
+guint nd_media_queue_get_subtitle (NdMediaQueue *self, guint index);
+GFile *nd_media_queue_get_subtitle_file (NdMediaQueue *self, guint index);
+gint nd_media_queue_get_subtitle_offset (NdMediaQueue *self, guint index);
+/* Set a one-based track or local sidecar after consent. 0, NULL, 0 clears it. */
+gboolean nd_media_queue_set_subtitle (NdMediaQueue *self, guint index, guint track,
+                                      GFile *external, gint offset_ms);
 gboolean nd_media_queue_remove (NdMediaQueue *self, guint index);
 gboolean nd_media_queue_move (NdMediaQueue *self, guint from, guint to);
 gboolean nd_media_queue_advance (NdMediaQueue *self);

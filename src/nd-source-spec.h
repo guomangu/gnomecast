@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <gio/gio.h>
+#include "nd-subtitle-choice.h"
 
 G_BEGIN_DECLS
 
@@ -21,6 +21,8 @@ NdSourceSpec *nd_source_spec_new_pattern (void);
 NdSourceSpec *nd_source_spec_new_file (GFile *file);
 /* Zero selects the default audio track. Other values are one-based. */
 NdSourceSpec *nd_source_spec_new_file_audio (GFile *file, guint track);
+NdSourceSpec *nd_source_spec_new_file_full (GFile *file, guint audio, const NdSubtitleChoice *choice);
+const NdSubtitleChoice *nd_source_spec_get_subtitle (NdSourceSpec *self);
 guint nd_source_spec_get_audio_track (NdSourceSpec *self);
 NdSourceKind  nd_source_spec_get_kind (NdSourceSpec *self);
 

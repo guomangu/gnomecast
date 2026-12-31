@@ -531,7 +531,12 @@ static void
 file_error (NdFileStream *stream, const gchar *message, NdWindow *self)
 {
   if (stream == self->file_stream)
-    file_failure (self, _("The media stream could not be decoded or sent."));
+    {
+      const NdSubtitleChoice *choice = nd_source_spec_get_subtitle (nd_cast_session_get_source (self->cast));
+      file_failure (self, choice->track || choice->external ?
+                    _("Could not display these subtitles. Check the selected track, file and installed codecs.") :
+                    _("The media stream could not be decoded or sent."));
+    }
 }
 
 static void
@@ -682,6 +687,13 @@ media_discovered (GObject *object, GAsyncResult *result, gpointer data)
   if (!info || !(self->file_stream = nd_file_stream_new (info)))
     {
       file_failure (self, _("Cannot open this file. Check access permissions and installed decoders."));
+      return;
+    }
+  const NdSubtitleChoice *choice = nd_source_spec_get_subtitle (nd_cast_session_get_source (self->cast));
+  if ((choice->track || choice->external) &&
+      !nd_file_stream_set_subtitle (self->file_stream, choice->track, choice->external, choice->offset_ms))
+    {
+      file_failure (self, _("Could not display these subtitles. Check the selected track, file and installed codecs."));
       return;
     }
   if (nd_file_info_is_image (info))
@@ -1015,12 +1027,17 @@ queue_changed (NdWindow *self)
 {
   GFile *head = nd_media_queue_length (self->queue) ? nd_media_queue_get (self->queue, 0) : NULL;
   guint track = head ? nd_media_queue_get_audio (self->queue, 0) : 0;
-  if (self->media && nd_source_spec_get_file (self->media) == head &&
+  NdSubtitleChoice choice = { nd_media_queue_get_subtitle (self->queue, 0),
+                              nd_media_queue_get_subtitle_file (self->queue, 0),
+                              nd_media_queue_get_subtitle_offset (self->queue, 0) };
+  const NdSubtitleChoice *old = self->media ? nd_source_spec_get_subtitle (self->media) : NULL;
+  if (old && old->track == choice.track && old->external == choice.external &&
+      old->offset_ms == choice.offset_ms && nd_source_spec_get_file (self->media) == head &&
       nd_source_spec_get_audio_track (self->media) == track)
     return;
   g_clear_object (&self->media);
   if (head)
-    self->media = nd_source_spec_new_file_audio (head, track);
+    self->media = nd_source_spec_new_file_full (head, track, &choice);
   source_changed (self);
 }
 

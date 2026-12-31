@@ -17,7 +17,7 @@ struct _NdFilePlayer
   NdGoClient *client;
   NdRoute *route;
   gchar *path;
-  guint audio_track;
+  NdSourceSpec *media;
   gchar *uuid;
   gchar *pending;
   gint64 generation;
@@ -61,7 +61,7 @@ reset (NdFilePlayer *self)
   g_clear_pointer (&self->uuid, g_free);
   g_clear_pointer (&self->pending, g_free);
   g_clear_pointer (&self->path, g_free);
-  self->audio_track = 0;
+  g_clear_object (&self->media);
   self->pairing = self->stopping = self->forgetting = FALSE;
   self->sequence = 0;
   self->confirmed = FALSE;
@@ -169,8 +169,21 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
         {
           json_object_set_string_member (source, "kind", "file");
           json_object_set_string_member (source, "path", self->path);
-          if (self->audio_track)
-            json_object_set_int_member (source, "audio_track", self->audio_track);
+          guint audio = nd_source_spec_get_audio_track (self->media);
+          if (audio)
+            json_object_set_int_member (source, "audio_track", audio);
+          const NdSubtitleChoice *choice = nd_source_spec_get_subtitle (self->media);
+          if (choice->track || choice->external)
+            {
+              JsonObject *subtitle = json_object_new ();
+              if (choice->external)
+                json_object_set_string_member (subtitle, "path", g_file_peek_path (choice->external));
+              else
+                json_object_set_int_member (subtitle, "track", choice->track);
+              json_object_set_int_member (subtitle, "offset_ms", choice->offset_ms);
+              json_object_set_boolean_member (subtitle, "burn", TRUE);
+              json_object_set_object_member (source, "subtitle", subtitle);
+            }
         }
       json_object_set_object_member (request, "source", source);
     }
@@ -222,6 +235,8 @@ static const gchar *
 error_message (NdFilePlayer *self, const gchar *code)
 {
 
+  if (g_str_equal (code, "SUBTITLE_UNAVAILABLE"))
+    return _("Could not display these subtitles. Check the selected track, file and installed codecs.");
   if (g_str_equal (code, "AUDIO_TRACK_UNAVAILABLE"))
     return _("The selected audio track is unavailable. Choose another track or Automatic.");
   if (g_str_equal (code, "AIRPLAY_AUTH_REQUIRED"))
@@ -382,7 +397,7 @@ nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *r
 {
   if (nd_file_player_busy (self) || nd_source_spec_get_kind (source) != ND_SOURCE_FILE)
     return;
-  self->audio_track = nd_source_spec_get_audio_track (source);
+  self->media = g_object_ref (source);
   self->path = g_file_get_path (nd_source_spec_get_file (source));
   if (!self->path || !g_path_is_absolute (self->path) || !g_utf8_validate (self->path, -1, NULL))
     {
