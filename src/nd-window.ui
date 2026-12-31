@@ -60,7 +60,7 @@
                                                 <property name="spacing">6</property>
                                                 <child>
                                                   <object class="GtkLabel">
-                                                    <property name="label" translatable="yes">Available Video Sinks</property>
+                                                    <property name="label" translatable="yes">Available Devices</property>
                                                     <property name="xalign">0</property>
                                                     <attributes>
                                                       <attribute name="weight" value="bold"></attribute>
@@ -78,6 +78,47 @@
                                               <object class="GtkBox" id="route_controls">
                                                 <property name="orientation">vertical</property>
                                                 <property name="spacing">8</property>
+                                                <child>
+                                                  <object class="GtkBox">
+                                                    <property name="homogeneous">True</property>
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkToggleButton" id="desktop_source">
+                                                        <property name="label" translatable="yes">Desktop</property>
+                                                        <property name="active">True</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="choose_file">
+                                                        <property name="label" translatable="yes">Choose File…</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkLabel" id="media_name">
+                                                    <property name="xalign">0</property>
+                                                    <property name="wrap">True</property>
+                                                    <property name="wrap-mode">word-char</property>
+                                                    <property name="lines">2</property>
+                                                    <property name="ellipsize">end</property>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkLabel" id="conversion_note">
+                                                    <property name="xalign">0</property>
+                                                    <property name="wrap">True</property>
+                                                    <property name="label" translatable="yes">Cast and AirPlay may create a private converted copy, removed when playback stops.</property>
+                                                    <style><class name="dim-label"/></style>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkButton" id="forget_pairing">
+                                                    <property name="label" translatable="yes">Forget AirPlay Pairings</property>
+                                                    <property name="halign">start</property>
+                                                    <style><class name="flat"/></style>
+                                                  </object>
+                                                </child>
                                                 <child>
                                                   <object class="GtkSearchEntry" id="device_search">
                                                     <property name="placeholder-text" translatable="yes">Search devices</property>
@@ -177,7 +218,7 @@
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkLabel" id="connect_state_label"/>
+                                      <object class="GtkLabel" id="connect_state_label"><property name="wrap">True</property><property name="wrap-mode">word-char</property></object>
                                     </child>
                                   </object>
                                 </child>
@@ -245,7 +286,7 @@
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkLabel" id="stream_state_label"/>
+                                      <object class="GtkLabel" id="stream_state_label"><property name="wrap">True</property><property name="wrap-mode">word-char</property></object>
                                     </child>
                                   </object>
                                 </child>

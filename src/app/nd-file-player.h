@@ -1,0 +1,21 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+
+#include "nd-route.h"
+#include "nd-source-spec.h"
+
+G_BEGIN_DECLS
+
+#define ND_TYPE_FILE_PLAYER (nd_file_player_get_type ())
+G_DECLARE_FINAL_TYPE (NdFilePlayer, nd_file_player, ND, FILE_PLAYER, GObject)
+
+/* "state" (name, detail) reports connecting, pairing, playing, stopping,
+ * ended, error and forgotten. Detail is always suitable for plain text. */
+NdFilePlayer *nd_file_player_new (void);
+gboolean nd_file_player_busy (NdFilePlayer *self);
+void nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *route);
+void nd_file_player_pair (NdFilePlayer *self, const gchar *pin);
+void nd_file_player_stop (NdFilePlayer *self);
+void nd_file_player_forget (NdFilePlayer *self);
+
+G_END_DECLS
