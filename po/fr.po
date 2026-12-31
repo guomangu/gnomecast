@@ -544,3 +544,18 @@ msgstr "Le partage du bureau nécessite la prise en charge de HLS."
 
 msgid "This AirPlay receiver requires authentication. Choose another receiver or protocol."
 msgstr "Ce récepteur AirPlay exige une authentification. Choisissez un autre récepteur ou protocole."
+
+msgid "Choosing window framing"
+msgstr "Choix du cadrage de la fenêtre"
+
+msgid "Window framing"
+msgstr "Cadrage de la fenêtre"
+
+msgid "Show entire window"
+msgstr "Afficher en entier"
+
+msgid "Fill screen"
+msgstr "Remplir l’écran"
+
+msgid "Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nIf the video turns black when switching GNOME workspaces, focus the shared window and press Alt+Space, then choose Always on Visible Workspace."
+msgstr "Remplir l’écran recadre la fenêtre au centre en 16:9 et coupe les bords. Afficher en entier conserve toute la fenêtre, avec de possibles bandes noires.\n\nSi l’image devient noire en changeant de bureau GNOME, activez la fenêtre partagée, appuyez sur Alt+Espace puis choisissez « Toujours sur l’espace de travail visible »."
