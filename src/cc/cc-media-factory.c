@@ -438,7 +438,7 @@ cc_media_factory_set_pipeline_state (CcMediaFactory *self, GstState state)
 }
 
 /* TODO: get media caps after starting it for a bit and configure the pipeline */
-static gboolean
+static void
 cc_media_factory_gst_bus_message_cb (GstBus *bus, GstMessage *msg, CcMediaFactory *self)
 {
   switch (GST_MESSAGE_TYPE (msg))
@@ -459,18 +459,9 @@ cc_media_factory_gst_bus_message_cb (GstBus *bus, GstMessage *msg, CcMediaFactor
       }
 
     case GST_MESSAGE_EOS:
-      {
-        GstElement *multisocketsink;
-
-        g_debug ("CcMediaFactory: EOS, halting pipeline");
-        cc_media_factory_set_pipeline_state (self, GST_STATE_NULL);
-
-        multisocketsink = gst_bin_get_by_name (GST_BIN (self->pipeline), "cc-multisocketsink");
-        g_signal_emit_by_name (multisocketsink, "clear");
-        gst_object_unref (multisocketsink);
-
-        break;
-      }
+      cc_media_factory_clear_pipeline (self);
+      g_signal_emit (self, signals[SIGNAL_END_STREAM], 0, NULL);
+      break;
 
     case GST_MESSAGE_INFO:
     case GST_MESSAGE_WARNING:
@@ -482,9 +473,8 @@ cc_media_factory_gst_bus_message_cb (GstBus *bus, GstMessage *msg, CcMediaFactor
           {
             g_autoptr(GError) error = g_error_new_literal (CC_ERROR, CC_ERROR_GST_PIPELINE_FAULT,
                                                            "Cast media pipeline failed");
-            g_autoptr(GstElement) sink = gst_bin_get_by_name (GST_BIN (self->pipeline), "cc-multisocketsink");
-            if (sink)
-              g_signal_emit_by_name (sink, "clear");
+            cc_media_factory_clear_pipeline (self);
+            g_signal_emit_by_name (sink, "clear");
             gst_element_set_state (self->pipeline, GST_STATE_NULL);
             g_signal_emit_by_name (self, "end-stream", error);
           }
@@ -514,8 +504,6 @@ cc_media_factory_gst_bus_message_cb (GstBus *bus, GstMessage *msg, CcMediaFactor
     default:
       break;
     }
-
-  return TRUE;
 }
 
 gboolean
