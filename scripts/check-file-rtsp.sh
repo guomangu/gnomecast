@@ -50,8 +50,7 @@ dbus-run-session -- bash -ec '
   done
   listening || { echo "No RTSP listener" >&2; exit 1; }
   # The sender must end the session before the receiver watchdog fires.
-  timeout -k 2 -s INT 18 gst-launch-1.0 -e -q rtspsrc location=rtsp://127.0.0.1:7236/wfd1.0 \
-    protocols=udp latency=20 ! rtpmp2tdepay ! filesink location=/out/file.ts &
+  timeout -k 2 18 python3 tests/rtsp-file-receiver.py &
   reader=$!
   for i in {1..150}; do
     if ! listening; then break; fi
