@@ -34,8 +34,10 @@ for line in sys.stdin:
     elif req["op"] == "start":
         node = 73 if os.getenv("VIRTUAL") else 42
         audio = not os.getenv("MUTE_AUDIO")
+        economy = bool(os.getenv("TEST_ECONOMY"))
+        assert req["source"].get("economy") is economy
         assert req["source"].get("audio") is audio
-        assert desktop and req["source"] == dict(kind="desktop", node=node, audio=audio,
+        assert desktop and req["source"] == dict(kind="desktop", node=node, audio=audio, economy=economy,
                                                 window=os.getenv("WINDOW_MODE") in ("fit", "fill"),
                                                 fill=os.getenv("WINDOW_MODE") == "fill")
         assert req["route"]["protocol"] == protocol
