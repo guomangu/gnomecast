@@ -97,3 +97,5 @@ Le scénario GTK muted contrôle le choix sans son et la transmission du paramè
 Les modes `portrait` et `wide` vérifient le format entier du flux H.264 (hauteur plafonnée à 1080). Les variantes `portrait-fill` et `wide-fill` doivent supprimer les marges ajoutées à la mire centrale.
 
 Les modes `flash`, `flash-long`, `flash-screen`, `cast-flash` et `airplay1-flash` utilisent PyGObject et GStreamer pour produire des passages au noir. Comparer une fenêtre et un écran avec le même générateur. Les modes HLS contrôlent le dernier segment complet.
+
+Comparer `dlna-hd`, `cast-hd`, `airplay1-hd` et leurs variantes `-eco` via check-pipewire.sh avec le même moteur. Le générateur fournit une mire 1080p30 avec son. Le test Cast ajoute des marges pour vérifier le remplissage. La ligne ENCODER donne le temps processeur en équivalents cœurs sur environ cinq secondes et la mémoire résidente finale du seul processus FFmpeg. Utiliser des exécutions successives à charge comparable. La consommation électrique et le coût total du bureau ne sont pas mesurés.

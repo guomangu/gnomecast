@@ -98,6 +98,14 @@ def encoders():
     return active
 
 
+def encoder_sample():
+    # Only the private encoder, excluding the generator and test decoder.
+    pid, = encoders()
+    fields = Path(f"/proc/{pid}/stat").read_text().split()
+    return (pid, time.monotonic(), int(fields[13]) + int(fields[14]),
+            int(fields[23]) * os.sysconf("SC_PAGE_SIZE"))
+
+
 def flashes():
     import gi
     gi.require_version("Gst", "1.0")
@@ -149,7 +157,12 @@ def run():
     detail = "live" if audio else "video_only"
     fill = mode == "fill" or mode.endswith(("-fill", "-suspend", "-flash")) or not audio
     transport = mode.removesuffix("-fill").removesuffix("-silent").removesuffix("-suspend").removesuffix("-flash")
-    # The only moving area is the central 640x360 rectangle. All padding
+    hd = mode.endswith(("-hd", "-eco"))
+    eco = mode.endswith("-eco")
+    if hd:
+        transport = mode.split("-")[0]
+        fill = transport == "cast"
+    # The moving area is the central rectangle. All padding
     # must disappear from the decoded frame, including odd edge pixels.
     borders = {
         "portrait": ["top=-389", "bottom=-390", "right=-1"],
@@ -159,8 +172,12 @@ def run():
     dimensions = {"portrait": (608, 1080), "wide": (1280, 360)}
     size_px = (640, 360) if fill else dimensions.get(transport, (640, 360))
     padding = ["videobox", *edges, "!"] if fill or transport in borders else []
+    width, height = 640, 360
+    if hd:
+        width, height = 1920, 1080
+        size_px = (1280, 720) if eco else (width, height)
     command = ["gst-launch-1.0", "-q", "videotestsrc", "is-live=true", "pattern=ball", "background-color=0xff306080", "!",
-              "video/x-raw,format=BGRA,width=640,height=360,framerate=30/1", "!", *padding,
+              f"video/x-raw,format=BGRA,width={width},height={height},framerate=30/1", "!", *padding,
               "pipewiresink", "mode=provide",
               "stream-properties=props,node.name=GnomecastTest,node.always-process=true,media.class=Video/Source"]
     flash = mode.startswith("flash") or mode.endswith("-flash")
@@ -193,6 +210,10 @@ def run():
         desktop["window"] = True
     if fill:
         desktop["fill"] = True
+    if hd and transport != "dlna":
+        desktop["window"] = True
+    if eco:
+        desktop["economy"] = True
     send(op="start", id="2", **session, source=desktop,
          route=dict(protocol="airplay", device="02:00:00:00:00:01", interface="lo",
                     location=f"127.0.0.1:{device.server_port}", airplay1=True, airplay1_hls=True)
@@ -243,6 +264,12 @@ def run():
         return
     if hls:
         data = hls["read_hls"](source)
+        if hd:
+            sample = encoder_sample()
+            time.sleep(5)
+            current = hls["read_hls"](source)
+            assert data != current
+            data = current
         if flash:
             before = data
             Path("/tmp/flash").touch()
@@ -270,7 +297,15 @@ def run():
         reader.request("GET", source.path)
         reply = reader.getresponse()
         assert reply.status == 200
-        if flash:
+        if hd:
+            chunks = []
+            sample = encoder_sample()
+            while time.monotonic() - sample[1] < 5:
+                chunk = reply.read(188 * 20)
+                assert chunk
+                chunks.append(chunk)
+            data = b"".join(chunks)
+        elif flash:
             chunks = []
             start = time.monotonic()
             while time.monotonic() - start < 6:
@@ -294,6 +329,11 @@ def run():
             data = b"".join(chunks)
         else:
             data = reply.read(188 * 600)
+    if hd:
+        pid, now, ticks, rss = encoder_sample()
+        assert pid == sample[0]
+        cpu = (ticks - sample[2]) / os.sysconf("SC_CLK_TCK") / (now - sample[1])
+        print(f"ENCODER {mode} cpu_cores={cpu:.2f} rss_mib={rss / 2**20:.1f}")
     assert encoders()
     events = []
     for _ in range(8):
