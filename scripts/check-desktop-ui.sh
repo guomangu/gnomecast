@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+app=$(realpath "${1:?provide built GTK executable}")
+test -x "$app"
+podman run --rm -i --network none --security-opt label=disable \
+  -v "$app:/tmp/gnome-network-displays:ro" \
+  -v "$root/tests/fake-desktop-player.py:/usr/local/libexec/gnd-go2tv:ro" \
+  -v "$root/tests/fake-desktop-portal.c:/tmp/portal.c:ro" \
+  localhost/gnomecast-media:45 bash -es <<'CONTAINER'
+export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
+gcc -Wall -Werror -shared -fPIC /tmp/portal.c -o /tmp/portal.so $(pkg-config --cflags --libs libportal gtk4)
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+Xvfb :77 -screen 0 1024x768x24 -nolisten tcp &
+timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .1; done'
+for mode in deny accept; do
+  : > /tmp/actions; : > /tmp/coords
+  if [ "$mode" = deny ]; then export DENY=1; else unset DENY; fi
+  dbus-run-session -- bash -es <<'ACTIONS'
+set -eu
+LD_PRELOAD=/tmp/portal.so /tmp/gnome-network-displays &
+app=$!
+trap 'cat /tmp/actions; kill "$app" 2>/dev/null || true' EXIT
+window=$(timeout 12 xdotool search --sync --onlyvisible --pid "$app" --name "Network Displays" |head -1)
+xdotool windowsize "$window" 480 680 windowfocus "$window"
+sleep 1
+timeout 5 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
+read -r x y < /tmp/coords
+echo "$x $y"; xdotool mousemove 2 2 sleep .1 mousemove --window "$window" "$x" "$y" sleep .2 click 1
+sleep 2
+kill -0 "$app"
+if [ -n "${DENY:-}" ]; then
+  printf '%s\n' discover create deny | diff - /tmp/actions
+else
+  printf '%s\n' discover create accept open fd3 playing portal-closed eof | diff - /tmp/actions
+fi
+ACTIONS
+done
+CONTAINER
