@@ -1,11 +1,11 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2026-12-31T22:59:40+01:00_
+_Dernière mise à jour : 2026-12-31T23:08:50+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
-- [ ] **Lot 8 — Réaliser P1, réglages, diagnostics et accélération** (`IN_PROGRESS` — 2026-12-31T22:59:40+01:00)
-  - 8j intégré, RPM 10 fourni. Priorité fenêtres et bureau B1–B4, prochaine étape fiabilité du démarrage vidéo Miracast et des commandes de session. Puis suite P1.
+- [ ] **Lot 8 — Réaliser P1, réglages, diagnostics et accélération** (`IN_PROGRESS` — 2026-12-31T23:08:50+01:00)
+  - 8k reprise RTSP intégrée. 8l choix du son système pour fenêtres et bureaux B1–B4, puis profils.
 - [ ] **Lot 9 — Réaliser P2 puis P3 par fonctionnalités indépendantes, derrière options si nécessaire** (`PENDING` — 2026-12-31T20:59:44+01:00)
   - rapport de parité, isolation des sessions, arrêt indépendant, aucun serveur facultatif actif par défaut
 - [ ] **Lot 10 — Paquets, campagnes matérielles, documentation et contrôle des licences** (`PENDING` — 2026-12-31T22:59:40+01:00)
