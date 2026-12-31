@@ -42,6 +42,7 @@ typedef enum {
 typedef struct {
   NdFindAction pending;
   gboolean active;
+  gboolean failed;
 } NdFindState;
 
 /* NetworkManager takes over when activation begins. Never stop its Find
@@ -52,6 +53,7 @@ nd_find_update (NdFindState *find, NMDeviceState state, gboolean requested, gboo
   if (state != NM_DEVICE_STATE_DISCONNECTED)
     {
       find->active = FALSE;
+      find->failed = FALSE;
       return ND_FIND_IDLE;
     }
 
@@ -66,9 +68,41 @@ nd_find_update (NdFindState *find, NMDeviceState state, gboolean requested, gboo
   else if (!requested && find->active)
     {
       find->active = FALSE;
-      find->pending = ND_FIND_STOP;
+      if (!find->failed)
+        find->pending = ND_FIND_STOP;
+      find->failed = FALSE;
     }
   return find->pending;
+}
+
+static inline void
+nd_find_complete (NdFindState *find, gboolean success)
+{
+  /* Failed starts retain the retry timer but must not stop someone else's scan. */
+  find->failed = find->active && find->pending == ND_FIND_START && !success;
+  find->pending = ND_FIND_IDLE;
+}
+
+typedef enum {
+  ND_PEER_KEEP,
+  ND_PEER_ADD,
+  ND_PEER_REMOVE,
+} NdPeerAction;
+
+/* Freeze published identities while StopFind may temporarily evict a peer.
+ * A fresh snapshot on resume must compare NM objects, not names or MACs. */
+static inline NdPeerAction
+nd_peer_update (gboolean discover, gboolean published, gboolean present, GBytes *ies)
+{
+  if (!discover)
+    return ND_PEER_KEEP;
+
+  /* Accept both raw Device Information (six bytes on Fire TV) and the
+   * subelement representation from other supplicants. */
+  gboolean visible = present && ies && g_bytes_get_size (ies) > 0;
+  if (published == visible)
+    return ND_PEER_KEEP;
+  return visible ? ND_PEER_ADD : ND_PEER_REMOVE;
 }
 
 G_END_DECLS

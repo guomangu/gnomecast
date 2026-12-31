@@ -69,6 +69,11 @@ add_p2p_provider (NdNMDeviceRegistry *registry, NMDevice *device)
 
   g_autoptr(NdWFDP2PProvider) wfd_p2p_provider = nd_wfd_p2p_provider_new (registry->nm_client, device);
 
+  /* Populate the initial snapshot before the meta provider installs its
+   * signals and explicitly enumerates sinks, avoiding double publication. */
+  gboolean discover;
+  g_object_get (registry->meta_provider, "discover", &discover, NULL);
+  g_object_set (wfd_p2p_provider, "discover", discover, NULL);
   g_ptr_array_add (registry->providers, g_object_ref (wfd_p2p_provider));
   nd_meta_provider_add_provider (registry->meta_provider,
                                  ND_PROVIDER (wfd_p2p_provider));
@@ -305,6 +310,7 @@ device_added_cb (NdNMDeviceRegistry *registry, NMDevice *device, NMClient *clien
                state);
 
       /* Connect to state changes to add/remove provider based on availability */
+      g_signal_handlers_disconnect_by_func (device, p2p_device_state_changed_cb, registry);
       g_signal_connect_object (device,
                                "state-changed",
                                (GCallback) p2p_device_state_changed_cb,
