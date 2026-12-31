@@ -18,6 +18,7 @@
  */
 
 #include "cc/cc-http-server.h"
+#include <net/if.h>
 #include "gnome-network-displays-config.h"
 #include "nd-dummy-cc-sink.h"
 #include "nd-enum-types.h"
@@ -136,6 +137,7 @@ nd_dummy_cc_sink_finalize (GObject *object)
 
   nd_dummy_cc_sink_sink_stop_stream (ND_SINK (object));
 
+  g_clear_pointer (&self->uuid, g_free);
   g_clear_object (&self->missing_video_codec);
   g_clear_object (&self->missing_audio_codec);
   g_clear_pointer (&self->missing_firewall_zone, g_free);
@@ -204,7 +206,7 @@ stream_started_callback (gpointer userdata)
 static void
 end_stream_callback (gpointer userdata, GError *error)
 {
-  g_debug ("NdDummyCCSink: Error received: %s", error->message);
+  g_debug ("NdDummyCCSink: Media connection ended");
 
   nd_dummy_cc_sink_sink_stop_stream (ND_SINK (userdata));
 }
@@ -233,18 +235,15 @@ static gboolean
 start_server (NdDummyCCSink *self)
 {
   g_autoptr(GError) error = NULL;
-  guint port;
+  guint index = if_nametoindex ("lo");
 
   self->start_id = 0;
-  if (!cc_http_server_start_server (self->http_server, &error))
+  if (!index || !cc_http_server_start_server (self->http_server, "127.0.0.1", index, &error))
     {
-      g_warning ("Error starting http server: %s", error->message);
+      g_warning ("NdDummyCCSink: Failed to start loopback listener");
       self->state = ND_SINK_STATE_ERROR;
       g_object_notify (G_OBJECT (self), "state");
     }
-
-  g_object_get (self->http_server, "port", &port, NULL);
-  g_message ("NdDummyCCSink: You should now be able to connect to http://localhost:%d/", port);
 
   return G_SOURCE_REMOVE;
 }
@@ -254,12 +253,13 @@ nd_dummy_cc_sink_sink_start_stream (NdSink *sink)
 {
   NdDummyCCSink *self = ND_DUMMY_CC_SINK (sink);
   gboolean have_cc_codecs;
-  GStrv missing_video = NULL, missing_audio = NULL;
+  g_auto(GStrv) missing_video = NULL;
+  g_auto(GStrv) missing_audio = NULL;
 
   g_return_val_if_fail (self->state == ND_SINK_STATE_DISCONNECTED, NULL);
 
   g_assert (self->http_server == NULL);
-  self->http_server = cc_http_server_new ("dummy-sink");
+  self->http_server = cc_http_server_new ("127.0.0.1");
 
   have_cc_codecs = cc_http_server_lookup_encoders (self->http_server,
                                                    &missing_video,
@@ -306,7 +306,8 @@ nd_dummy_cc_sink_sink_start_stream (NdSink *sink)
   self->state = ND_SINK_STATE_WAIT_SOCKET;
   g_object_notify (G_OBJECT (self), "state");
 
-  self->start_id = g_idle_add (G_SOURCE_FUNC (start_server), self);
+  if (self->state == ND_SINK_STATE_WAIT_SOCKET)
+    self->start_id = g_idle_add (G_SOURCE_FUNC (start_server), self);
 
   return g_object_ref (sink);
 
@@ -327,6 +328,7 @@ nd_dummy_cc_sink_sink_stop_stream (NdSink *sink)
   if (self->http_server)
     {
       g_signal_handlers_disconnect_by_data (self->http_server, self);
+      cc_http_server_stop (self->http_server);
       g_clear_object (&self->http_server);
     }
 
@@ -352,7 +354,9 @@ nd_dummy_cc_sink_new (void)
 NdDummyCCSink *
 nd_dummy_cc_sink_from_uri (gchar *uri)
 {
-  GHashTable *params = nd_uri_helpers_parse_uri (uri);
+  g_autoptr(GHashTable) params = nd_uri_helpers_parse_uri (uri);
+  if (!params || !g_hash_table_contains (params, "protocol"))
+    return NULL;
 
   /* protocol */
   const gchar *protocol_in_uri_str = g_hash_table_lookup (params, "protocol");
