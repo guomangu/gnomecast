@@ -83,3 +83,5 @@ Pour la qualification multimédia de la matrice, monter le dossier synthétique 
 Le mode cast de check-pipewire.sh utilise Python protobuf et la commande openssl dans le bac à sable. Le certificat local éphémère reste dans le tmpfs.
 
 Pour qualifier la mire du binaire installé ou extrait du RPM, fournir le chemin absolu en second argument de check-rtsp.sh, après la révision. Le script attend le port RTSP en boucle locale. Il ne négocie pas le Wi-Fi Direct.
+
+Le second argument rpm de check-desktop-ui.sh cible le titre et le préfixe du binaire extrait de la préversion. Seule la doublure du moteur est montée dans le conteneur pour ce scénario.

@@ -4,9 +4,14 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app=$(realpath "${1:?provide built GTK executable}")
 test -x "$app"
+case ${2:-local} in
+  local) helper=/usr/local/libexec/gnd-go2tv; title="Network Displays" ;;
+  rpm) helper=/usr/libexec/gnomecast/gnd-go2tv; title="^Gnomecast$" ;;
+  *) exit 2 ;;
+esac
 podman run --rm -i --network none --security-opt label=disable \
-  -v "$app:/tmp/gnome-network-displays:ro" \
-  -v "$root/tests/fake-desktop-player.py:/usr/local/libexec/gnd-go2tv:ro" \
+  -e TEST_TITLE="$title" -v "$app:/tmp/gnome-network-displays:ro" \
+  -v "$root/tests/fake-desktop-player.py:$helper:ro" \
   -v "$root/tests/fake-desktop-portal.c:/tmp/portal.c:ro" \
   "${GNOMECAST_TEST_IMAGE:-localhost/gnomecast-media:45}" bash -es <<'CONTAINER'
 export XDG_RUNTIME_DIR=/tmp/gnd-run DISPLAY=:77 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
@@ -31,7 +36,7 @@ set -eu
 LD_PRELOAD=/tmp/portal.so /tmp/gnome-network-displays &
 app=$!
 trap 'cat /tmp/actions; kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
-window=$(timeout 25 xdotool search --sync --onlyvisible --all --pid "$app" --name "Network Displays" |head -1)
+window=$(timeout 25 xdotool search --sync --onlyvisible --all --pid "$app" --name "$TEST_TITLE" |head -1)
 xdotool windowsize "$window" 480 680 windowfocus "$window"
 sleep 1
 timeout 15 bash -c 'until [ -s /tmp/coords ]; do sleep .1; done'
