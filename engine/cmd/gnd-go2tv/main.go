@@ -1,4 +1,4 @@
-// Command gnd-go2tv exercises the Go2TV DLNA transport against a local fixture.
+// Command gnd-go2tv exercises the Go2TV DLNA transport and private JSONL session protocol.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"golang.org/x/net/netutil"
 	"io"
 	"mime"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,7 +34,13 @@ func main() {
 	if *ipc {
 		err = serveIPC(ctx, os.Stdin, os.Stdout)
 	} else {
-		err = run(ctx, *device, *file, nil)
+		r := request{Route: route{Protocol: "dlna", Location: *device, Interface: "lo"}}
+		r.Source.Path = *file
+		if dst, e := destination(r.Route); e != nil || !dst.Addr().IsLoopback() {
+			err = errRoute
+		} else {
+			err = run(ctx, r, nil, nil, nil)
+		}
 	}
 	cancel()
 	if err != nil {
@@ -41,17 +49,17 @@ func main() {
 	}
 }
 
-func controlURL(ctx context.Context, device string) (string, error) {
+func controlURL(ctx context.Context, device, peer, local string) (string, error) {
 	u, err := url.Parse(device)
-	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil {
-		return "", errors.New("expected http://127.0.0.1:PORT/description.xml")
+	if err != nil || u.Scheme != "http" || u.Hostname() != peer || u.User != nil {
+		return "", errRoute
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, device, nil)
 	if err != nil {
 		return "", errors.New("invalid description URL")
 	}
 	client := http.Client{
-		Transport:     &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 16384},
+		Transport:     &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(local)}}).DialContext, DisableKeepAlives: true, MaxResponseHeaderBytes: 16384},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := client.Do(req)
@@ -75,9 +83,18 @@ func controlURL(ctx context.Context, device string) (string, error) {
 	return endpoint.String(), nil
 }
 
-func mediaHandler(file *os.File, info os.FileInfo, path, mediaType string) http.HandlerFunc {
+// Refresh the deadline while a large transfer makes progress.
+type mediaWriter struct{ http.ResponseWriter }
+
+func (w mediaWriter) Write(data []byte) (int, error) {
+	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	return w.ResponseWriter.Write(data)
+}
+
+func mediaHandler(file *os.File, info os.FileInfo, path, mediaType, peer string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != path || r.URL.RawQuery != "" {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || host != peer || r.URL.EscapedPath() != path || r.URL.RawQuery != "" {
 			http.NotFound(w, r)
 			return
 		}
@@ -89,11 +106,27 @@ func mediaHandler(file *os.File, info os.FileInfo, path, mediaType string) http.
 		w.Header().Set("Content-Type", mediaType)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeContent(w, r, "", info.ModTime(), io.NewSectionReader(file, 0, info.Size()))
+		http.ServeContent(mediaWriter{w}, r, "", info.ModTime(), io.NewSectionReader(file, 0, info.Size()))
 	}
 }
 
-func run(ctx context.Context, device, filename string, playing chan<- struct{}) (result error) {
+func run(ctx context.Context, r request, playing chan<- struct{}, askPIN func(context.Context) (string, error), keys *pairCache) (result error) {
+
+	dst, err := destination(r.Route)
+	if err != nil {
+		return err
+	}
+	peer := dst.Addr().String()
+	local, err := sourceAddress(r.Route, dst)
+	if err != nil {
+		return err
+	}
+	filename, cleanup, err := prepareFile(ctx, r)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	r.Source.Path = filename
 	file, err := os.OpenFile(filename, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return errors.New("cannot open media")
@@ -105,40 +138,51 @@ func run(ctx context.Context, device, filename string, playing chan<- struct{}) 
 	}
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	control, err := controlURL(startup, device)
-	if err != nil {
-		return err
-	}
 	mediaType := mime.TypeByExtension(filepath.Ext(filename))
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
+	if r.Route.AudioOnly && !strings.HasPrefix(mediaType, "audio/") {
+		return errRoute
+	}
 	var token [24]byte
 	rand.Read(token[:])
 	path := "/" + hex.EncodeToString(token[:])
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", net.JoinHostPort(local, "0"))
 	if err != nil {
 		return errors.New("cannot bind media socket")
 	}
 	defer listener.Close()
 	server := http.Server{
-		Handler:     mediaHandler(file, info, path, mediaType),
+		Handler:     mediaHandler(file, info, path, mediaType, peer),
 		ReadTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
 	}
 	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
+	go func() { done <- server.Serve(netutil.LimitListener(listener, 16)) }()
+	defer server.Close()
+	mediaURL := "http://" + listener.Addr().String() + path
+	if r.Route.Protocol != "dlna" {
+		return playRemote(ctx, r, mediaURL, mediaType, playing, askPIN, keys)
+	}
+	control, err := controlURL(startup, r.Route.Location, peer, local)
+	if err != nil {
+		return err
+	}
 	tv := soapcalls.TVPayload{
-		ControlURL: control, PinnedIP: "127.0.0.1",
-		MediaURL:  "http://" + listener.Addr().String() + path,
+		ControlURL: control, PinnedIP: peer,
+		MediaURL:  mediaURL,
 		MediaType: mediaType, Seekable: true, LogOutput: io.Discard,
 	}
-	defer server.Close()
+	natural := false
 	if tv.SetAVTransportURIContext(startup) != nil {
 		return errors.New("SetAVTransportURI failed")
 	}
 	defer func() {
 		server.Close()
+		if natural {
+			return
+		}
 		stop, release := context.WithTimeout(context.Background(), 3*time.Second)
 		defer release()
 		if tv.PlayPauseStopSoapCallContext(stop, "Stop") != nil {
@@ -165,10 +209,38 @@ func run(ctx context.Context, device, filename string, playing chan<- struct{}) 
 			}
 		}
 	}
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-done:
-		return errors.New("media server stopped unexpectedly")
+	var poll <-chan time.Time
+	if playing != nil {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		poll = ticker.C
+	}
+	failures := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-done:
+			return errors.New("media server stopped unexpectedly")
+		case <-poll:
+			check, release := context.WithTimeout(ctx, 2*time.Second)
+			status, e := tv.GetTransportInfoContext(check)
+			release()
+			if ctx.Err() != nil {
+				return nil
+			}
+			if e != nil || len(status) == 0 {
+				failures++
+				if failures >= 3 {
+					return errors.New("receiver lost")
+				}
+				continue
+			}
+			failures = 0
+			if status[0] == "STOPPED" || status[0] == "NO_MEDIA_PRESENT" {
+				natural = true
+				return nil
+			}
+		}
 	}
 }
