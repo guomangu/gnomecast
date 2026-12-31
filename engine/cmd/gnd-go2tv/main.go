@@ -221,17 +221,26 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 		MediaURL:  mediaURL,
 		MediaType: mediaType, Seekable: r.Source.Kind != "desktop", LogOutput: io.Discard,
 	}
-	receiverStopped := false
+	receiverStopped, replaced := false, false
 	if tv.SetAVTransportURIContext(startup) != nil {
 		return errors.New("SetAVTransportURI failed")
 	}
 	defer func() {
 		closeHTTP()
-		if receiverStopped {
+		if receiverStopped || replaced {
 			return
 		}
 		stop, release := context.WithTimeout(context.Background(), 3*time.Second)
 		defer release()
+		if r.Source.Kind == "file" {
+			// Bound the ownership check so a slow receiver cannot starve Stop.
+			check, end := context.WithTimeout(stop, 500*time.Millisecond)
+			position, err := tv.GetPositionInfoContext(check)
+			end()
+			if err == nil && position.TrackURI != "" && position.TrackURI != mediaURL {
+				return
+			}
+		}
 		if tv.PlayPauseStopSoapCallContext(stop, "Stop") != nil {
 			result = errors.Join(result, errors.New("Stop failed"))
 		}
@@ -262,13 +271,32 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 		defer ticker.Stop()
 		poll = ticker.C
 	}
+	var controls <-chan fileCommand
+	if playing != nil && r.Source.Kind == "file" {
+		controls = fileControls(ctx)
+	}
 	failures := 0
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-done:
 			return errors.New("media server stopped unexpectedly")
+		case cmd, open := <-controls:
+			if !open {
+				controls = nil
+				continue
+			}
+			if ctx.Err() != nil || replaced {
+				cmd.Finish(false)
+				continue
+			}
+			ok, changed := controlDLNA(ctx, &tv, mediaURL, cmd.Pause)
+			replaced = changed
+			cmd.Finish(ok && ctx.Err() == nil)
 		case <-poll:
 			check, release := context.WithTimeout(ctx, 2*time.Second)
 			status, e := tv.GetTransportInfoContext(check)
@@ -290,7 +318,7 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 					return nil
 				}
 				// STOPPED alone cannot distinguish a remote stop from natural EOS.
-				if status[0] == "NO_MEDIA_PRESENT" {
+				if replaced || status[0] == "NO_MEDIA_PRESENT" {
 					return errUnconfirmedEnd
 				}
 				final, release := context.WithTimeout(ctx, 2*time.Second)
@@ -303,4 +331,54 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 			}
 		}
 	}
+}
+
+type dlnaTransport interface {
+	GetTransportInfoContext(context.Context) ([]string, error)
+	GetPositionInfoContext(context.Context) (soapcalls.PositionInfo, error)
+	PlayPauseStopSoapCallContext(context.Context, string) error
+}
+
+// controlDLNA never sends Play to a stopped track. A different URI means that
+// another controller owns this renderer, including its eventual Stop command.
+func controlDLNA(parent context.Context, tv dlnaTransport, mediaURL string, pause bool) (confirmed, replaced bool) {
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	defer cancel()
+	action, from, target := "Play", "PAUSED_PLAYBACK", "PLAYING"
+	if pause {
+		action, from, target = "Pause", target, from
+	}
+	sent := false
+	for ctx.Err() == nil {
+		state, err := tv.GetTransportInfoContext(ctx)
+		if err != nil || len(state) == 0 || ctx.Err() != nil {
+			return false, false
+		}
+		position, err := tv.GetPositionInfoContext(ctx)
+		if err != nil || position.TrackURI == "" || ctx.Err() != nil {
+			return false, false
+		}
+		if position.TrackURI != mediaURL {
+			return false, true
+		}
+		if state[0] == target {
+			return true, false
+		}
+		if !sent {
+			if state[0] != from || tv.PlayPauseStopSoapCallContext(ctx, action) != nil {
+				return false, false
+			}
+			sent = true
+			continue
+		}
+		if state[0] != from && state[0] != "TRANSITIONING" {
+			return false, false
+		}
+		select {
+		case <-ctx.Done():
+			return false, false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return false, false
 }
