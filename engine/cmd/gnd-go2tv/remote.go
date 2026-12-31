@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go2tv.app/go2tv/v3/airplay"
@@ -37,6 +38,68 @@ func (p *pairCache) clear() { p.mu.Lock(); defer p.mu.Unlock(); clear(p.records)
 type remoteStatus func(context.Context) (string, string, error)
 
 func monitorRemote(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration) error {
+	return monitorRemoteControlled(ctx, playing, status, interval, nil)
+}
+
+var errReplaced = errors.New("remote session replaced")
+var errNoControl = errors.New("remote control unavailable")
+
+type remoteControl func(context.Context, bool) error
+
+// Poll immediately before a command so a replacement detected between
+// regular polls cannot receive it. Never infer success from the write alone.
+func confirmRemote(ctx context.Context, pause bool, status remoteStatus, control remoteControl, interval time.Duration) (bool, error) {
+	p, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	target := "PLAYING"
+	if pause {
+		target = "PAUSED"
+	}
+	for first := true; ; first = false {
+		if p.Err() != nil {
+			return false, nil
+		}
+		state, reason, err := status(p)
+		if errors.Is(err, errReplaced) || errors.Is(err, errUnconfirmedEnd) {
+			return false, err
+		}
+		if err != nil || p.Err() != nil {
+			return false, nil
+		}
+		if state == "IDLE" {
+			if reason == "FINISHED" {
+				return false, io.EOF
+			}
+			return false, errors.New("receiver stopped during command")
+		}
+		if state == target {
+			return true, nil
+		}
+		if first {
+			if state != "PLAYING" && state != "PAUSED" {
+				return false, nil
+			}
+			if err := control(p, pause); err != nil {
+				if errors.Is(err, errReplaced) {
+					return false, err
+				}
+				return false, nil
+			}
+			continue
+		}
+		select {
+		case <-p.Done():
+			return false, nil
+		case <-time.After(min(interval, 200*time.Millisecond)):
+		}
+	}
+}
+
+func monitorRemoteControlled(ctx context.Context, playing chan<- struct{}, status remoteStatus, interval time.Duration, control remoteControl) error {
+	commands := fileControls(ctx)
+	if control == nil {
+		commands = nil
+	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	start, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -78,6 +141,23 @@ func monitorRemote(ctx context.Context, playing chan<- struct{}, status remoteSt
 			return ctx.Err()
 		case <-timeout:
 			return start.Err()
+		case cmd, ok := <-commands:
+			if !ok {
+				commands = nil
+				continue
+			}
+			if ctx.Err() != nil || playing != nil || control == nil {
+				cmd.Finish(false)
+				continue
+			}
+			confirmed, terminal := confirmRemote(ctx, cmd.Pause, status, control, interval)
+			cmd.Finish(confirmed && ctx.Err() == nil)
+			if errors.Is(terminal, io.EOF) {
+				return nil
+			}
+			if terminal != nil {
+				return terminal
+			}
 		case <-tick.C:
 		}
 	}
@@ -146,22 +226,84 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{SubtitleURL: r.SubtitleURL, MediaURL: mediaURL, ContentType: mime, Live: r.Source.Kind == "desktop"}); err != nil {
 			return err
 		}
-		shutdown := sync.OnceFunc(func() { c.StopAndClose(time.Second) })
+		var session int
+		var replaced atomic.Bool
+		shutdown := sync.OnceFunc(func() {
+			if !replaced.Load() {
+				c.StopAndClose(time.Second)
+			}
+		})
 		stop := context.AfterFunc(ctx, shutdown)
 		defer stop()
-		err = monitorRemote(ctx, playing, func(p context.Context) (string, string, error) {
-			abort := context.AfterFunc(p, func() {
-				if ctx.Err() == nil {
-					c.ForceClose()
+		// One in-flight read at most. A timed-out control may leave a status
+		// read pending, but does not tear down an otherwise healthy Cast session.
+		type castRead struct {
+			status *castprotocol.CastStatus
+			err    error
+		}
+		var pending chan castRead
+		err = monitorRemoteControlled(ctx, playing, func(p context.Context) (string, string, error) {
+			if pending == nil {
+				pending = make(chan castRead, 1)
+				go func(out chan<- castRead) {
+					s, e := c.GetStatus()
+					out <- castRead{s, e}
+				}(pending)
+			}
+			var s *castprotocol.CastStatus
+			select {
+			case <-p.Done():
+				return "", "", p.Err()
+			case read := <-pending:
+				pending = nil
+				if read.err != nil {
+					return "", "", read.err
 				}
-			})
-			defer abort()
-			s, e := c.GetStatus()
-			if e != nil {
-				return "", "", e
+				s = read.status
+			}
+			if s == nil {
+				return "", "", errNoControl
+			}
+			if s.MediaSessionID > 0 {
+				if session != 0 && session != s.MediaSessionID {
+					replaced.Store(true)
+					return "", "", errReplaced
+				}
+				session = s.MediaSessionID
+			} else if session != 0 && s.PlayerState != "IDLE" {
+				replaced.Store(true)
+				return "", "", errReplaced
 			}
 			return s.PlayerState, s.IdleReason, nil
-		}, a.interval)
+		}, a.interval, func(p context.Context, pause bool) error {
+			actions, ok := c.(interface {
+				Pause() error
+				Play() error
+			})
+			if r.Source.Kind != "file" || !ok || session == 0 || p.Err() != nil {
+				return errNoControl
+			}
+			// Cast's synchronous API has no context. Cancellation still closes the
+			// transport via the parent shutdown hook.
+			result := make(chan error, 1)
+			go func() {
+				if p.Err() != nil {
+					result <- p.Err()
+					return
+				}
+				if pause {
+					result <- actions.Pause()
+				} else {
+					result <- actions.Play()
+				}
+			}()
+			select {
+			case err := <-result:
+				return err
+			case <-p.Done():
+				return p.Err()
+			}
+		})
 		if err != nil {
 			shutdown()
 		}
@@ -198,10 +340,34 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 		if err = c.Load(setup, req); err != nil {
 			return err
 		}
-		err = monitorRemote(ctx, playing, func(p context.Context) (string, string, error) {
+		var item uint64
+		replaced := false
+		err = monitorRemoteControlled(ctx, playing, func(p context.Context) (string, string, error) {
 			s, e := c.GetStatus(p)
+			if e == nil {
+				if item != 0 && item != s.ItemID && (s.ItemID != 0 || s.PlayerState != "IDLE") {
+					replaced = true
+					return "", "", errReplaced
+				}
+				item = s.ItemID
+			}
 			return s.PlayerState, s.IdleReason, e
-		}, a.interval)
+		}, a.interval, func(p context.Context, pause bool) error {
+			actions, ok := c.(interface {
+				Pause(context.Context) error
+				Play(context.Context) error
+			})
+			if !ok || r.Source.Kind != "file" || item == 0 || req.Image || p.Err() != nil {
+				return errNoControl
+			}
+			if pause {
+				return actions.Pause(p)
+			}
+			return actions.Play(p)
+		})
+		if replaced {
+			return errReplaced
+		}
 		if err == nil {
 			return c.Finish()
 		}

@@ -23,10 +23,10 @@ import (
 var errLegacyControl = errors.New("AirPlay video control failed")
 
 type legacyVideo struct {
-	client         *http.Client
-	endpoint, id   string
-	scrub, started bool
-	previous       float64
+	client                    *http.Client
+	endpoint, id              string
+	scrub, started, rateKnown bool
+	previous                  float64
 }
 
 func (v *legacyVideo) call(ctx context.Context, method, path, body string) ([]byte, int, error) {
@@ -47,6 +47,9 @@ func (v *legacyVideo) call(ctx context.Context, method, path, body string) ([]by
 		return nil, 0, errLegacyControl
 	}
 	defer res.Body.Close()
+	if id := res.Header.Get("X-Apple-Session-ID"); id != "" && !strings.EqualFold(id, v.id) {
+		return nil, res.StatusCode, errReplaced
+	}
 	switch res.StatusCode {
 	case 401, 403, 407, 470:
 		return nil, res.StatusCode, errPair
@@ -130,6 +133,7 @@ func (v *legacyVideo) status(ctx context.Context) (string, string, error) {
 	}
 	pos, hasPos := fields["position"]
 	rate, hasRate := fields["rate"]
+	v.rateKnown = hasRate && !v.scrub
 	advancing := hasPos && v.previous >= 0 && pos > v.previous
 	if hasPos {
 		v.previous = pos
@@ -143,6 +147,9 @@ func (v *legacyVideo) status(ctx context.Context) (string, string, error) {
 	if rate > 0 || (!hasRate && advancing) {
 		v.started = true
 		return "PLAYING", "", nil
+	}
+	if v.started && v.rateKnown && rate == 0 {
+		return "PAUSED", "", nil
 	}
 	return "BUFFERING", "", nil
 }
@@ -192,7 +199,7 @@ func playAirPlay1Accepted(ctx context.Context, r request, mediaURL string, playi
 	}
 	polling := false
 	defer func() {
-		if polling && errors.Is(result, errPair) {
+		if errors.Is(result, errReplaced) || polling && errors.Is(result, errPair) {
 			return
 		}
 		stop, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -214,5 +221,20 @@ func playAirPlay1Accepted(ctx context.Context, r request, mediaURL string, playi
 	if interval <= 0 {
 		interval = time.Second
 	}
-	return monitorRemote(ctx, playing, v.status, interval)
+	if r.Source.Kind != "file" {
+		return monitorRemote(ctx, playing, v.status, interval)
+	}
+	return monitorRemoteControlled(ctx, playing, v.status, interval, v.setPaused)
+}
+
+func (v *legacyVideo) setPaused(ctx context.Context, pause bool) error {
+	if !v.started || !v.rateKnown || ctx.Err() != nil {
+		return errNoControl
+	}
+	rate := "1.000000"
+	if pause {
+		rate = "0.000000"
+	}
+	_, _, err := v.call(ctx, http.MethodPost, "/rate?value="+rate, "")
+	return err
 }

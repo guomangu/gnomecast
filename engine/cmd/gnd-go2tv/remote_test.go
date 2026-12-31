@@ -69,3 +69,67 @@ func TestPairCacheScope(t *testing.T) {
 		t.Fatal("retained record")
 	}
 }
+
+func TestRemoteFileCommands(t *testing.T) {
+	base, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	ctx, commands := withFileControls(base)
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	state := "PLAYING"
+	attempts := 0
+	go func() {
+		done <- monitorRemoteControlled(ctx, started, func(context.Context) (string, string, error) {
+			return state, "", nil
+		}, time.Millisecond, func(p context.Context, pause bool) error {
+			if deadline, ok := p.Deadline(); !ok || time.Until(deadline) > 4*time.Second {
+				return errors.New("missing control deadline")
+			}
+			attempts++
+			if attempts == 1 {
+				return errNoControl
+			}
+			if pause {
+				state = "PAUSED"
+			} else {
+				state = "PLAYING"
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("not started")
+	}
+	for i, want := range []bool{false, true, true} {
+		cmd := fileCommand{Pause: i < 2, result: make(chan bool, 1)}
+		select {
+		case commands <- cmd:
+		case <-ctx.Done():
+			t.Fatal("no control receiver")
+		}
+		select {
+		case ok := <-cmd.result:
+			if ok != want {
+				t.Fatal("wrong confirmation", i, ok)
+			}
+		case <-ctx.Done():
+			t.Fatal("no confirmation")
+		}
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) || attempts != 3 || state != "PLAYING" {
+		t.Fatal(err, attempts, state)
+	}
+}
+
+func TestRemotePauseNeedsProof(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	calls := 0
+	ok, err := confirmRemote(ctx, true, func(context.Context) (string, string, error) { return "PLAYING", "", nil }, func(context.Context, bool) error { calls++; return nil }, time.Millisecond)
+	if ok || err != nil || calls != 1 {
+		t.Fatal(ok, err, calls)
+	}
+}

@@ -157,3 +157,43 @@ func TestAirPlay1RejectBeforeAcceptance(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyRateControl(t *testing.T) {
+	var paused atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Apple-Session-ID") != "unit" {
+			t.Error("missing session")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST /rate":
+			switch r.URL.Query().Get("value") {
+			case "0.000000":
+				paused.Store(true)
+			case "1.000000":
+				paused.Store(false)
+			default:
+				t.Error("unexpected rate")
+			}
+		case "GET /playback-info":
+			rate := 1
+			if paused.Load() {
+				rate = 0
+			}
+			fmt.Fprintf(w, "<plist><dict><key>rate</key><real>%d</real></dict></plist>", rate)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer srv.Close()
+	v := legacyVideo{client: srv.Client(), endpoint: srv.URL, id: "unit"}
+	for _, pause := range []bool{true, false} {
+		ok, err := confirmRemote(t.Context(), pause, v.status, v.setPaused, time.Millisecond)
+		if err != nil || !ok || paused.Load() != pause {
+			t.Fatal(ok, err)
+		}
+	}
+	v.rateKnown = false
+	if v.setPaused(t.Context(), true) == nil {
+		t.Fatal("accepted control without rate")
+	}
+}
