@@ -219,3 +219,7 @@ Le premier prototype 720p avec deux filtres de mise à l’échelle utilisait 2,
 Sur le poste, vainfo 2.23.0 extrait du RPM Fedora signé, pilote Intel iHD 26.1.5. Les encodeurs vah264enc, x264enc et openh264enc ont chacun fourni 60 images 720p décodées par profil High et Constrained Baseline. Les six encodeurs du script check-encoders.py ont fourni 60 images 1080p et 15 images UHD chacun. Ces mires ne valident pas la diffusion 4K en direct.
 
 Avec la préversion 12, un Fire Stick reste sans réaction lors de la duplication et NetworkManager quitte la configuration après 45 s avant IPv4. La négociation vidéo simulée ne couvre pas cette phase radio.
+
+## Diagnostic Wi-Fi Direct
+
+À d2617af, sept tests Meson ciblés et quatre scénarios GTK sous Xvfb passent par version Fedora 44 et 45. Expiration, perte du lien, erreur et annulation donnent un compte rendu sélectionnable, conservé au retour à la liste puis effacé lors du nouvel essai. Le récepteur de test ne démarre pas le serveur vidéo, d’où un avertissement sur la liste des codecs. Le test ne démontre pas une connexion radio. La vérification du pair et la connexion passent uniquement par NetworkManager.
