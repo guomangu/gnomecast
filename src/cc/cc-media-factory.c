@@ -1,3 +1,4 @@
+#include "../nd-crop-query.h"
 #include "gnome-network-displays-config.h"
 #include "cc-media-factory.h"
 
@@ -102,6 +103,7 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
     return NULL;
 
   GstElement *input = source;
+  gboolean cropped = FALSE;
   gboolean fill = g_object_get_data (G_OBJECT (source), "nd-fill") != NULL;
   if (fill)
     {
@@ -109,9 +111,13 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
       if (crop)
         {
           g_object_set (crop, "aspect-ratio", 16, 9, NULL);
+          g_autoptr(GstPad) sink = gst_element_get_static_pad (crop, "sink");
+          gst_pad_add_probe (sink, GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM,
+                             nd_crop_query_resize, NULL, NULL);
           if (!gst_element_link (input, crop))
             return NULL;
           input = crop;
+          cropped = TRUE;
         }
       else
         g_message ("Missing aspectratiocrop; preserving the complete frame");
@@ -120,6 +126,9 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
   scale = make_in_bin (bin, "videoscale", "cc-scale");
   if (!scale)
     return NULL;
+  /* Integer crop rounding on odd dimensions must not reintroduce bars.
+   * Keep letterboxing when the optional crop plugin is missing. */
+  g_object_set (scale, "add-borders", !cropped, NULL);
 
   /* TODO: this is the initial config, change it once the info is
    * available from the source in gst bus events
@@ -129,8 +138,9 @@ cc_media_factory_create_video_element (CcMediaFactory *self)
                               "width", G_TYPE_INT, 1920,
                               "height", G_TYPE_INT, 1080,
                               NULL);
-  if (fill)
-    gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
+  /* Fix square pixels so videoscale letterboxes instead of signalling
+   * a non-square display ratio that the receiver may ignore. */
+  gst_caps_set_simple (caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
   sinkfilter = make_in_bin (bin, "capsfilter", "cc-sinkfilter");
   if (!sinkfilter)
     return NULL;
