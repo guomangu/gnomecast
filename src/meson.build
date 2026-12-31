@@ -300,3 +300,9 @@ test('media-queue', executable('test-media-queue',
   dependencies: dependency('gio-2.0'),
   build_by_default: false),
   env: ['G_DEBUG=fatal-criticals'])
+
+test('subtitle', executable('test-subtitle',
+  '../tests/test-subtitle.c', 'nd-file-info.c', 'nd-file-stream.c',
+  include_directories: include_directories('.'),
+  dependencies: gnome_nd_common_deps + [file_bridge_dep],
+  build_by_default: false), timeout: 120)
