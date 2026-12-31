@@ -6,10 +6,18 @@
 #include <string.h>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/video/video-event.h>
 
 enum { VIDEO, AUDIO, N_TRACKS };
 
 typedef struct {
+  gint generation;
+  gint emitted;
+  gboolean video;
+} OutputGate;
+
+typedef struct {
+  OutputGate *gate; /* owned by the appsrc pad */
   GstElement *branch;
   GstAppSink *sink;
   GstAppSrc *src;
@@ -17,6 +25,7 @@ typedef struct {
   GstBuffer *last;
   GstClockTime next;
   GstClockTime frozen;
+  gboolean discontinuity;
 } Track;
 
 struct _NdFileStream {
@@ -31,6 +40,9 @@ struct _NdFileStream {
   Track tracks[N_TRACKS];
   gint started, stopped, paused, photo_seconds;
   const char *failure;
+  GMutex lock;
+  gint64 position_ms, duration_ms, target_ms;
+  gboolean seekable, seeking, confirmed, rejected, ended;
 };
 
 G_DEFINE_TYPE (NdFileStream, nd_file_stream, G_TYPE_OBJECT)
@@ -231,6 +243,8 @@ nd_file_stream_set_subtitle (NdFileStream *self, guint track, GFile *external, g
     }
   g_free (self->external);
   self->external = g_steal_pointer (&path);
+  self->seekable = !self->external && self->duration_ms > 0 && self->duration_ms <= G_MAXINT64 / (gint64) GST_MSECOND &&
+                   !nd_file_info_is_image (self->info) && nd_file_info_is_seekable (self->info);
   self->subtitle_id = nd_file_info_subtitle_id (self->info, track);
   self->offset_ms = offset_ms;
   return TRUE;
@@ -320,6 +334,63 @@ build (NdFileStream *self, GstElement *pipeline)
   return TRUE;
 }
 
+gboolean
+nd_file_stream_seek (NdFileStream *self, gint64 position_ms)
+{
+  g_autoptr(GMutexLocker) locker = g_mutex_locker_new (&self->lock);
+  if (!self->seekable || self->seeking || self->ended || self->position_ms < 0 ||
+      g_atomic_int_get (&self->stopped) || position_ms < 0 || position_ms >= self->duration_ms)
+    return FALSE;
+  self->target_ms = position_ms;
+  self->seeking = TRUE;
+  return TRUE;
+}
+
+static gboolean
+progress_tick (gpointer data)
+{
+  NdFileStream *self = data;
+  g_mutex_lock (&self->lock);
+  gint64 position = self->position_ms;
+  if (self->confirmed || self->rejected)
+    self->seeking = FALSE;
+  self->confirmed = FALSE;
+  gboolean publish = !self->ended && !self->seeking && position >= 0;
+  gboolean rejected = self->rejected;
+  self->rejected = FALSE;
+  g_mutex_unlock (&self->lock);
+  if (!g_atomic_int_get (&self->stopped))
+    {
+      if (rejected)
+        g_signal_emit_by_name (self, "seek-failed");
+      else if (publish)
+        g_signal_emit_by_name (self, "progress", position, self->duration_ms, self->seekable);
+    }
+  return G_SOURCE_CONTINUE;
+}
+
+/* Only the decoder sees a flushing seek. Drop stale appsrc backlog locally
+ * and serialize the key-unit event with the first replacement video frame. */
+static GstPadProbeReturn
+gate_buffer (GstPad *pad, GstPadProbeInfo *info, gpointer data)
+{
+  OutputGate *gate = data;
+  GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER (info);
+  gint generation = GPOINTER_TO_INT (gst_mini_object_get_qdata (GST_MINI_OBJECT (buffer),
+                                                              g_quark_from_static_string ("nd-generation")));
+  if (generation != g_atomic_int_get (&gate->generation))
+    return GST_PAD_PROBE_DROP;
+  if (generation != gate->emitted)
+    {
+      gate->emitted = generation;
+      if (gate->video)
+        gst_pad_push_event (pad, gst_video_event_new_downstream_force_key_unit (
+                              GST_BUFFER_PTS (buffer), GST_BUFFER_PTS (buffer),
+                              GST_BUFFER_PTS (buffer), TRUE, generation));
+    }
+  return GST_PAD_PROBE_OK;
+}
+
 static gboolean
 notify_end (gpointer data)
 {
@@ -341,11 +412,19 @@ deliver (Track *t, GstBuffer *buffer, GstClockTime pts)
   GST_BUFFER_DTS (buffer) = GST_CLOCK_TIME_NONE;
   t->next = GST_BUFFER_PTS (buffer) + (GST_BUFFER_DURATION_IS_VALID (buffer) ?
                                        GST_BUFFER_DURATION (buffer) : 0);
+  if (t->discontinuity)
+    {
+      GST_BUFFER_FLAG_SET (buffer, GST_BUFFER_FLAG_DISCONT);
+      t->discontinuity = FALSE;
+    }
+  gint generation = g_atomic_int_get (&t->gate->generation);
+  gst_mini_object_set_qdata (GST_MINI_OBJECT (buffer), g_quark_from_static_string ("nd-generation"),
+                             GINT_TO_POINTER (generation), NULL);
   gst_app_src_push_buffer (t->src, buffer);
 }
 
 static void
-pump (Track *t, gboolean video, gboolean paused, GstClockTime now,
+pump (Track *t, gboolean video, gboolean paused, gboolean preroll, GstClockTime *position, GstClockTime now,
       GstClockTime *origin, GstClockTime offset)
 {
   if (!t->sink)
@@ -355,7 +434,7 @@ pump (Track *t, gboolean video, gboolean paused, GstClockTime now,
                  gst_app_src_get_current_level_buffers (t->src) >= 16))
     return;
 
-  if (paused)
+  if (paused && !preroll)
     {
       if (!active || !t->last || now < t->frozen)
         return;
@@ -369,15 +448,22 @@ pump (Track *t, gboolean video, gboolean paused, GstClockTime now,
       return;
     }
 
-  g_autoptr(GstSample) sample = gst_app_sink_try_pull_sample (t->sink, 0);
-  /* WFD may never unlock audio. Consume that track without feeding its appsrc. */
-  if (!sample || !active)
+  g_autoptr(GstSample) sample = preroll ? gst_app_sink_try_pull_preroll (t->sink, 0)
+                                        : gst_app_sink_try_pull_sample (t->sink, 0);
+  if (!sample)
     return;
   GstBuffer *b = gst_sample_get_buffer (sample);
   const GstSegment *segment = gst_sample_get_segment (sample);
   GstClockTime pts = GST_BUFFER_PTS (b);
   if (segment && segment->format == GST_FORMAT_TIME && GST_CLOCK_TIME_IS_VALID (pts))
-    pts = gst_segment_to_running_time (segment, GST_FORMAT_TIME, pts);
+    {
+      if (position)
+        *position = gst_segment_to_stream_time (segment, GST_FORMAT_TIME, pts);
+      pts = gst_segment_to_running_time (segment, GST_FORMAT_TIME, pts);
+    }
+  /* WFD may never unlock audio. Consume that track without feeding its appsrc. */
+  if (!active)
+    return;
   if (!GST_CLOCK_TIME_IS_VALID (*origin))
     {
       *origin = gst_element_get_current_running_time (GST_ELEMENT (t->src));
@@ -386,6 +472,18 @@ pump (Track *t, gboolean video, gboolean paused, GstClockTime now,
     }
   gst_app_src_set_caps (t->src, gst_sample_get_caps (sample));
   gst_buffer_replace (&t->last, b);
+  if (preroll)
+    {
+      t->frozen = now;
+      if (video)
+        {
+          GstBuffer *first = gst_buffer_copy (b);
+          GST_BUFFER_DURATION (first) = GST_SECOND / 30;
+          t->frozen += GST_BUFFER_DURATION (first);
+          deliver (t, first, t->next);
+        }
+      return;
+    }
   deliver (t, gst_buffer_copy (b), GST_CLOCK_TIME_IS_VALID (pts) ? *origin + offset + pts : t->next);
 }
 
@@ -397,6 +495,11 @@ worker (gpointer data)
   g_autoptr(GstBus) bus = gst_element_get_bus (pipeline);
   GstClockTime origin = GST_CLOCK_TIME_NONE, offset = 0, pause_at = 0;
   gboolean paused = FALSE;
+  gint64 target = -1;
+  guint master = track_id (self, VIDEO) ? VIDEO : AUDIO;
+  g_autoptr(GSource) progress = g_timeout_source_new (250);
+  g_source_set_callback (progress, progress_tick, g_object_ref (self), g_object_unref);
+  g_source_attach (progress, self->context);
   GstClockTime deadline = gst_util_get_timestamp () + 12 * GST_SECOND;
   if (g_atomic_int_get (&self->stopped) ||
       !build (self, pipeline) ||
@@ -420,6 +523,47 @@ worker (gpointer data)
           self->failure = "Timed out waiting for decoded media";
           break;
         }
+      g_mutex_lock (&self->lock);
+      gint64 pending = self->target_ms;
+      self->target_ms = -1;
+      g_mutex_unlock (&self->lock);
+      if (pending >= 0 && !g_atomic_int_get (&self->stopped))
+        {
+          if (gst_element_seek_simple (pipeline, GST_FORMAT_TIME,
+                                       GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE,
+                                       pending * GST_MSECOND))
+            {
+              target = pending;
+              now = gst_util_get_timestamp ();
+              deadline = now + 5 * GST_SECOND;
+              origin = 0;
+              offset = 0;
+              pause_at = now;
+              for (guint i = 0; i < N_TRACKS; i++)
+                {
+                  Track *t = &self->tracks[i];
+                  gst_clear_buffer (&t->last);
+                  t->discontinuity = TRUE;
+                  if (!g_atomic_int_get (&t->active))
+                    continue;
+                  g_atomic_int_inc (&t->gate->generation);
+                  GstClockTime running = gst_element_get_current_running_time (GST_ELEMENT (t->src));
+                  origin = MAX (origin, t->next);
+                  if (GST_CLOCK_TIME_IS_VALID (running))
+                    origin = MAX (origin, running);
+                }
+              for (guint i = 0; i < N_TRACKS; i++)
+                self->tracks[i].next = origin;
+            }
+          else
+            {
+              g_mutex_lock (&self->lock);
+              self->rejected = TRUE;
+              g_mutex_unlock (&self->lock);
+            }
+        }
+      if (g_atomic_int_get (&self->stopped))
+        break;
       gboolean requested = g_atomic_int_get (&self->paused);
       if (paused != requested && GST_CLOCK_TIME_IS_VALID (origin))
         {
@@ -435,14 +579,43 @@ worker (gpointer data)
           if (gst_element_set_state (pipeline, paused ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
             self->failure = "File playback transition failed";
         }
+      GstClockTime position = GST_CLOCK_TIME_NONE;
       for (guint i = 0; i < N_TRACKS; i++)
-        pump (&self->tracks[i], i == VIDEO, paused, now, &origin, offset);
+        {
+          Track *t = &self->tracks[i];
+          pump (t, i == VIDEO, paused, paused && !t->last && (target >= 0 || g_atomic_int_get (&t->active)),
+                i == master ? &position : NULL, now, &origin, offset);
+        }
+      if (GST_CLOCK_TIME_IS_VALID (position))
+        {
+          gint64 ms = position / GST_MSECOND;
+          g_mutex_lock (&self->lock);
+          if (target < 0 || ABS (ms - target) <= 1500)
+            {
+              self->position_ms = ms;
+              if (target >= 0)
+                self->confirmed = TRUE;
+              target = -1;
+            }
+          g_mutex_unlock (&self->lock);
+        }
+      if (target >= 0 && now > deadline)
+        {
+          g_mutex_lock (&self->lock);
+          self->rejected = TRUE;
+          g_mutex_unlock (&self->lock);
+          target = -1;
+        }
 
       if (!track_id (self, VIDEO) && self->tracks[AUDIO].sink &&
           gst_app_sink_is_eos (self->tracks[AUDIO].sink) &&
           GST_CLOCK_TIME_IS_VALID (origin))
         break;
     }
+  g_mutex_lock (&self->lock);
+  self->ended = TRUE;
+  g_mutex_unlock (&self->lock);
+  g_source_destroy (progress);
   gst_element_set_state (pipeline, GST_STATE_NULL);
   for (guint i = 0; i < N_TRACKS; i++)
     {
@@ -479,6 +652,10 @@ create (NdFileStream *self, guint index)
   if (!src)
     return NULL;
   t->src = GST_APP_SRC (gst_object_ref_sink (src));
+  g_autoptr(GstPad) output = gst_element_get_static_pad (src, "src");
+  t->gate = g_new0 (OutputGate, 1);
+  t->gate->video = index == VIDEO;
+  gst_pad_add_probe (output, GST_PAD_PROBE_TYPE_BUFFER, gate_buffer, t->gate, g_free);
   g_object_set (src, "is-live", TRUE, "format", GST_FORMAT_TIME,
                 "max-time", GST_SECOND / 2, "max-buffers", (guint64) 16,
                 "max-bytes", (guint64) 0, NULL);
@@ -525,6 +702,7 @@ nd_file_stream_finalize (GObject *object)
   g_clear_object (&self->info);
   g_free (self->audio_id);
   g_free (self->external);
+  g_mutex_clear (&self->lock);
   g_main_context_unref (self->context);
   G_OBJECT_CLASS (nd_file_stream_parent_class)->finalize (object);
 }
@@ -533,6 +711,9 @@ static void
 nd_file_stream_class_init (NdFileStreamClass *klass)
 {
   G_OBJECT_CLASS (klass)->finalize = nd_file_stream_finalize;
+  g_signal_new ("progress", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                G_TYPE_NONE, 3, G_TYPE_INT64, G_TYPE_INT64, G_TYPE_BOOLEAN);
+  g_signal_new ("seek-failed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
   g_signal_new ("eos", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
   g_signal_new ("error", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_STRING);
 }
@@ -540,6 +721,8 @@ nd_file_stream_class_init (NdFileStreamClass *klass)
 static void
 nd_file_stream_init (NdFileStream *self)
 {
+  g_mutex_init (&self->lock);
+  self->target_ms = self->position_ms = -1;
   self->context = g_main_context_ref_thread_default ();
   self->photo_seconds = 10;
 }
@@ -553,6 +736,9 @@ nd_file_stream_new (NdFileInfo *info)
     return NULL;
   NdFileStream *self = g_object_new (ND_TYPE_FILE_STREAM, NULL);
   self->info = g_object_ref (info);
+  self->duration_ms = nd_file_info_get_duration_ms (info);
+  self->seekable = self->duration_ms > 0 && self->duration_ms <= G_MAXINT64 / (gint64) GST_MSECOND &&
+                   !nd_file_info_is_image (info) && nd_file_info_is_seekable (info);
   self->audio_id = g_strdup (nd_file_info_get_audio_id (info));
   return self;
 }
