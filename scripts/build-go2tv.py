@@ -33,7 +33,7 @@ def build(go, module, output):
                CGO_CFLAGS_ALLOW="^-fno-strict-overflow$", GOFLAGS="", GOENV="off", GOTELEMETRY="off")
     package = "./" + str(COMMAND)
     deps = subprocess.check_output(
-        [go, "list", "-mod=vendor", "-deps", package],
+        [go, "list", "-buildvcs=false", "-mod=vendor", "-deps", package],
         cwd=module, env=env, text=True,
     )
     for dep in deps.splitlines():

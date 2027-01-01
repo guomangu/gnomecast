@@ -28,7 +28,7 @@ def collect(module, out):
                 '{{if .Module.Main}}main{{else}}{{.Module.Version}}{{end}}'
                 '{{else}}toolchain std{{end}}')
     target = "./cmd/gnd-go2tv"
-    graph = go("list", "-mod=vendor", "-deps", "-f", template, target)
+    graph = go("list", "-buildvcs=false", "-mod=vendor", "-deps", "-f", template, target)
     for line in sorted(graph.splitlines()):
         package, name, version = line.split()
         if name != "toolchain":

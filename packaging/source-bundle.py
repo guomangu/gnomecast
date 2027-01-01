@@ -21,7 +21,7 @@ def subset(module, dest):
     files = {"go.mod", "go.sum", "vendor/modules.txt", "LICENSE"}
     fields = ','.join(('Standard', 'Dir', 'ImportPath', *SOURCES))
     stream = "".join(
-        sp.check_output(["go", "list", "-mod=vendor", "-test", "-deps", *flags,
+        sp.check_output(["go", "list", "-buildvcs=false", "-mod=vendor", "-test", "-deps", *flags,
                          "-json=" + fields, "./cmd/gnd-go2tv",
                          "go2tv.app/screencast/capture", "go2tv.app/screencast/internal/pipeline"], cwd=module, text=True)
         for flags in ([], ["-race"])
