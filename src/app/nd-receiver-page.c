@@ -100,7 +100,8 @@ struct _NdReceiverPage
   GtkSwitch        *local_preview_switch;
   GtkDropDown      *av_mode_dropdown;
 
-  /* Fedora 44 local display & live preview */
+  /* Fedora 44 local display & live preview + Middle-zone Redirections Hub */
+  GtkWidget        *hub_card;
   NdLocalPlayer    *local_player;
 
   /* Multi-stream & multi-relay lists */
@@ -459,6 +460,7 @@ on_receiver_ready (NdCastReceiver *receiver,
 
   gtk_widget_set_visible (self->connection_box, TRUE);
   gtk_widget_set_visible (self->active_box, TRUE);
+  gtk_widget_set_visible (self->hub_card, TRUE);
   gtk_button_set_label (self->toggle_button, _("Stop"));
   gtk_widget_remove_css_class (GTK_WIDGET (self->toggle_button), "suggested-action");
   gtk_widget_add_css_class (GTK_WIDGET (self->toggle_button), "destructive-action");
@@ -601,6 +603,7 @@ on_receiver_stopped (NdCastReceiver *receiver,
 
   gtk_widget_set_visible (self->connection_box, FALSE);
   gtk_widget_set_visible (self->active_box, FALSE);
+  gtk_widget_set_visible (self->hub_card, FALSE);
   gtk_label_set_text (self->status_pill, _("Stopped"));
   gtk_button_set_label (self->toggle_button, _("Start Receiver"));
   gtk_widget_remove_css_class (GTK_WIDGET (self->toggle_button), "destructive-action");
@@ -847,11 +850,7 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_box_append (GTK_BOX (self->connection_box), GTK_WIDGET (self->ports_label));
   gtk_box_append (GTK_BOX (inner), self->connection_box);
 
-  /* Fedora 44 Local Display & Live Preview (active even during external relay) */
-  self->local_player = ND_LOCAL_PLAYER (nd_local_player_new ());
-  gtk_box_append (GTK_BOX (inner), GTK_WIDGET (self->local_player));
-
-  /* Active Streams & Relays */
+  /* Active incoming streams (Zone 1: Receptions) */
   self->active_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
   gtk_widget_set_visible (self->active_box, FALSE);
 
@@ -860,70 +859,7 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_widget_add_css_class (GTK_WIDGET (self->streams_list), "boxed-list");
   g_signal_connect (self->streams_list, "row-selected", G_CALLBACK (stream_row_selected), self);
   gtk_box_append (GTK_BOX (self->active_box), GTK_WIDGET (self->streams_list));
-
-  /* Modular A/V routing mode selector for targets */
-  GtkWidget *av_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget *av_lbl = gtk_label_new (_("Send to targets"));
-  gtk_label_set_xalign (GTK_LABEL (av_lbl), 0);
-  gtk_widget_set_hexpand (av_lbl, TRUE);
-  const gchar *const av_choices[] = {
-    _("Video + Audio"),
-    _("Video only (audio on this PC / Bluetooth)"),
-    _("Audio only"),
-    NULL
-  };
-  self->av_mode_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (av_choices));
-  gtk_box_append (GTK_BOX (av_row), av_lbl);
-  gtk_box_append (GTK_BOX (av_row), GTK_WIDGET (self->av_mode_dropdown));
-  gtk_box_append (GTK_BOX (self->active_box), av_row);
-
-  GtkWidget *relay_hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  self->relay_status_label = GTK_LABEL (gtk_label_new (
-    _("Click or check devices below to relay incoming streams.")));
-  gtk_label_set_xalign (self->relay_status_label, 0);
-  gtk_label_set_wrap (self->relay_status_label, TRUE);
-  gtk_widget_set_hexpand (GTK_WIDGET (self->relay_status_label), TRUE);
-  gtk_widget_add_css_class (GTK_WIDGET (self->relay_status_label), "dim-label");
-
-  self->relay_stop_all_btn = GTK_BUTTON (gtk_button_new_with_label (_("Stop all relays")));
-  gtk_widget_add_css_class (GTK_WIDGET (self->relay_stop_all_btn), "destructive-action");
-  gtk_widget_set_visible (GTK_WIDGET (self->relay_stop_all_btn), FALSE);
-  g_signal_connect (self->relay_stop_all_btn, "clicked", G_CALLBACK (relay_stop_all_clicked), self);
-
-  gtk_box_append (GTK_BOX (relay_hdr), GTK_WIDGET (self->relay_status_label));
-  gtk_box_append (GTK_BOX (relay_hdr), GTK_WIDGET (self->relay_stop_all_btn));
-  gtk_box_append (GTK_BOX (self->active_box), relay_hdr);
-
-  self->relays_list = GTK_LIST_BOX (gtk_list_box_new ());
-  gtk_list_box_set_selection_mode (self->relays_list, GTK_SELECTION_NONE);
-  gtk_widget_add_css_class (GTK_WIDGET (self->relays_list), "boxed-list");
-  gtk_widget_set_visible (GTK_WIDGET (self->relays_list), FALSE);
-  gtk_box_append (GTK_BOX (self->active_box), GTK_WIDGET (self->relays_list));
   gtk_box_append (GTK_BOX (inner), self->active_box);
-
-  /* Local Fedora display & live preview toggle */
-  GtkWidget *prev_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget *prev_lbl = gtk_label_new (_("Display / live preview on this Fedora PC (even while relaying)"));
-  gtk_label_set_xalign (GTK_LABEL (prev_lbl), 0);
-  gtk_label_set_wrap (GTK_LABEL (prev_lbl), TRUE);
-  gtk_widget_set_hexpand (prev_lbl, TRUE);
-  self->local_preview_switch = GTK_SWITCH (gtk_switch_new ());
-  gtk_switch_set_active (self->local_preview_switch, TRUE);
-  gtk_box_append (GTK_BOX (prev_row), prev_lbl);
-  gtk_box_append (GTK_BOX (prev_row), GTK_WIDGET (self->local_preview_switch));
-  gtk_box_append (GTK_BOX (inner), prev_row);
-
-  /* Auto-relay toggle */
-  GtkWidget *auto_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget *auto_lbl = gtk_label_new (_("Auto-relay incoming streams to checked devices below"));
-  gtk_label_set_xalign (GTK_LABEL (auto_lbl), 0);
-  gtk_label_set_wrap (GTK_LABEL (auto_lbl), TRUE);
-  gtk_widget_set_hexpand (auto_lbl, TRUE);
-  self->auto_relay_switch = GTK_SWITCH (gtk_switch_new ());
-  gtk_switch_set_active (self->auto_relay_switch, TRUE);
-  gtk_box_append (GTK_BOX (auto_row), auto_lbl);
-  gtk_box_append (GTK_BOX (auto_row), GTK_WIDGET (self->auto_relay_switch));
-  gtk_box_append (GTK_BOX (inner), auto_row);
 
   /* Collapsible Receiver Settings */
   GtkWidget *expander = gtk_expander_new (_("Receiver Settings"));
@@ -962,6 +898,97 @@ nd_receiver_page_init (NdReceiverPage *self)
 
   gtk_expander_set_child (GTK_EXPANDER (expander), cfg_box);
   gtk_box_append (GTK_BOX (inner), expander);
+
+  /* Zone 2 (Middle): Live Preview (Fedora 44) & Redirections Hub Card */
+  self->hub_card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+  gtk_widget_add_css_class (self->hub_card, "card");
+  gtk_widget_set_visible (self->hub_card, FALSE);
+
+  GtkWidget *hub_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+  gtk_widget_set_margin_top (hub_inner, 14);
+  gtk_widget_set_margin_bottom (hub_inner, 14);
+  gtk_widget_set_margin_start (hub_inner, 14);
+  gtk_widget_set_margin_end (hub_inner, 14);
+  gtk_box_append (GTK_BOX (self->hub_card), hub_inner);
+
+  GtkWidget *hub_title = gtk_label_new (_("Stream Preview & Redirections"));
+  gtk_label_set_xalign (GTK_LABEL (hub_title), 0);
+  gtk_widget_add_css_class (hub_title, "heading");
+  gtk_box_append (GTK_BOX (hub_inner), hub_title);
+
+  /* Fedora 44 Local Display & Live Preview (active even during external relay) */
+  self->local_player = ND_LOCAL_PLAYER (nd_local_player_new ());
+  gtk_box_append (GTK_BOX (hub_inner), GTK_WIDGET (self->local_player));
+
+  /* Local Fedora display & live preview toggle */
+  GtkWidget *prev_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *prev_lbl = gtk_label_new (_("Display / live preview on this Fedora PC (even while relaying)"));
+  gtk_label_set_xalign (GTK_LABEL (prev_lbl), 0);
+  gtk_label_set_wrap (GTK_LABEL (prev_lbl), TRUE);
+  gtk_widget_set_hexpand (prev_lbl, TRUE);
+  self->local_preview_switch = GTK_SWITCH (gtk_switch_new ());
+  gtk_switch_set_active (self->local_preview_switch, TRUE);
+  gtk_box_append (GTK_BOX (prev_row), prev_lbl);
+  gtk_box_append (GTK_BOX (prev_row), GTK_WIDGET (self->local_preview_switch));
+  gtk_box_append (GTK_BOX (hub_inner), prev_row);
+
+  /* Modular A/V routing mode selector for targets */
+  GtkWidget *av_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *av_lbl = gtk_label_new (_("Send to targets"));
+  gtk_label_set_xalign (GTK_LABEL (av_lbl), 0);
+  gtk_widget_set_hexpand (av_lbl, TRUE);
+  const gchar *const av_choices[] = {
+    _("Video + Audio"),
+    _("Video only (audio on this PC / Bluetooth)"),
+    _("Audio only"),
+    NULL
+  };
+  self->av_mode_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (av_choices));
+  gtk_box_append (GTK_BOX (av_row), av_lbl);
+  gtk_box_append (GTK_BOX (av_row), GTK_WIDGET (self->av_mode_dropdown));
+  gtk_box_append (GTK_BOX (hub_inner), av_row);
+
+  /* Auto-relay toggle */
+  GtkWidget *auto_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *auto_lbl = gtk_label_new (_("Auto-relay incoming streams to checked devices below"));
+  gtk_label_set_xalign (GTK_LABEL (auto_lbl), 0);
+  gtk_label_set_wrap (GTK_LABEL (auto_lbl), TRUE);
+  gtk_widget_set_hexpand (auto_lbl, TRUE);
+  self->auto_relay_switch = GTK_SWITCH (gtk_switch_new ());
+  gtk_switch_set_active (self->auto_relay_switch, TRUE);
+  gtk_box_append (GTK_BOX (auto_row), auto_lbl);
+  gtk_box_append (GTK_BOX (auto_row), GTK_WIDGET (self->auto_relay_switch));
+  gtk_box_append (GTK_BOX (hub_inner), auto_row);
+
+  GtkWidget *relay_hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  self->relay_status_label = GTK_LABEL (gtk_label_new (
+    _("Click or check devices below to relay incoming streams.")));
+  gtk_label_set_xalign (self->relay_status_label, 0);
+  gtk_label_set_wrap (self->relay_status_label, TRUE);
+  gtk_widget_set_hexpand (GTK_WIDGET (self->relay_status_label), TRUE);
+  gtk_widget_add_css_class (GTK_WIDGET (self->relay_status_label), "dim-label");
+
+  self->relay_stop_all_btn = GTK_BUTTON (gtk_button_new_with_label (_("Stop all relays")));
+  gtk_widget_add_css_class (GTK_WIDGET (self->relay_stop_all_btn), "destructive-action");
+  gtk_widget_set_visible (GTK_WIDGET (self->relay_stop_all_btn), FALSE);
+  g_signal_connect (self->relay_stop_all_btn, "clicked", G_CALLBACK (relay_stop_all_clicked), self);
+
+  gtk_box_append (GTK_BOX (relay_hdr), GTK_WIDGET (self->relay_status_label));
+  gtk_box_append (GTK_BOX (relay_hdr), GTK_WIDGET (self->relay_stop_all_btn));
+  gtk_box_append (GTK_BOX (hub_inner), relay_hdr);
+
+  self->relays_list = GTK_LIST_BOX (gtk_list_box_new ());
+  gtk_list_box_set_selection_mode (self->relays_list, GTK_SELECTION_NONE);
+  gtk_widget_add_css_class (GTK_WIDGET (self->relays_list), "boxed-list");
+  gtk_widget_set_visible (GTK_WIDGET (self->relays_list), FALSE);
+  gtk_box_append (GTK_BOX (hub_inner), GTK_WIDGET (self->relays_list));
+}
+
+GtkWidget *
+nd_receiver_page_get_hub_widget (NdReceiverPage *self)
+{
+  g_return_val_if_fail (ND_IS_RECEIVER_PAGE (self), NULL);
+  return self->hub_card;
 }
 
 GtkWidget *

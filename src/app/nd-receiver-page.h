@@ -21,6 +21,7 @@ G_DECLARE_FINAL_TYPE (NdReceiverPage, nd_receiver_page, ND, RECEIVER_PAGE, GtkBo
  * - "running-changed" (gboolean running)
  */
 GtkWidget   *nd_receiver_page_new               (gpointer        avahi_client);
+GtkWidget   *nd_receiver_page_get_hub_widget    (NdReceiverPage *self);
 void         nd_receiver_page_set_interface     (NdReceiverPage *self,
                                                  const gchar    *iface);
 void         nd_receiver_page_set_options       (NdReceiverPage *self,

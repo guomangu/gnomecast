@@ -1423,3 +1423,15 @@ msgstr "Vidéo seule (son sur ce PC / Bluetooth)"
 
 msgid "Display / live preview on this Fedora PC (even while relaying)"
 msgstr "Afficher / aperçu en direct sur ce PC Fedora (même pendant un relais)"
+
+msgid "Sources & Receptions"
+msgstr "Sources et réceptions"
+
+msgid "Stream Preview & Redirections"
+msgstr "Aperçu des flux et redirections"
+
+msgid "Outbound Casting & Receivers"
+msgstr "Émissions sur les récepteurs"
+
+msgid "Relay to selected devices"
+msgstr "Relayer vers les appareils sélectionnés"

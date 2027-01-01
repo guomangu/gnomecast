@@ -54,24 +54,19 @@
                                             <property name="margin-end">32</property>
                                             <property name="spacing">16</property>
                                             <child>
-                                              <object class="GtkBox" id="sinks_header">
-                                                <property name="halign">start</property>
-                                                <property name="hexpand">True</property>
-                                                <property name="spacing">6</property>
-                                                <child>
-                                                  <object class="GtkLabel">
-                                                    <property name="label" translatable="yes">Available Devices</property>
-                                                    <property name="xalign">0</property>
-                                                    <attributes>
-                                                      <attribute name="weight" value="bold"></attribute>
-                                                    </attributes>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkSpinner" id="find_spinner">
-                                                    <property name="hexpand">True</property>
-                                                  </object>
-                                                </child>
+                                              <object class="GtkLabel">
+                                                <property name="label" translatable="yes">Sources &amp; Receptions</property>
+                                                <property name="xalign">0</property>
+                                                <attributes>
+                                                  <attribute name="weight" value="bold"></attribute>
+                                                </attributes>
+                                              </object>
+                                            </child>
+                                            <child>
+                                              <object class="GtkBox" id="receiver_container">
+                                                <property name="visible">True</property>
+                                                <property name="orientation">vertical</property>
+                                                <property name="spacing">12</property>
                                               </object>
                                             </child>
                                             <child>
@@ -102,18 +97,6 @@
                                                         <property name="label" translatable="yes">Files &amp; folders…</property>
                                                       </object>
                                                     </child>
-                                                    <child>
-                                                      <object class="GtkToggleButton" id="receiver_source">
-                                                        <property name="label" translatable="yes">Receiver</property>
-                                                        <property name="tooltip-text" translatable="yes">Universal Cast Receiver &amp; Relay (AirPlay, Google Cast, DLNA, Miracast)</property>
-                                                      </object>
-                                                    </child>
-                                                  </object>
-                                                </child>
-                                                <child>
-                                                  <object class="GtkBox" id="receiver_container">
-                                                    <property name="visible">False</property>
-                                                    <property name="orientation">vertical</property>
                                                   </object>
                                                 </child>
                                                 <child>
@@ -243,6 +226,42 @@
                                                   </object>
                                                 </child>
                                                 <child>
+                                                  <object class="GtkBox" id="hub_container">
+                                                    <property name="visible">True</property>
+                                                    <property name="orientation">vertical</property>
+                                                    <property name="margin-top">6</property>
+                                                    <property name="margin-bottom">6</property>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkSeparator">
+                                                    <property name="orientation">horizontal</property>
+                                                    <property name="margin-top">4</property>
+                                                    <property name="margin-bottom">4</property>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkBox" id="sinks_header">
+                                                    <property name="halign">start</property>
+                                                    <property name="hexpand">True</property>
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkLabel">
+                                                        <property name="label" translatable="yes">Outbound Casting &amp; Receivers</property>
+                                                        <property name="xalign">0</property>
+                                                        <attributes>
+                                                          <attribute name="weight" value="bold"></attribute>
+                                                        </attributes>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkSpinner" id="find_spinner">
+                                                        <property name="hexpand">True</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                                <child>
                                                   <object class="GtkSearchEntry" id="device_search">
                                                     <property name="placeholder-text" translatable="yes">Search devices</property>
                                                   </object>
@@ -320,6 +339,13 @@
                                                     <style>
                                                       <class name="suggested-action"/>
                                                     </style>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkButton" id="multi_relay_start">
+                                                    <property name="visible">False</property>
+                                                    <property name="hexpand">True</property>
+                                                    <property name="label" translatable="yes">Relay to selected devices</property>
                                                   </object>
                                                 </child>
                                                 <child>
