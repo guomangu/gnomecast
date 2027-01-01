@@ -35,7 +35,13 @@ if mode == "legacy-auth":
     assert start["route"]["airplay1"] is True and start["route"]["airplay1_hls"] is True
     emit(**identity, seq=2, event="error", code="AIRPLAY_AUTH_REQUIRED")
 elif mode.startswith(("PLAY_", "HTTP_")):
-    emit(**identity, seq=2, event="error", code=mode,
+    code, _, variant = mode.partition("-")
+    if code == "PLAY_TIMEOUT":
+        route = start["route"]
+        assert route["protocol"] == (variant if variant in ("cast", "dlna") else "airplay")
+        assert route.get("airplay1", False) is (variant == "airplay1")
+        assert not route.get("airplay1_hls")
+    emit(**identity, seq=2, event="error", code=code,
          detail="http://127.0.0.1:45678/private-test-token")
 elif mode == "no-get":
     emit(**identity, seq=2, event="state", state="playing", detail="live")
