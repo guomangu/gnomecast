@@ -19,6 +19,8 @@
 #include <glib/gi18n.h>
 #include <unistd.h>
 #include <gst/gst.h>
+#include <gst/app/gstappsink.h>
+#include <gst/video/video.h>
 #include <libportal-gtk4/portal-gtk4.h>
 #include "gnome-network-displays-config.h"
 #include "nd-codec-install.h"
@@ -225,6 +227,18 @@ struct _NdWindow
   GtkListBox      *multi_targets_list;
   GtkButton       *add_target_button;
   AdwDialog       *add_target_dialog;
+  GtkWidget       *preview_controls_box;
+  GtkToggleButton *preview_toggle;
+  GtkToggleButton *anti_freeze_toggle;
+  GtkWidget       *preview_frame;
+  GtkPicture      *preview_picture;
+  GstElement      *preview_pipeline;
+  GMutex           preview_lock;
+  GdkTexture      *preview_pending_tex;
+  guint            preview_idle;
+  XdpSession      *anti_freeze_session;
+  GCancellable    *anti_freeze_cancellable;
+  gboolean         updating_anti_freeze;
 
   GtkListBox      *connect_sink_list;
   GListStore      *connect_sink_list_model;
@@ -1079,10 +1093,249 @@ release_cast_power (NdWindow *self)
     }
 }
 
+static gboolean
+preview_apply_frame (gpointer data)
+{
+  NdWindow *self = data;
+  g_autoptr(GdkTexture) tex = NULL;
+  g_mutex_lock (&self->preview_lock);
+  self->preview_idle = 0;
+  tex = g_steal_pointer (&self->preview_pending_tex);
+  g_mutex_unlock (&self->preview_lock);
+  if (tex && self->preview_picture)
+    gtk_picture_set_paintable (self->preview_picture, GDK_PAINTABLE (tex));
+  return G_SOURCE_REMOVE;
+}
+
+static GstFlowReturn
+preview_new_sample (GstAppSink *appsink, gpointer data)
+{
+  NdWindow *self = data;
+  g_autoptr(GstSample) sample = gst_app_sink_pull_sample (appsink);
+  if (!sample)
+    return GST_FLOW_OK;
+  GstCaps *caps = gst_sample_get_caps (sample);
+  GstBuffer *buffer = gst_sample_get_buffer (sample);
+  GstVideoInfo info;
+  if (!caps || !buffer || !gst_video_info_from_caps (&info, caps))
+    return GST_FLOW_OK;
+
+  GstMapInfo map;
+  if (!gst_buffer_map (buffer, &map, GST_MAP_READ))
+    return GST_FLOW_OK;
+
+  gsize stride = (gsize) GST_VIDEO_INFO_PLANE_STRIDE (&info, 0);
+  gint width = GST_VIDEO_INFO_WIDTH (&info);
+  gint height = GST_VIDEO_INFO_HEIGHT (&info);
+  if (width > 0 && height > 0 && stride >= (gsize) width * 4 && map.size >= stride * (gsize) height)
+    {
+      g_autoptr(GBytes) bytes = g_bytes_new (map.data, stride * (gsize) height);
+      g_autoptr(GdkTexture) tex =
+        gdk_memory_texture_new (width, height, GDK_MEMORY_B8G8R8A8, bytes, stride);
+      g_mutex_lock (&self->preview_lock);
+      g_set_object (&self->preview_pending_tex, tex);
+      if (self->preview_idle == 0)
+        self->preview_idle = g_idle_add (preview_apply_frame, self);
+      g_mutex_unlock (&self->preview_lock);
+    }
+  gst_buffer_unmap (buffer, &map);
+  return GST_FLOW_OK;
+}
+
+static void
+preview_stop (NdWindow *self)
+{
+  if (self->preview_pipeline)
+    {
+      g_autoptr(GstElement) sink = gst_bin_get_by_name (GST_BIN (self->preview_pipeline), "preview_sink");
+      if (sink)
+        {
+          GstAppSinkCallbacks empty = { NULL, NULL, NULL };
+          gst_app_sink_set_callbacks (GST_APP_SINK (sink), &empty, NULL, NULL);
+        }
+      gst_element_set_state (self->preview_pipeline, GST_STATE_NULL);
+      g_clear_object (&self->preview_pipeline);
+    }
+  g_mutex_lock (&self->preview_lock);
+  g_clear_handle_id (&self->preview_idle, g_source_remove);
+  g_clear_object (&self->preview_pending_tex);
+  g_mutex_unlock (&self->preview_lock);
+  if (self->preview_picture)
+    gtk_picture_set_paintable (self->preview_picture, NULL);
+  if (self->preview_frame)
+    gtk_widget_set_visible (self->preview_frame, FALSE);
+}
+
+static void
+preview_start (NdWindow *self)
+{
+  preview_stop (self);
+  if (!self->session || !self->portal_node)
+    return;
+  int fd = xdp_session_open_pipewire_remote (self->session);
+  if (!nd_capture_source_valid_fd (fd))
+    {
+      if (fd >= 0)
+        close (fd);
+      return;
+    }
+
+  g_autoptr(GstElement) pipeline = gst_pipeline_new ("gnomecast-preview");
+  GstElement *src = gst_element_factory_make ("pipewiresrc", "preview_src");
+  g_autoptr(GError) err = NULL;
+  GstElement *tail = gst_parse_bin_from_description (
+    "videorate ! video/x-raw,framerate=15/1 ! videoscale add-borders=true ! "
+    "videoconvert ! video/x-raw,format=BGRA,width=640,height=360 ! "
+    "appsink name=preview_sink max-buffers=1 drop=true sync=false",
+    TRUE, &err);
+  if (!pipeline || !src || !tail)
+    {
+      close (fd);
+      g_clear_object (&src);
+      g_clear_object (&tail);
+      return;
+    }
+
+  g_autofree gchar *path = g_strdup_printf ("%u", self->portal_node);
+  g_object_set (src, "fd", fd, "path", path, "do-timestamp", TRUE, NULL);
+  gst_bin_add_many (GST_BIN (pipeline), src, tail, NULL);
+  if (!gst_element_link (src, tail))
+    return;
+
+  g_autoptr(GstElement) appsink = gst_bin_get_by_name (GST_BIN (pipeline), "preview_sink");
+  if (!appsink)
+    return;
+  GstAppSinkCallbacks cbs = { NULL, NULL, preview_new_sample };
+  gst_app_sink_set_callbacks (GST_APP_SINK (appsink), &cbs, self, NULL);
+
+  self->preview_pipeline = g_steal_pointer (&pipeline);
+  if (self->preview_frame)
+    gtk_widget_set_visible (self->preview_frame, TRUE);
+  gst_element_set_state (self->preview_pipeline, GST_STATE_PLAYING);
+}
+
+static void
+preview_toggled (GtkToggleButton *btn, NdWindow *self)
+{
+  if (gtk_toggle_button_get_active (btn))
+    preview_start (self);
+  else
+    preview_stop (self);
+}
+
+static void
+anti_freeze_stop (NdWindow *self)
+{
+  if (self->anti_freeze_cancellable)
+    {
+      g_cancellable_cancel (self->anti_freeze_cancellable);
+      g_clear_object (&self->anti_freeze_cancellable);
+    }
+  if (self->anti_freeze_session)
+    {
+      g_signal_handlers_disconnect_by_data (self->anti_freeze_session, self);
+      xdp_session_close (self->anti_freeze_session);
+      g_clear_object (&self->anti_freeze_session);
+    }
+  if (self->anti_freeze_toggle && gtk_toggle_button_get_active (self->anti_freeze_toggle))
+    {
+      self->updating_anti_freeze = TRUE;
+      gtk_toggle_button_set_active (self->anti_freeze_toggle, FALSE);
+      self->updating_anti_freeze = FALSE;
+    }
+}
+
+static void
+anti_freeze_closed (XdpSession *session, NdWindow *self)
+{
+  if (self->anti_freeze_session == session)
+    {
+      g_clear_object (&self->anti_freeze_session);
+      if (self->anti_freeze_toggle)
+        {
+          self->updating_anti_freeze = TRUE;
+          gtk_toggle_button_set_active (self->anti_freeze_toggle, FALSE);
+          self->updating_anti_freeze = FALSE;
+        }
+    }
+}
+
+static void
+anti_freeze_started (GObject *object, GAsyncResult *result, gpointer data)
+{
+  NdWindow *self = data;
+  g_autoptr(GError) error = NULL;
+  gboolean ok = xdp_session_start_finish (XDP_SESSION (object), result, &error);
+  if (self->anti_freeze_session != XDP_SESSION (object))
+    return;
+  if (!ok)
+    anti_freeze_stop (self);
+}
+
+static void
+anti_freeze_created (GObject *object, GAsyncResult *result, gpointer data)
+{
+  NdWindow *self = data;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(XdpSession) session =
+    xdp_portal_create_screencast_session_finish (XDP_PORTAL (object), result, &error);
+  if (!session || !self->session || !self->anti_freeze_toggle ||
+      !gtk_toggle_button_get_active (self->anti_freeze_toggle))
+    {
+      if (session)
+        xdp_session_close (session);
+      anti_freeze_stop (self);
+      return;
+    }
+  self->anti_freeze_session = g_steal_pointer (&session);
+  g_signal_connect_object (self->anti_freeze_session, "closed", G_CALLBACK (anti_freeze_closed), self, 0);
+  XdpParent *parent = xdp_parent_new_gtk (GTK_WINDOW (self));
+  xdp_session_start (self->anti_freeze_session, parent, self->anti_freeze_cancellable,
+                     anti_freeze_started, self);
+  xdp_parent_free (parent);
+}
+
+static void
+anti_freeze_toggled (GtkToggleButton *btn, NdWindow *self)
+{
+  if (self->updating_anti_freeze)
+    return;
+  if (!gtk_toggle_button_get_active (btn))
+    {
+      anti_freeze_stop (self);
+      return;
+    }
+  if (!self->session)
+    {
+      anti_freeze_stop (self);
+      return;
+    }
+  g_autoptr(GError) error = NULL;
+  if (!self->portal)
+    self->portal = xdp_portal_initable_new (&error);
+  if (!self->portal)
+    {
+      anti_freeze_stop (self);
+      return;
+    }
+  g_clear_object (&self->anti_freeze_cancellable);
+  self->anti_freeze_cancellable = g_cancellable_new ();
+  xdp_portal_create_screencast_session (self->portal,
+                                        XDP_OUTPUT_VIRTUAL,
+                                        XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
+                                        XDP_PERSIST_MODE_NONE, NULL,
+                                        self->anti_freeze_cancellable,
+                                        anti_freeze_created, self);
+}
+
 static void
 stop_cast (NdWindow *self)
 {
   release_cast_power (self);
+  preview_stop (self);
+  if (self->preview_toggle && gtk_toggle_button_get_active (self->preview_toggle))
+    gtk_toggle_button_set_active (self->preview_toggle, FALSE);
+  anti_freeze_stop (self);
   if (self->audio_outputs_dialog)
     adw_dialog_force_close (g_steal_pointer (&self->audio_outputs_dialog));
   nd_audio_router_restore (self->audio_router);
@@ -2200,6 +2453,9 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   self->portal_node = node;
   self->portal_source_type = type;
   acquire_cast_power (self);
+  if (!self->test_pattern && !self->test_file &&
+      type == ND_SCREEN_CAST_SOURCE_TYPE_VIRTUAL && self->preview_toggle)
+    gtk_toggle_button_set_active (self->preview_toggle, TRUE);
   self->diagnostic_phase = _("Connecting to receiver");
   update_diagnostics (self);
   if (!self->desktop_route)
@@ -2242,8 +2498,6 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   launch_pending_extra_targets (self);
 }
 
-static void portal_created (GObject *object, GAsyncResult *result, gpointer data);
-
 static void
 framing_response (AdwAlertDialog *dialog, const gchar *response, CastRequest *request)
 {
@@ -2251,24 +2505,6 @@ framing_response (AdwAlertDialog *dialog, const gchar *response, CastRequest *re
   if (!self || self->framing_dialog != ADW_DIALOG (dialog))
     return;
   self->framing_dialog = NULL;
-  if (g_str_equal (response, "virtual"))
-    {
-      if (self->session)
-        {
-          g_signal_handlers_disconnect_by_data (self->session, self);
-          xdp_session_close (self->session);
-          g_clear_object (&self->session);
-        }
-      if (self->virtual_display_button)
-        gtk_check_button_set_active (self->virtual_display_button, TRUE);
-      xdp_portal_create_screencast_session (self->portal,
-                                            XDP_OUTPUT_VIRTUAL,
-                                            XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
-                                            XDP_PERSIST_MODE_NONE, NULL,
-                                            nd_cast_session_get_cancellable (self->cast),
-                                            portal_created, cast_request_new (self, request->generation));
-      return;
-    }
   if (!g_str_equal (response, "fill") && !g_str_equal (response, "fit"))
     {
       stop_cast (self);
@@ -2315,10 +2551,9 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
   update_diagnostics (self);
   self->framing_dialog = adw_alert_dialog_new (
     _("Window framing"),
-    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nImportant: GNOME/Wayland throttles hidden windows on other workspaces to ~1 frame every 5 seconds. For smooth 60 Hz video while doing something else on your PC, switch to a Virtual display (drag your video window onto it)."));
+    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nTip: Once streaming starts, you can enable « Anti-freeze virtual monitor » and « Live preview » so your window stays 60 Hz across workspaces while the TV remains locked on your window with zero Overview zoom-out."));
   AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->framing_dialog);
   adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"),
-                                  "virtual", _("Use Virtual display (smooth)"),
                                   "fit", _("Show entire window"),
                                   "fill", _("Fill screen"), NULL);
   adw_alert_dialog_set_default_response (dialog, "fill");
@@ -3442,6 +3677,13 @@ render_multi_targets (NdWindow *self)
                            self->session != NULL &&
                            self->audio_devices && self->audio_devices->len > 0;
   gtk_widget_set_visible (GTK_WIDGET (self->audio_outputs_button), can_audio_out);
+  gboolean can_preview = !self->test_pattern && !self->test_file &&
+                         self->session != NULL && self->portal_node != 0;
+  if (self->preview_controls_box)
+    gtk_widget_set_visible (self->preview_controls_box, can_preview);
+  if (self->anti_freeze_toggle)
+    gtk_widget_set_visible (GTK_WIDGET (self->anti_freeze_toggle),
+                            can_preview && self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW);
 }
 
 typedef enum
@@ -4559,6 +4801,7 @@ gnome_nd_window_finalize (GObject *obj)
 #endif
 
   g_clear_pointer (&self->sink_property_bindings, g_ptr_array_unref);
+  g_mutex_clear (&self->preview_lock);
 
   G_OBJECT_CLASS (gnome_nd_window_parent_class)->finalize (obj);
 }
@@ -4662,6 +4905,11 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, add_target_button);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_outputs_button);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, preview_controls_box);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, preview_toggle);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, anti_freeze_toggle);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, preview_frame);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, preview_picture);
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
@@ -4726,6 +4974,7 @@ gnome_nd_window_init (NdWindow *self)
   self->meta_provider = nd_meta_provider_new ();
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
   self->routes = nd_route_store_new ();
+  g_mutex_init (&self->preview_lock);
   self->audio_router = nd_audio_router_new ();
   self->audio_to_receiver = TRUE;
   self->selected_local_sinks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
@@ -4742,6 +4991,10 @@ gnome_nd_window_init (NdWindow *self)
                            G_CALLBACK (show_add_target_dialog), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->audio_outputs_button, "clicked",
                            G_CALLBACK (show_audio_outputs_dialog), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->preview_toggle, "toggled",
+                           G_CALLBACK (preview_toggled), self, 0);
+  g_signal_connect_object (self->anti_freeze_toggle, "toggled",
+                           G_CALLBACK (anti_freeze_toggled), self, 0);
   self->probe_states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   g_signal_connect_object (self->network_diagnostics, "clicked",
                            G_CALLBACK (show_network_diagnostics), self, G_CONNECT_SWAPPED);

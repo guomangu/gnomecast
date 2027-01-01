@@ -554,6 +554,37 @@
                                   </object>
                                 </child>
                                 <child>
+                                  <object class="GtkBox" id="preview_controls_box">
+                                    <property name="visible">False</property>
+                                    <property name="spacing">8</property>
+                                    <child>
+                                      <object class="GtkToggleButton" id="preview_toggle">
+                                        <property name="label" translatable="yes">Live preview</property>
+                                        <property name="tooltip-text" translatable="yes">Show a live preview of the cast window or virtual display on your PC</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkToggleButton" id="anti_freeze_toggle">
+                                        <property name="visible">False</property>
+                                        <property name="label" translatable="yes">Anti-freeze virtual monitor</property>
+                                        <property name="tooltip-text" translatable="yes">Creates an off-screen 60 Hz virtual monitor. Drag your cast window onto it so playback stays smooth across workspaces while the TV stays locked on your window (no Overview zoom-out).</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkFrame" id="preview_frame">
+                                    <property name="visible">False</property>
+                                    <child>
+                                      <object class="GtkPicture" id="preview_picture">
+                                        <property name="height-request">220</property>
+                                        <property name="can-shrink">True</property>
+                                        <property name="content-fit">contain</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
                                   <object class="GtkBox" id="position_box">
                                     <property name="visible">False</property>
                                     <property name="orientation">vertical</property>
