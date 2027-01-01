@@ -238,6 +238,7 @@ struct _NdWindow
   guint            preview_idle;
   XdpSession      *anti_freeze_session;
   GCancellable    *anti_freeze_cancellable;
+  GstElement      *anti_freeze_pipeline;
   gboolean         updating_anti_freeze;
 
   GtkListBox      *connect_sink_list;
@@ -1231,6 +1232,11 @@ anti_freeze_stop (NdWindow *self)
       g_cancellable_cancel (self->anti_freeze_cancellable);
       g_clear_object (&self->anti_freeze_cancellable);
     }
+  if (self->anti_freeze_pipeline)
+    {
+      gst_element_set_state (self->anti_freeze_pipeline, GST_STATE_NULL);
+      g_clear_object (&self->anti_freeze_pipeline);
+    }
   if (self->anti_freeze_session)
     {
       g_signal_handlers_disconnect_by_data (self->anti_freeze_session, self);
@@ -1250,6 +1256,11 @@ anti_freeze_closed (XdpSession *session, NdWindow *self)
 {
   if (self->anti_freeze_session == session)
     {
+      if (self->anti_freeze_pipeline)
+        {
+          gst_element_set_state (self->anti_freeze_pipeline, GST_STATE_NULL);
+          g_clear_object (&self->anti_freeze_pipeline);
+        }
       g_clear_object (&self->anti_freeze_session);
       if (self->anti_freeze_toggle)
         {
@@ -1269,6 +1280,60 @@ anti_freeze_started (GObject *object, GAsyncResult *result, gpointer data)
   if (self->anti_freeze_session != XDP_SESSION (object))
     return;
   if (!ok)
+    {
+      anti_freeze_stop (self);
+      return;
+    }
+
+  /* Mutter only instantiates the MetaVirtualMonitor once a PipeWire consumer
+   * connects to the returned virtual stream node and negotiates video caps.
+   * Attach a near-zero-CPU pipewiresrc -> fakesink keepalive at 1080p@60Hz. */
+  guint32 node = 0, type = 0;
+  GVariant *streams = xdp_session_get_streams (self->anti_freeze_session);
+  if (!streams || !nd_capture_source_parse_streams (streams, &node, &type, &error))
+    {
+      anti_freeze_stop (self);
+      return;
+    }
+  int fd = xdp_session_open_pipewire_remote (self->anti_freeze_session);
+  if (!nd_capture_source_valid_fd (fd))
+    {
+      if (fd >= 0)
+        close (fd);
+      anti_freeze_stop (self);
+      return;
+    }
+
+  g_autoptr(GstElement) pipeline = gst_pipeline_new ("gnomecast-antifreeze-virtual");
+  GstElement *src = gst_element_factory_make ("pipewiresrc", "af_src");
+  GstElement *capsf = gst_element_factory_make ("capsfilter", "af_caps");
+  GstElement *sink = gst_element_factory_make ("fakesink", "af_sink");
+  if (!pipeline || !src || !capsf || !sink)
+    {
+      close (fd);
+      g_clear_object (&src);
+      g_clear_object (&capsf);
+      g_clear_object (&sink);
+      anti_freeze_stop (self);
+      return;
+    }
+
+  g_autofree gchar *path = g_strdup_printf ("%u", node);
+  g_object_set (src, "fd", fd, "path", path, "do-timestamp", TRUE, NULL);
+  g_autoptr(GstCaps) caps = gst_caps_from_string (
+    "video/x-raw,width=1920,height=1080,framerate=60/1;"
+    "video/x-raw,width=1280,height=720,framerate=60/1;"
+    "video/x-raw");
+  g_object_set (capsf, "caps", caps, NULL);
+  g_object_set (sink, "sync", FALSE, "silent", TRUE, "async", FALSE, NULL);
+  gst_bin_add_many (GST_BIN (pipeline), src, capsf, sink, NULL);
+  if (!gst_element_link_many (src, capsf, sink, NULL))
+    {
+      anti_freeze_stop (self);
+      return;
+    }
+  self->anti_freeze_pipeline = g_steal_pointer (&pipeline);
+  if (gst_element_set_state (self->anti_freeze_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
     anti_freeze_stop (self);
 }
 
