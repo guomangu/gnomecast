@@ -19,7 +19,7 @@ python3 scripts/build-go2tv.py "$(command -v go)" "$module" gnd-go2tv
 python3 packaging/collect-go-licenses.py "$module" go-licenses
 python3 packaging/source-bundle.py "$module" "$out"
 tar -cf "$tmp/gnomecast.tar" -C "$tmp" gnomecast
-podman run --rm --network none --security-opt label=disable \
+podman run --pull=never --rm --network none --security-opt label=disable \
   -v "$tmp:/inputs:ro" -v "$out:/rpm" "${GNOMECAST_BUILD_IMAGE:-localhost/gnomecast:$version}" \
   rpmbuild -bb --define '_sourcedir /inputs' --define '_rpmdir /rpm' \
   --define '_smp_build_ncpus 3' /inputs/gnomecast/packaging/gnomecast.spec

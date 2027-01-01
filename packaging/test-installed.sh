@@ -6,7 +6,7 @@ dir=$(realpath "${2:?directory containing just one preview RPM}")
 packages=("$dir"/*.rpm)
 test "${#packages[@]}" -eq 1
 test -f "${packages[0]}"
-podman run --rm -i --network none --security-opt label=disable -v "$dir:/pkg:ro" "localhost/gnomecast-runtime:$v" bash -es <<'TEST'
+podman run --pull=never --rm -i --network none --security-opt label=disable -v "$dir:/pkg:ro" "localhost/gnomecast-runtime:$v" bash -es <<'TEST'
 set -eu
 before=$(rpm -q gnome-network-displays)
 sha256sum /usr/bin/gnome-network-displays >/tmp/original

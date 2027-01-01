@@ -9,12 +9,11 @@ Base 407e515, HAP 1b34765, intégration 36f473c sur main. Qualification bloquée
 - msgfmt --check réussi. Contrôle cc -Wall -Werror -fsyntax-only sur les six unités C du récepteur et du relais avec en-têtes GTK 4.22 disponibles localement et configuration de test de preview41. Aucune validation graphique ou matérielle.
 - La construction avec localhost/gnomecast-pack9:44 atteint la comparaison réussie du moteur reconstruit puis s’arrête pendant go test -race. TestAirPlay1Playback ne peut ouvrir de socket locale. Les tests du portail dans screencast/capture rencontrent le même refus système. screencast/internal/pipeline passe. Le répertoire d’exécution Podman est également en lecture seule. Les étapes rpmbuild et test-installed.sh n’ont pas été exécutées.
 
-Pour reprendre, utiliser la séquence de la section preview41 en remplaçant preview41 par preview42 dans les chemins. Choisir un module neuf, ne pas écraser une préparation existante. Après la définition de sdk et avant les tests complets, exécuter aussi les deux commandes suivantes.
+### Reprise automatisée
 
-```sh
-"$sdk" python3 scripts/check-hap.py "$m"
-(cd "$m" && "$sdk" go vet -mod=vendor -buildvcs=false ./cmd/gnd-go2tv)
-```
+Depuis la racine du projet, lancer `packaging/qualify-preview42.sh`. La [procédure Fedora](../packaging/README.md) décrit les ressources locales. La session doit autoriser les sockets de boucle locale, la consultation des interfaces et Podman rootless. Le lanceur vérifie ces droits avant la préparation du module. Aucun réglage du réseau hôte n’est nécessaire.
+
+Les 26 tests ont été relancés séparément et ont tous rencontré EPERM. Le diagnostic reproduit les refus sur TCP, UDP, Netlink et getpeername sur une paire Unix. Le répertoire Podman est en lecture seule. Avec un stockage temporaire vierge, la création de l’espace utilisateur est également refusée. Le contrôle s’arrête avant la publication du paquet. Ces résultats ne permettent pas de conclure sur les assertions restantes.
 
 ## Preview41
 

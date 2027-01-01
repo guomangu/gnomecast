@@ -2,7 +2,7 @@
 
 La [qualification preview42](../docs/progress.md#preview42) ajoute le test client HAP avant la suite réseau. Ne distribuer aucun paquet avant réussite des tests du module, de la construction et de la recette du RPM.
 
-Pour preview41, utiliser la [qualification Fedora 44](../docs/progress.md#preview41). Les inventaires de dépendances et de licences utilisent go list -buildvcs=false sur le module préparé hors dépôt. La révision provient de git archive.
+Depuis la racine du dépôt principal, exécuter `packaging/qualify-preview42.sh --check` pour le diagnostic seul ou `packaging/qualify-preview42.sh` pour la chaîne complète. Le lanceur exige une révision propre, les ressources locales de `../../state` et les deux images Fedora 44. Les appels Podman utilisent `--network none --pull=never`. Le dossier `dist/preview42-fc44` reçoit le RPM, les sources, le journal Go et les empreintes uniquement après la recette du paquet. Un dossier de sortie non vide est conservé et bloque la relance. Les inventaires de dépendances et de licences utilisent go list -buildvcs=false sur le module préparé hors dépôt. La révision provient de git archive.
 
 Choisir le RPM correspondant à la version affichée par `rpm -E %fedora`. Vérifier la provenance du paquet local et son empreinte SHA-256 avant toute installation. Remplacer le nom d’exemple par le nom du fichier reçu.
 
