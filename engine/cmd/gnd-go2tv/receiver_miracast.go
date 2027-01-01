@@ -24,9 +24,13 @@ func startMiracastReceiver(parent *castReceiver, requestedPort int) (*miracastRe
 	if port == 0 {
 		port = 7236
 	}
-	ln, err := net.Listen("tcp4", net.JoinHostPort(parent.ip, fmt.Sprintf("%d", port)))
+	bindIP := "0.0.0.0"
+	if ip := net.ParseIP(parent.ip); ip != nil && ip.IsLoopback() {
+		bindIP = parent.ip
+	}
+	ln, err := net.Listen("tcp4", net.JoinHostPort(bindIP, fmt.Sprintf("%d", port)))
 	if err != nil {
-		ln, err = net.Listen("tcp4", net.JoinHostPort(parent.ip, "0"))
+		ln, err = net.Listen("tcp4", net.JoinHostPort(bindIP, "0"))
 		if err != nil {
 			return nil, err
 		}

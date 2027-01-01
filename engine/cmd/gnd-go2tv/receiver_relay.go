@@ -195,9 +195,14 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 		}
 	}
 
-	// 3. Remote URL proxy (AirPlay /play, DLNA SetAVTransportURI, Cast LOAD, Web URL).
+	// 3. Remote URL proxy (AirPlay /play, DLNA SetAVTransportURI, Cast LOAD, DIAL, Web URL).
 	if stream.SourceURL != "" {
-		proxyReq, err := http.NewRequestWithContext(req.Context(), req.Method, stream.SourceURL, nil)
+		upstreamURL, resolvedType, resErr := r.resolvePlayableURL(req.Context(), stream)
+		if resErr != nil {
+			http.Error(w, resErr.Error(), http.StatusBadGateway)
+			return
+		}
+		proxyReq, err := http.NewRequestWithContext(req.Context(), req.Method, upstreamURL, nil)
 		if err != nil {
 			http.Error(w, "invalid upstream URL", http.StatusBadGateway)
 			return
@@ -221,7 +226,7 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 			}
 		}
 		if w.Header().Get("Content-Type") == "" {
-			w.Header().Set("Content-Type", stream.ContentType)
+			w.Header().Set("Content-Type", resolvedType)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("transferMode.dlna.org", "Streaming")

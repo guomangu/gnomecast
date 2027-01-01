@@ -10,6 +10,7 @@ struct _NdLocalPlayer
   GtkBox parent_instance;
 
   GstElement  *pipeline;
+  guint        bus_watch_id;
   gchar       *uri;
   gchar       *title;
   gboolean     muted;
@@ -207,10 +208,39 @@ nd_local_player_get_muted (NdLocalPlayer *self)
   return self->muted;
 }
 
+static gboolean
+on_bus_message (GstBus *bus, GstMessage *msg, gpointer user_data)
+{
+  NdLocalPlayer *self = ND_LOCAL_PLAYER (user_data);
+  if (GST_MESSAGE_TYPE (msg) == GST_MESSAGE_ERROR)
+    {
+      g_autoptr(GError) err = NULL;
+      g_autofree gchar *dbg = NULL;
+      gst_message_parse_error (msg, &err, &dbg);
+      g_autofree gchar *txt = g_strdup_printf (_("Local preview error: %s"),
+                                               err ? err->message : _("unplayable stream"));
+      if (self->title_label)
+        gtk_label_set_text (self->title_label, txt);
+    }
+  else if (GST_MESSAGE_TYPE (msg) == GST_MESSAGE_STATE_CHANGED &&
+           GST_MESSAGE_SRC (msg) == GST_OBJECT (self->pipeline))
+    {
+      GstState new_state;
+      gst_message_parse_state_changed (msg, NULL, &new_state, NULL);
+      if (new_state == GST_STATE_PLAYING && self->title_label && self->title)
+        {
+          g_autofree gchar *txt = g_strdup_printf (_("Local preview (Fedora): %s"), self->title);
+          gtk_label_set_text (self->title_label, txt);
+        }
+    }
+  return TRUE;
+}
+
 void
 nd_local_player_stop (NdLocalPlayer *self)
 {
   g_return_if_fail (ND_IS_LOCAL_PLAYER (self));
+  g_clear_handle_id (&self->bus_watch_id, g_source_remove);
   if (self->pipeline)
     {
       gst_element_set_state (self->pipeline, GST_STATE_NULL);
@@ -287,6 +317,9 @@ nd_local_player_play (NdLocalPlayer *self,
                 NULL);
 
   self->pipeline = playbin;
+  g_autoptr(GstBus) bus = gst_element_get_bus (self->pipeline);
+  if (bus)
+    self->bus_watch_id = gst_bus_add_watch (bus, on_bus_message, self);
   gst_element_set_state (self->pipeline, GST_STATE_PLAYING);
   gtk_widget_set_visible (GTK_WIDGET (self), TRUE);
 }
@@ -295,6 +328,7 @@ static void
 nd_local_player_dispose (GObject *object)
 {
   NdLocalPlayer *self = ND_LOCAL_PLAYER (object);
+  g_clear_handle_id (&self->bus_watch_id, g_source_remove);
   if (self->pipeline)
     {
       gst_element_set_state (self->pipeline, GST_STATE_NULL);

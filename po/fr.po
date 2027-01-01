@@ -1435,3 +1435,9 @@ msgstr "Émissions sur les récepteurs"
 
 msgid "Relay to selected devices"
 msgstr "Relayer vers les appareils sélectionnés"
+
+msgid "Local preview error: %s"
+msgstr "Erreur d’aperçu local : %s"
+
+msgid "unplayable stream"
+msgstr "flux illisible"

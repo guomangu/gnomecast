@@ -541,7 +541,7 @@ func (r *castReceiver) localRelayURL(stream *incomingStream) string {
 	if stream == nil {
 		return ""
 	}
-	return fmt.Sprintf("http://%s:%d/relay/stream/%s%s", r.ip, r.httpPort, stream.ID, streamExtension(stream))
+	return fmt.Sprintf("http://127.0.0.1:%d/relay/stream/%s%s", r.httpPort, stream.ID, streamExtension(stream))
 }
 
 func (r *castReceiver) setIncomingStream(stream *incomingStream) {

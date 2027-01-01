@@ -62,10 +62,14 @@ func startCastV2Receiver(parent *castReceiver, requestedPort int) (*castV2Receiv
 	if port == 0 {
 		port = 8009
 	}
-	ln, err := tls.Listen("tcp4", net.JoinHostPort(parent.ip, fmt.Sprintf("%d", port)), tlsCfg)
+	bindIP := "0.0.0.0"
+	if ip := net.ParseIP(parent.ip); ip != nil && ip.IsLoopback() {
+		bindIP = parent.ip
+	}
+	ln, err := tls.Listen("tcp4", net.JoinHostPort(bindIP, fmt.Sprintf("%d", port)), tlsCfg)
 	if err != nil {
 		// Fall back to ephemeral port if 8009 is occupied.
-		ln, err = tls.Listen("tcp4", net.JoinHostPort(parent.ip, "0"), tlsCfg)
+		ln, err = tls.Listen("tcp4", net.JoinHostPort(bindIP, "0"), tlsCfg)
 		if err != nil {
 			return nil, err
 		}
@@ -205,6 +209,16 @@ func decodeCastWireMsg(data []byte) (castWireMsg, error) {
 			case 6:
 				m.PayloadUTF8 = s
 			}
+		case 1: // 64-bit fixed
+			if i+8 > len(data) {
+				return m, errors.New("corrupt cast fixed64")
+			}
+			i += 8
+		case 5: // 32-bit fixed
+			if i+4 > len(data) {
+				return m, errors.New("corrupt cast fixed32")
+			}
+			i += 4
 		default:
 			return m, errors.New("unsupported cast wire type")
 		}
@@ -313,6 +327,23 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 
 		case "urn:x-cast:com.google.cast.receiver":
 			switch msgType {
+			case "GET_APP_AVAILABILITY":
+				avail := map[string]string{}
+				if apps, ok := payload["appId"].([]any); ok {
+					for _, a := range apps {
+						if id, ok := a.(string); ok && id != "" {
+							avail[id] = "APP_AVAILABLE"
+						}
+					}
+				}
+				if len(avail) == 0 {
+					avail["CC1AD845"] = "APP_AVAILABLE"
+				}
+				reply("receiver-0", msg.SourceID, msg.Namespace, map[string]any{
+					"type":         "GET_APP_AVAILABILITY",
+					"requestId":    reqID,
+					"availability": avail,
+				})
 			case "GET_STATUS":
 				reply("receiver-0", msg.SourceID, msg.Namespace, receiverStatus(reqID))
 			case "LAUNCH":

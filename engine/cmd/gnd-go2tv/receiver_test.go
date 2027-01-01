@@ -208,7 +208,13 @@ func TestReceiverCastV2(t *testing.T) {
 		t.Fatalf("expected PONG, got %v err=%v", pong, err)
 	}
 
-	send("receiver-0", "urn:x-cast:com.google.cast.receiver", map[string]any{"type": "LAUNCH", "appId": "CC1AD845", "requestId": 1})
+	send("receiver-0", "urn:x-cast:com.google.cast.receiver", map[string]any{"type": "GET_APP_AVAILABILITY", "appId": []string{"CC1AD845"}, "requestId": 1})
+	availResp, err := readCastFrame(conn)
+	if err != nil || !strings.Contains(availResp.PayloadUTF8, "APP_AVAILABLE") {
+		t.Fatalf("expected APP_AVAILABLE, got %v err=%v", availResp, err)
+	}
+
+	send("receiver-0", "urn:x-cast:com.google.cast.receiver", map[string]any{"type": "LAUNCH", "appId": "CC1AD845", "requestId": 2})
 	launchResp, err := readCastFrame(conn)
 	if err != nil || !strings.Contains(launchResp.PayloadUTF8, "RECEIVER_STATUS") {
 		t.Fatalf("expected RECEIVER_STATUS, got %v err=%v", launchResp, err)
