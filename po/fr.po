@@ -1105,3 +1105,39 @@ msgstr "Sorties audio locales"
 
 msgid "Select one or more local outputs (PC speakers, Bluetooth…) to play audio simultaneously. Uncheck all to keep the PC silent."
 msgstr "Sélectionnez une ou plusieurs sorties locales (haut-parleurs du PC, Bluetooth…) pour jouer le son simultanément. Décochez tout pour garder le PC silencieux."
+
+msgid "Isolated TV audio"
+msgstr "Son isolé vers la TV"
+
+msgid "No active audio apps"
+msgstr "Aucune application audio active"
+
+msgid "Start playing a video or music, then click Refresh."
+msgstr "Lancez une vidéo ou de la musique, puis cliquez sur Actualiser."
+
+msgid "TV only (silent on PC)"
+msgstr "TV uniquement (silencieux sur le PC)"
+
+msgid "PC speakers / Bluetooth"
+msgstr "Haut-parleurs PC / Bluetooth"
+
+msgid "ON = TV only · OFF = PC"
+msgstr "Activé = TV uniquement · Désactivé = PC"
+
+msgid "Select one or more local outputs (PC speakers, Bluetooth…) to play audio simultaneously. Uncheck all to isolate the cast audio on the TV while keeping your PC free for music."
+msgstr "Sélectionnez une ou plusieurs sorties locales (haut-parleurs du PC, Bluetooth…) pour jouer le son simultanément. Décochez tout pour isoler le son du film sur la TV tout en gardant le PC libre pour écouter de la musique."
+
+msgid "Applications → TV only"
+msgstr "Applications → TV uniquement"
+
+msgid "Refresh active audio apps"
+msgstr "Actualiser les applications audio actives"
+
+msgid "Toggle ON to send an app exclusively to the TV (0% on PC even at 100% volume). Toggle OFF to play it on your PC (e.g. music)."
+msgstr "Activez pour envoyer une application exclusivement sur la TV (0 % sur le PC même volume à 100 %). Désactivez pour la jouer sur le PC (ex. musique)."
+
+msgid "Use Virtual display (smooth)"
+msgstr "Utiliser un écran virtuel (fluide)"
+
+msgid "Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nImportant: GNOME/Wayland throttles hidden windows on other workspaces to ~1 frame every 5 seconds. For smooth 60 Hz video while doing something else on your PC, switch to a Virtual display (drag your video window onto it)."
+msgstr "Remplir recadre la fenêtre en 16:9 centré en coupant les bords. Adapter affiche toute la fenêtre avec d’éventuelles bandes noires.\n\nImportant : GNOME/Wayland limite les fenêtres cachées sur un autre bureau à ~1 image toutes les 5 secondes. Pour une vidéo fluide à 60 Hz pendant que vous faites autre chose sur le PC, passez sur un écran virtuel (glissez-y votre fenêtre vidéo)."

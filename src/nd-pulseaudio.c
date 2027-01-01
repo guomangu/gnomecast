@@ -619,6 +619,7 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
 }
 
 #define ND_COMBINE_SINK "gnomecast_multi_audio"
+#define ND_TV_NULL_SINK "gnomecast_tv_audio"
 
 typedef struct
 {
@@ -708,7 +709,8 @@ list_sink_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
     }
   if (!i || !i->name || !*i->name ||
       g_str_has_prefix (i->name, ND_PA_SINK) ||
-      g_str_has_prefix (i->name, ND_COMBINE_SINK))
+      g_str_has_prefix (i->name, ND_COMBINE_SINK) ||
+      g_str_has_prefix (i->name, ND_TV_NULL_SINK))
     return;
   if (!pa_sink_is_available (i))
     return;
@@ -864,6 +866,7 @@ struct _NdAudioRouter
   gchar      *orig_default_sink;
   GHashTable *orig_mutes; /* sink_name -> GINT_TO_POINTER(was_muted) */
   uint32_t    combine_module_idx;
+  uint32_t    null_module_idx;
 };
 
 typedef struct
@@ -874,7 +877,9 @@ typedef struct
   gchar                *default_sink;
   uint32_t              loaded_idx;
   uint32_t              skip_module_idx;
+  uint32_t              tv_sink_index;
   GArray               *sink_inputs;
+  GPtrArray            *app_streams;
   GHashTable           *all_sinks; /* sink_name -> GINT_TO_POINTER(muted) */
 } RouterPaCtx;
 
@@ -928,12 +933,50 @@ static void
 router_all_sinks_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
 {
   RouterPaCtx *ctx = userdata;
-  if (!eol && i && i->name && *i->name &&
-      !g_str_has_prefix (i->name, ND_PA_SINK) &&
-      !g_str_has_prefix (i->name, ND_COMBINE_SINK) &&
-      ctx->all_sinks)
+  if (!eol && i && i->name && *i->name)
     {
-      g_hash_table_replace (ctx->all_sinks, g_strdup (i->name), GINT_TO_POINTER (i->mute != 0));
+      if (g_str_equal (i->name, ND_TV_NULL_SINK))
+        ctx->tv_sink_index = i->index;
+      else if (!g_str_has_prefix (i->name, ND_PA_SINK) &&
+               !g_str_has_prefix (i->name, ND_COMBINE_SINK) &&
+               ctx->all_sinks)
+        g_hash_table_replace (ctx->all_sinks, g_strdup (i->name), GINT_TO_POINTER (i->mute != 0));
+    }
+  if (eol)
+    pa_threaded_mainloop_signal (ctx->loop, 0);
+}
+
+void
+nd_audio_app_stream_free (NdAudioAppStream *stream)
+{
+  if (!stream)
+    return;
+  g_free (stream->app_name);
+  g_free (stream->media_name);
+  g_free (stream);
+}
+
+static void
+router_app_streams_cb (pa_context *c, const pa_sink_input_info *i, int eol, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  if (!eol && i && ctx->app_streams)
+    {
+      gboolean is_internal = (ctx->skip_module_idx != PA_INVALID_INDEX &&
+                              i->owner_module == ctx->skip_module_idx);
+      if (!is_internal && i->name && strstr (i->name, ND_COMBINE_SINK) != NULL)
+        is_internal = TRUE;
+      if (!is_internal)
+        {
+          const gchar *app = i->proplist ? pa_proplist_gets (i->proplist, PA_PROP_APPLICATION_NAME) : NULL;
+          const gchar *media = i->proplist ? pa_proplist_gets (i->proplist, PA_PROP_MEDIA_NAME) : NULL;
+          NdAudioAppStream *s = g_new0 (NdAudioAppStream, 1);
+          s->index = i->index;
+          s->app_name = g_strdup (app && *app ? app : (i->name && *i->name ? i->name : "Application"));
+          s->media_name = media && *media && g_strcmp0 (media, s->app_name) != 0 ? g_strdup (media) : NULL;
+          s->on_tv_sink = (ctx->tv_sink_index != PA_INVALID_INDEX && i->sink == ctx->tv_sink_index);
+          g_ptr_array_add (ctx->app_streams, s);
+        }
     }
   if (eol)
     pa_threaded_mainloop_signal (ctx->loop, 0);
@@ -1039,14 +1082,15 @@ router_pa_disconnect (RouterPaCtx *ctx, pa_context *pa)
     }
   g_clear_pointer (&ctx->default_sink, g_free);
   g_clear_pointer (&ctx->sink_inputs, g_array_unref);
+  g_clear_pointer (&ctx->app_streams, g_ptr_array_unref);
   g_clear_pointer (&ctx->all_sinks, g_hash_table_unref);
 }
 
-static void
+static guint
 router_move_all_inputs (RouterPaCtx *ctx, pa_context *pa, const gchar *target_sink, uint32_t skip_module)
 {
   if (!target_sink || !*target_sink)
-    return;
+    return 0;
   ctx->skip_module_idx = skip_module;
   g_clear_pointer (&ctx->sink_inputs, g_array_unref);
   ctx->sink_inputs = g_array_new (FALSE, FALSE, sizeof (uint32_t));
@@ -1055,6 +1099,24 @@ router_move_all_inputs (RouterPaCtx *ctx, pa_context *pa, const gchar *target_si
     {
       uint32_t idx = g_array_index (ctx->sink_inputs, uint32_t, i);
       router_wait_op (ctx, pa_context_move_sink_input_by_name (pa, idx, target_sink, router_success_cb, ctx));
+    }
+  return ctx->sink_inputs->len;
+}
+
+static void
+router_restore_mutes (NdAudioRouter *router, RouterPaCtx *ctx, pa_context *pa)
+{
+  if (!router->orig_mutes)
+    return;
+  GHashTableIter it;
+  gpointer k, v;
+  g_hash_table_iter_init (&it, router->orig_mutes);
+  while (g_hash_table_iter_next (&it, &k, &v))
+    {
+      const gchar *sname = k;
+      gboolean was_muted = GPOINTER_TO_INT (v) != 0;
+      router_wait_op (ctx, pa_context_set_sink_mute_by_name (pa, sname, was_muted ? 1 : 0,
+                                                             router_success_cb, ctx));
     }
 }
 
@@ -1072,6 +1134,7 @@ nd_audio_router_new (void)
 {
   NdAudioRouter *router = g_new0 (NdAudioRouter, 1);
   router->combine_module_idx = PA_INVALID_INDEX;
+  router->null_module_idx = PA_INVALID_INDEX;
   router->orig_mutes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   return router;
 }
@@ -1087,16 +1150,26 @@ nd_audio_router_free (NdAudioRouter *router)
   g_free (router);
 }
 
+gboolean
+nd_audio_router_has_tv_sink (NdAudioRouter *router)
+{
+  return router && router->null_module_idx != PA_INVALID_INDEX;
+}
+
 gchar *
 nd_audio_router_apply (NdAudioRouter      *router,
                        const gchar *const *local_sinks,
-                       gboolean            mute_local_if_empty)
+                       gboolean            isolate_tv_if_empty)
 {
   if (!router)
     return NULL;
 
   guint n_sinks = local_sinks ? g_strv_length ((gchar **) local_sinks) : 0;
-  RouterPaCtx ctx = { .loaded_idx = PA_INVALID_INDEX, .skip_module_idx = PA_INVALID_INDEX };
+  RouterPaCtx ctx = {
+    .loaded_idx = PA_INVALID_INDEX,
+    .skip_module_idx = PA_INVALID_INDEX,
+    .tv_sink_index = PA_INVALID_INDEX,
+  };
   pa_context *pa = NULL;
   if (!router_pa_connect (&ctx, &pa))
     return NULL;
@@ -1109,7 +1182,9 @@ nd_audio_router_apply (NdAudioRouter      *router,
   if (!router->saved)
     {
       router_wait_op (&ctx, pa_context_get_server_info (pa, router_server_cb, &ctx));
-      if (ctx.default_sink && !g_str_has_prefix (ctx.default_sink, ND_COMBINE_SINK))
+      if (ctx.default_sink &&
+          !g_str_has_prefix (ctx.default_sink, ND_COMBINE_SINK) &&
+          !g_str_has_prefix (ctx.default_sink, ND_TV_NULL_SINK))
         {
           g_free (router->orig_default_sink);
           router->orig_default_sink = g_strdup (ctx.default_sink);
@@ -1129,7 +1204,7 @@ nd_audio_router_apply (NdAudioRouter      *router,
       }
   }
 
-  /* Tear down any previous combine sink we loaded earlier. */
+  /* Tear down any previous virtual/combine sinks we loaded earlier. */
   if (router->combine_module_idx != PA_INVALID_INDEX)
     {
       if (router->orig_default_sink)
@@ -1142,65 +1217,106 @@ nd_audio_router_apply (NdAudioRouter      *router,
                                                       router_success_cb, &ctx));
       router->combine_module_idx = PA_INVALID_INDEX;
     }
-
-  /* Enforce mute state on every local sink:
-   * - Selected sinks are explicitly unmuted so they play audio.
-   * - Unselected sinks (e.g. Bluetooth when only PC Speakers is chosen, or all
-   *   local sinks when casting audio-only to the receiver) are explicitly muted
-   *   so stray/WirePlumber-pinned streams never leak sound to unchecked outputs. */
-  if (n_sinks > 0 || mute_local_if_empty)
+  if (router->null_module_idx != PA_INVALID_INDEX)
     {
+      if (router->orig_default_sink)
+        {
+          router_wait_op (&ctx, pa_context_set_default_sink (pa, router->orig_default_sink,
+                                                             router_success_cb, &ctx));
+          router_move_all_inputs (&ctx, pa, router->orig_default_sink, PA_INVALID_INDEX);
+        }
+      router_wait_op (&ctx, pa_context_unload_module (pa, router->null_module_idx,
+                                                      router_success_cb, &ctx));
+      router->null_module_idx = PA_INVALID_INDEX;
+    }
+
+  gchar *capture_sink = NULL;
+
+  if (n_sinks == 0 && isolate_tv_if_empty)
+    {
+      /* Isolated TV-only audio mode:
+       * Keep all PC speakers / Bluetooth UNMUTED and free for other apps (music, etc.),
+       * while routing the cast audio exclusively through a dedicated virtual null sink.
+       * Even if PC volume is at 100%, ZERO sound from the cast leaks to PC speakers. */
+      router_restore_mutes (router, &ctx, pa);
+      g_autofree gchar *args = g_strdup_printf (
+        "sink_name=%s sink_properties=device.description=Gnomecast-TV-Audio",
+        ND_TV_NULL_SINK);
+      ctx.loaded_idx = PA_INVALID_INDEX;
+      router_wait_op (&ctx, pa_context_load_module (pa, "module-null-sink", args,
+                                                    router_load_cb, &ctx));
+      if (ctx.loaded_idx != PA_INVALID_INDEX)
+        {
+          router->null_module_idx = ctx.loaded_idx;
+          guint moved = router_move_all_inputs (&ctx, pa, ND_TV_NULL_SINK, PA_INVALID_INDEX);
+          /* If apps are already playing (e.g. the movie), we moved them to TV and
+           * keep orig_default_sink as default so new apps (e.g. music) play on PC!
+           * If nothing is playing yet, set TV sink as default so pressing Play goes
+           * straight to the TV without leaking to PC speakers. */
+          if (moved == 0)
+            router_wait_op (&ctx, pa_context_set_default_sink (pa, ND_TV_NULL_SINK,
+                                                               router_success_cb, &ctx));
+          else if (router->orig_default_sink)
+            router_wait_op (&ctx, pa_context_set_default_sink (pa, router->orig_default_sink,
+                                                               router_success_cb, &ctx));
+          capture_sink = g_strdup (ND_TV_NULL_SINK);
+        }
+    }
+  else if (n_sinks > 0)
+    {
+      /* Enforce mute state on every local sink:
+       * - Selected sinks are explicitly unmuted so they play audio.
+       * - Unselected sinks (e.g. Bluetooth when only PC Speakers is chosen) are
+       *   explicitly muted so stray/WirePlumber-pinned streams never leak sound. */
       GHashTableIter it;
       gpointer k, v;
       g_hash_table_iter_init (&it, ctx.all_sinks);
       while (g_hash_table_iter_next (&it, &k, &v))
         {
           const gchar *sname = k;
-          gboolean selected = n_sinks > 0 && strv_contains_sink (local_sinks, n_sinks, sname);
+          gboolean selected = strv_contains_sink (local_sinks, n_sinks, sname);
           router_wait_op (&ctx, pa_context_set_sink_mute_by_name (pa, sname, selected ? 0 : 1,
                                                                   router_success_cb, &ctx));
         }
-    }
 
-  gchar *capture_sink = NULL;
-
-  if (n_sinks == 1)
-    {
-      const gchar *target = local_sinks[0];
-      if (target && *target)
+      if (n_sinks == 1)
         {
-          router_wait_op (&ctx, pa_context_set_default_sink (pa, target, router_success_cb, &ctx));
-          router_move_all_inputs (&ctx, pa, target, PA_INVALID_INDEX);
-          capture_sink = g_strdup (target);
-        }
-    }
-  else if (n_sinks >= 2)
-    {
-      g_autoptr(GString) slaves = g_string_new (NULL);
-      for (guint i = 0; i < n_sinks; i++)
-        {
-          const gchar *s = local_sinks[i];
-          if (!s || !*s || strpbrk (s, " \t\n\r,\"'=") != NULL)
-            continue;
-          if (slaves->len > 0)
-            g_string_append_c (slaves, ',');
-          g_string_append (slaves, s);
-        }
-      if (slaves->len > 0)
-        {
-          g_autofree gchar *args = g_strdup_printf (
-            "sink_name=%s slaves=%s sink_properties=device.description=Gnomecast-Multi-Audio",
-            ND_COMBINE_SINK, slaves->str);
-          ctx.loaded_idx = PA_INVALID_INDEX;
-          router_wait_op (&ctx, pa_context_load_module (pa, "module-combine-sink", args,
-                                                        router_load_cb, &ctx));
-          if (ctx.loaded_idx != PA_INVALID_INDEX)
+          const gchar *target = local_sinks[0];
+          if (target && *target)
             {
-              router->combine_module_idx = ctx.loaded_idx;
-              router_wait_op (&ctx, pa_context_set_default_sink (pa, ND_COMBINE_SINK,
-                                                                 router_success_cb, &ctx));
-              router_move_all_inputs (&ctx, pa, ND_COMBINE_SINK, router->combine_module_idx);
-              capture_sink = g_strdup (ND_COMBINE_SINK);
+              router_wait_op (&ctx, pa_context_set_default_sink (pa, target, router_success_cb, &ctx));
+              router_move_all_inputs (&ctx, pa, target, PA_INVALID_INDEX);
+              capture_sink = g_strdup (target);
+            }
+        }
+      else
+        {
+          g_autoptr(GString) slaves = g_string_new (NULL);
+          for (guint i = 0; i < n_sinks; i++)
+            {
+              const gchar *s = local_sinks[i];
+              if (!s || !*s || strpbrk (s, " \t\n\r,\"'=") != NULL)
+                continue;
+              if (slaves->len > 0)
+                g_string_append_c (slaves, ',');
+              g_string_append (slaves, s);
+            }
+          if (slaves->len > 0)
+            {
+              g_autofree gchar *args = g_strdup_printf (
+                "sink_name=%s slaves=%s sink_properties=device.description=Gnomecast-Multi-Audio",
+                ND_COMBINE_SINK, slaves->str);
+              ctx.loaded_idx = PA_INVALID_INDEX;
+              router_wait_op (&ctx, pa_context_load_module (pa, "module-combine-sink", args,
+                                                            router_load_cb, &ctx));
+              if (ctx.loaded_idx != PA_INVALID_INDEX)
+                {
+                  router->combine_module_idx = ctx.loaded_idx;
+                  router_wait_op (&ctx, pa_context_set_default_sink (pa, ND_COMBINE_SINK,
+                                                                     router_success_cb, &ctx));
+                  router_move_all_inputs (&ctx, pa, ND_COMBINE_SINK, router->combine_module_idx);
+                  capture_sink = g_strdup (ND_COMBINE_SINK);
+                }
             }
         }
     }
@@ -1209,13 +1325,62 @@ nd_audio_router_apply (NdAudioRouter      *router,
   return capture_sink;
 }
 
+GPtrArray *
+nd_audio_router_list_apps (NdAudioRouter *router)
+{
+  g_autoptr(GPtrArray) apps = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_audio_app_stream_free);
+  if (!router)
+    return g_steal_pointer (&apps);
+
+  RouterPaCtx ctx = {
+    .loaded_idx = PA_INVALID_INDEX,
+    .skip_module_idx = router->combine_module_idx,
+    .tv_sink_index = PA_INVALID_INDEX,
+  };
+  pa_context *pa = NULL;
+  if (!router_pa_connect (&ctx, &pa))
+    return g_steal_pointer (&apps);
+
+  ctx.all_sinks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  router_wait_op (&ctx, pa_context_get_sink_info_list (pa, router_all_sinks_cb, &ctx));
+
+  ctx.app_streams = g_ptr_array_ref (apps);
+  router_wait_op (&ctx, pa_context_get_sink_input_info_list (pa, router_app_streams_cb, &ctx));
+  router_pa_disconnect (&ctx, pa);
+  return g_steal_pointer (&apps);
+}
+
+gboolean
+nd_audio_router_move_app (NdAudioRouter *router, guint32 sink_input_idx, gboolean to_tv_sink)
+{
+  if (!router)
+    return FALSE;
+  const gchar *target = to_tv_sink ? ND_TV_NULL_SINK : router->orig_default_sink;
+  if (!target || !*target)
+    return FALSE;
+
+  RouterPaCtx ctx = { .loaded_idx = PA_INVALID_INDEX, .skip_module_idx = PA_INVALID_INDEX };
+  pa_context *pa = NULL;
+  if (!router_pa_connect (&ctx, &pa))
+    return FALSE;
+
+  router_wait_op (&ctx, pa_context_move_sink_input_by_name (pa, sink_input_idx, target,
+                                                            router_success_cb, &ctx));
+  router_pa_disconnect (&ctx, pa);
+  return TRUE;
+}
+
 void
 nd_audio_router_restore (NdAudioRouter *router)
 {
   if (!router || !router->saved)
     return;
 
-  RouterPaCtx ctx = { .loaded_idx = PA_INVALID_INDEX, .skip_module_idx = PA_INVALID_INDEX };
+  RouterPaCtx ctx = {
+    .loaded_idx = PA_INVALID_INDEX,
+    .skip_module_idx = PA_INVALID_INDEX,
+    .tv_sink_index = PA_INVALID_INDEX,
+  };
   pa_context *pa = NULL;
   if (router_pa_connect (&ctx, &pa))
     {
@@ -1230,25 +1395,19 @@ nd_audio_router_restore (NdAudioRouter *router)
           router_wait_op (&ctx, pa_context_unload_module (pa, router->combine_module_idx,
                                                           router_success_cb, &ctx));
         }
-      if (router->orig_mutes)
+      if (router->null_module_idx != PA_INVALID_INDEX)
         {
-          GHashTableIter it;
-          gpointer k, v;
-          g_hash_table_iter_init (&it, router->orig_mutes);
-          while (g_hash_table_iter_next (&it, &k, &v))
-            {
-              const gchar *sname = k;
-              gboolean was_muted = GPOINTER_TO_INT (v) != 0;
-              router_wait_op (&ctx, pa_context_set_sink_mute_by_name (pa, sname, was_muted ? 1 : 0,
-                                                                      router_success_cb, &ctx));
-            }
+          router_wait_op (&ctx, pa_context_unload_module (pa, router->null_module_idx,
+                                                          router_success_cb, &ctx));
         }
+      router_restore_mutes (router, &ctx, pa);
       router_pa_disconnect (&ctx, pa);
     }
 
   if (router->orig_mutes)
     g_hash_table_remove_all (router->orig_mutes);
   router->combine_module_idx = PA_INVALID_INDEX;
+  router->null_module_idx = PA_INVALID_INDEX;
   g_clear_pointer (&router->orig_default_sink, g_free);
   router->saved = FALSE;
 }

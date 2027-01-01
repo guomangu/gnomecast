@@ -559,6 +559,8 @@ audio_label_for_id (NdWindow *self, const gchar *id)
     return g_strdup (_("Muted"));
   if (g_str_has_prefix (id, "sink:gnomecast_multi_audio"))
     return g_strdup (_("Multi-output audio"));
+  if (g_str_has_prefix (id, "sink:gnomecast_tv_audio"))
+    return g_strdup (_("Isolated TV audio"));
   if (self->audio_devices)
     {
       for (guint i = 0; i < self->audio_devices->len; i++)
@@ -709,14 +711,73 @@ audio_outputs_dialog_closed (AdwDialog *dialog, NdWindow *self)
 }
 
 static void
+app_tv_switch_toggled (GtkSwitch *sw, GParamSpec *pspec, NdWindow *self)
+{
+  guint32 idx = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (sw), "sink-input-idx"));
+  gboolean to_tv = gtk_switch_get_active (sw);
+  nd_audio_router_move_app (self->audio_router, idx, to_tv);
+}
+
+static void
+populate_app_routing_list (NdWindow *self, GtkListBox *apps_list)
+{
+  if (!apps_list)
+    return;
+  GtkListBoxRow *old;
+  while ((old = gtk_list_box_get_row_at_index (apps_list, 0)))
+    gtk_list_box_remove (apps_list, GTK_WIDGET (old));
+
+  g_autoptr(GPtrArray) apps = nd_audio_router_list_apps (self->audio_router);
+  if (!apps || apps->len == 0)
+    {
+      GtkWidget *row = adw_action_row_new ();
+      adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), _("No active audio apps"));
+      adw_action_row_set_subtitle (ADW_ACTION_ROW (row),
+                                   _("Start playing a video or music, then click Refresh."));
+      gtk_list_box_append (apps_list, row);
+      return;
+    }
+
+  for (guint i = 0; i < apps->len; i++)
+    {
+      const NdAudioAppStream *s = g_ptr_array_index (apps, i);
+      GtkWidget *row = adw_action_row_new ();
+      adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), s->app_name);
+      if (s->media_name)
+        adw_action_row_set_subtitle (ADW_ACTION_ROW (row), s->media_name);
+      else
+        adw_action_row_set_subtitle (ADW_ACTION_ROW (row),
+                                     s->on_tv_sink ? _("TV only (silent on PC)") : _("PC speakers / Bluetooth"));
+      GtkWidget *sw = gtk_switch_new ();
+      gtk_widget_set_valign (sw, GTK_ALIGN_CENTER);
+      gtk_switch_set_active (GTK_SWITCH (sw), s->on_tv_sink);
+      gtk_widget_set_tooltip_text (sw, _("ON = TV only · OFF = PC"));
+      g_object_set_data (G_OBJECT (sw), "sink-input-idx", GUINT_TO_POINTER (s->index));
+      g_signal_connect_object (sw, "notify::active", G_CALLBACK (app_tv_switch_toggled), self, 0);
+      adw_action_row_add_suffix (ADW_ACTION_ROW (row), sw);
+      adw_action_row_set_activatable_widget (ADW_ACTION_ROW (row), sw);
+      gtk_list_box_append (apps_list, row);
+    }
+}
+
+static void
+refresh_app_routing_clicked (GtkButton *btn, NdWindow *self)
+{
+  GtkListBox *apps_list = g_object_get_data (G_OBJECT (btn), "apps-list");
+  populate_app_routing_list (self, apps_list);
+}
+
+static void
 show_audio_outputs_dialog (NdWindow *self)
 {
   if (self->audio_outputs_dialog)
     return;
   AdwDialog *dialog = adw_dialog_new ();
   adw_dialog_set_title (dialog, _("Local audio outputs"));
-  adw_dialog_set_content_width (dialog, 400);
-  adw_dialog_set_content_height (dialog, 360);
+  adw_dialog_set_content_width (dialog, 420);
+  adw_dialog_set_content_height (dialog, 460);
   self->audio_outputs_dialog = dialog;
   g_signal_connect_object (dialog, "closed", G_CALLBACK (audio_outputs_dialog_closed), self, 0);
 
@@ -730,7 +791,7 @@ show_audio_outputs_dialog (NdWindow *self)
   gtk_widget_set_margin_end (outer, 12);
 
   GtkWidget *desc = gtk_label_new (
-    _("Select one or more local outputs (PC speakers, Bluetooth…) to play audio simultaneously. Uncheck all to keep the PC silent."));
+    _("Select one or more local outputs (PC speakers, Bluetooth…) to play audio simultaneously. Uncheck all to isolate the cast audio on the TV while keeping your PC free for music."));
   gtk_label_set_wrap (GTK_LABEL (desc), TRUE);
   gtk_label_set_xalign (GTK_LABEL (desc), 0);
   gtk_widget_add_css_class (desc, "dim-label");
@@ -741,6 +802,37 @@ show_audio_outputs_dialog (NdWindow *self)
   gtk_widget_add_css_class (list, "boxed-list");
   render_audio_outputs_list (self, GTK_LIST_BOX (list), FALSE, TRUE);
   gtk_box_append (GTK_BOX (outer), list);
+
+  if (nd_audio_router_has_tv_sink (self->audio_router))
+    {
+      GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+      GtkWidget *apps_lbl = gtk_label_new (_("Applications → TV only"));
+      gtk_label_set_xalign (GTK_LABEL (apps_lbl), 0);
+      gtk_widget_set_hexpand (apps_lbl, TRUE);
+      gtk_widget_add_css_class (apps_lbl, "heading");
+      gtk_box_append (GTK_BOX (hdr), apps_lbl);
+
+      GtkWidget *ref_btn = gtk_button_new_from_icon_name ("view-refresh-symbolic");
+      gtk_widget_add_css_class (ref_btn, "flat");
+      gtk_widget_set_tooltip_text (ref_btn, _("Refresh active audio apps"));
+      gtk_box_append (GTK_BOX (hdr), ref_btn);
+      gtk_box_append (GTK_BOX (outer), hdr);
+
+      GtkWidget *apps_desc = gtk_label_new (
+        _("Toggle ON to send an app exclusively to the TV (0% on PC even at 100% volume). Toggle OFF to play it on your PC (e.g. music)."));
+      gtk_label_set_wrap (GTK_LABEL (apps_desc), TRUE);
+      gtk_label_set_xalign (GTK_LABEL (apps_desc), 0);
+      gtk_widget_add_css_class (apps_desc, "dim-label");
+      gtk_box_append (GTK_BOX (outer), apps_desc);
+
+      GtkWidget *apps_list = gtk_list_box_new ();
+      gtk_list_box_set_selection_mode (GTK_LIST_BOX (apps_list), GTK_SELECTION_NONE);
+      gtk_widget_add_css_class (apps_list, "boxed-list");
+      g_object_set_data (G_OBJECT (ref_btn), "apps-list", apps_list);
+      g_signal_connect_object (ref_btn, "clicked", G_CALLBACK (refresh_app_routing_clicked), self, 0);
+      populate_app_routing_list (self, GTK_LIST_BOX (apps_list));
+      gtk_box_append (GTK_BOX (outer), apps_list);
+    }
 
   GtkWidget *scroll = gtk_scrolled_window_new ();
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll),
@@ -2150,6 +2242,8 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   launch_pending_extra_targets (self);
 }
 
+static void portal_created (GObject *object, GAsyncResult *result, gpointer data);
+
 static void
 framing_response (AdwAlertDialog *dialog, const gchar *response, CastRequest *request)
 {
@@ -2157,6 +2251,24 @@ framing_response (AdwAlertDialog *dialog, const gchar *response, CastRequest *re
   if (!self || self->framing_dialog != ADW_DIALOG (dialog))
     return;
   self->framing_dialog = NULL;
+  if (g_str_equal (response, "virtual"))
+    {
+      if (self->session)
+        {
+          g_signal_handlers_disconnect_by_data (self->session, self);
+          xdp_session_close (self->session);
+          g_clear_object (&self->session);
+        }
+      if (self->virtual_display_button)
+        gtk_check_button_set_active (self->virtual_display_button, TRUE);
+      xdp_portal_create_screencast_session (self->portal,
+                                            XDP_OUTPUT_VIRTUAL,
+                                            XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
+                                            XDP_PERSIST_MODE_NONE, NULL,
+                                            nd_cast_session_get_cancellable (self->cast),
+                                            portal_created, cast_request_new (self, request->generation));
+      return;
+    }
   if (!g_str_equal (response, "fill") && !g_str_equal (response, "fit"))
     {
       stop_cast (self);
@@ -2203,9 +2315,11 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
   update_diagnostics (self);
   self->framing_dialog = adw_alert_dialog_new (
     _("Window framing"),
-    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nNote: GNOME pauses rendering of windows on inactive workspaces. To keep a video playing smoothly while using other workspaces, either enable Virtual display before casting or press Alt+Space on the shared window and choose Always on Visible Workspace."));
+    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nImportant: GNOME/Wayland throttles hidden windows on other workspaces to ~1 frame every 5 seconds. For smooth 60 Hz video while doing something else on your PC, switch to a Virtual display (drag your video window onto it)."));
   AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->framing_dialog);
-  adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "fit", _("Show entire window"),
+  adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"),
+                                  "virtual", _("Use Virtual display (smooth)"),
+                                  "fit", _("Show entire window"),
                                   "fill", _("Fill screen"), NULL);
   adw_alert_dialog_set_default_response (dialog, "fill");
   adw_alert_dialog_set_response_appearance (dialog, "fill", ADW_RESPONSE_SUGGESTED);
