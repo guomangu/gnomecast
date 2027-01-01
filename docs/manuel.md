@@ -1,6 +1,6 @@
 # Diffuser avec Gnomecast
 
-Ce guide décrit la préversion 14 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
+Ce guide décrit la préversion 15 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
 
 ## Partager une application, un écran ou le bureau
 
@@ -25,6 +25,8 @@ Le portail ne propose pas de verrouiller la diffusion sur un espace de travail G
 Après un refus, choisissez à nouveau le récepteur si vous souhaitez partager. Pendant une connexion, **Annuler** met fin à la tentative. Une cible audio seule ne peut pas recevoir le bureau.
 
 ## Essayer les récepteurs
+
+**FastCast sur Fire TV Stick.** Si le délai de connexion expire pendant le partage du bureau en direct avec AirPlay, ouvrez **FastCast** sur la clé, actualisez la liste dans Gnomecast puis sélectionnez le même récepteur en **DLNA** si cette option apparaît. Gnomecast ne change pas automatiquement de protocole. Sur la clé testée, l’utilisateur a confirmé la lecture d’un fichier MP4 et la diffusion du bureau en direct sans son via DLNA.
 
 **Fire TV Stick.** Si la clé propose la duplication d’écran, ouvrez ce mode et restez sur l’écran d’attente. Cherchez la ligne **Miracast · P2P**. Gardez le Wi-Fi activé sur le PC même si la connexion Internet passe par Ethernet. Ce parcours emploie Wi-Fi Direct. Les réglages multicast du réseau local ne suffisent pas à le tester.
 
@@ -51,9 +53,9 @@ Choisissez le mode automatique dans le dialogue pour laisser NetworkManager attr
 
 **Freebox Révolution.** Allumez le Player et vérifiez les fonctions de réception activées. Cherchez une cible vidéo DLNA ou AirPlay. Une Freebox proposant un partage de fichiers ou une sortie audio seule ne démontre pas la réception vidéo. Si un fichier court fonctionne et que le bureau reste noir, le lecteur peut refuser le direct MPEG-TS ou HLS. Relevez la dernière étape affichée avant de changer de protocole.
 
-**Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 14 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.
+**Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 15 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.
 
-**AirPlay.** La préversion 14 prend en charge les récepteurs vidéo AirPlay 1 annonçant HLS sans protection. Les appareils protégés de cette génération restent incompatibles. Pour AirPlay 2, entrez dans Gnomecast le code à quatre chiffres affiché sur le récepteur si demandé. Utilisez la commande d’oubli des appairages quand la lecture est arrêtée. Les données d’appairage restent en mémoire et peuvent être redemandées à la session suivante.
+**AirPlay.** La préversion 15 prend en charge les récepteurs vidéo AirPlay 1 annonçant HLS sans protection. Les appareils protégés de cette génération restent incompatibles. Pour AirPlay 2, entrez dans Gnomecast le code à quatre chiffres affiché sur le récepteur si demandé. Utilisez la commande d’oubli des appairages quand la lecture est arrêtée. Les données d’appairage restent en mémoire et peuvent être redemandées à la session suivante.
 
 ## Lire un fichier sans montrer le bureau
 
