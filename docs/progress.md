@@ -271,3 +271,6 @@ Contrôles séparés Cast et DLNA, sans écriture initiale. AirPlay indisponible
 
 ### 8aa — Diagnostic du direct sur Fire TV
 À f0bedd0, erreurs de commande distinctes des requêtes HEAD, rejet, playlist seule et GET sans données. Go -race et 10 tests ciblés sur chacune des Fedora 44 et 45 réussis. Voir [audit Fire TV](audit-fire-tv.md) pour les deux essais matériels réussis avec la preview14.
+
+### 8ab — Orientation vers DLNA
+À d1592b4, conseil manuel limité au délai de commande du direct AirPlay. 18 scénarios de diagnostic par Fedora 44 et 45, catalogues français contrôlés. Manuel, README des sources et guide de construction revus.
