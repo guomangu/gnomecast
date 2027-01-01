@@ -100,3 +100,42 @@ func TestLiveBytesAloneCannotConfirm(t *testing.T) {
 	default:
 	}
 }
+
+func TestLivePlayBeforeReady(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		accepted     bool
+		result, want error
+	}{
+		{"no-response", false, nil, errPlayTimeout},
+		{"rejected", false, errPlayRejected, errPlayRejected},
+		{"failed", false, errPlayFailed, errPlayFailed},
+		{"accepted-no-media", true, nil, errHTTPUnreachable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := newTransportTrace()
+			trace.listen(1234)
+			playing := make(chan struct{})
+			err := superviseLive(t.Context(), 100*time.Millisecond, playing, trace.firstMedia,
+				nil, nil, trace.stop, nil,
+				func(ctx context.Context, _ chan<- struct{}, _ pinPrompt) error {
+					if tc.accepted {
+						markLiveAccepted(ctx)
+					}
+					if tc.result != nil {
+						return tc.result
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}, trace)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			select {
+			case <-playing:
+				t.Fatal("playing before receiver readiness")
+			default:
+			}
+		})
+	}
+}
