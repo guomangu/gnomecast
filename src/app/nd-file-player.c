@@ -316,6 +316,9 @@ error_message (NdFilePlayer *self, const gchar *code)
     return _("Check screen sharing permission and the PipeWire session, then choose the screen again.");
   if (self->desktop && g_str_equal (code, "PLAY_REJECTED"))
     return _("The AirPlay 1 receiver rejected /play. Check live video support or try another protocol.");
+  if (self->desktop && g_str_equal (code, "PLAY_TIMEOUT") &&
+      self->route && g_strcmp0 (self->route->protocol, "airplay") == 0)
+    return _("The playback command timed out. If available, select the same receiver via DLNA.");
   if (self->desktop && g_str_equal (code, "PLAY_TIMEOUT"))
     return _("The playback command timed out. Check that the receiver is awake and retry.");
   if (self->desktop && g_str_equal (code, "PLAY_FAILED"))
