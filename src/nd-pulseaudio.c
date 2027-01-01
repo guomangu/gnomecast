@@ -530,6 +530,30 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
   server = g_strdup (pa_context_get_server (self->context));
   pa_threaded_mainloop_unlock (self->mainloop);
 
+  /* Prefer native PipeWire audio sink capture (stream.capture.sink=true),
+   * matching Go2TV: this captures pre-mute/pre-volume system audio so Miracast
+   * keeps playing sound on the TV even when laptop speakers are muted. */
+  if (self->monitor_device)
+    {
+      g_autofree gchar *pw_name = g_strdup_printf ("pipewire-audio-source-%s", self->uuid);
+      src = gst_element_factory_make ("pipewiresrc", pw_name);
+      if (src)
+        {
+          GstStructure *props = gst_structure_new ("props",
+                                                   "media.type", G_TYPE_STRING, "Audio",
+                                                   "media.category", G_TYPE_STRING, "Capture",
+                                                   "media.role", G_TYPE_STRING, "Screen",
+                                                   "stream.capture.sink", G_TYPE_BOOLEAN, TRUE,
+                                                   NULL);
+          g_object_set (src,
+                        "stream-properties", props,
+                        "do-timestamp", TRUE,
+                        NULL);
+          gst_structure_free (props);
+          return g_steal_pointer (&src);
+        }
+    }
+
   g_autofree gchar *element_name = g_strdup_printf ("pulseaudio-source-%s", self->uuid);
   src = gst_element_factory_make ("pulsesrc", element_name);
   if (!src)
