@@ -20,18 +20,46 @@ import (
 // Implement Preferences in process memory only. One store per route prevents
 // address fallback from carrying credentials over to a different device.
 type pairCache struct {
-	mu      sync.Mutex
-	records map[string]string
+	mu       sync.Mutex
+	records  map[string]string
+	onChange func(map[string]string)
 }
 
 func (p *pairCache) String(k string) string { p.mu.Lock(); defer p.mu.Unlock(); return p.records[k] }
 func (p *pairCache) SetString(k, v string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.records == nil {
 		p.records = make(map[string]string)
 	}
+	changed := p.records[k] != v
 	p.records[k] = v
+	var snap map[string]string
+	cb := p.onChange
+	if changed && cb != nil {
+		snap = make(map[string]string, len(p.records))
+		for rk, rv := range p.records {
+			snap[rk] = rv
+		}
+	}
+	p.mu.Unlock()
+	if snap != nil {
+		cb(snap)
+	}
+}
+func (p *pairCache) load(records map[string]string) {
+	if len(records) == 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.records == nil {
+		p.records = make(map[string]string, len(records))
+	}
+	for k, v := range records {
+		if k != "" && v != "" && len(p.records) < 32 {
+			p.records[k] = v
+		}
+	}
 }
 func (p *pairCache) clear() { p.mu.Lock(); defer p.mu.Unlock(); clear(p.records) }
 

@@ -23,6 +23,7 @@ type request struct {
 	Generation                 uint64
 	Route                      route
 	PIN                        string
+	Credentials                map[string]string `json:"credentials,omitempty"`
 	Source                     sourceSpec
 	Mixer                      bool            `json:"mixer,omitempty"`
 	Volume                     json.RawMessage `json:"volume,omitempty"`
@@ -151,6 +152,13 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 	enc := json.NewEncoder(out)
 	var keys pairCache
 	defer keys.clear()
+	credUpdates := make(chan map[string]string, 4)
+	keys.onChange = func(snap map[string]string) {
+		select {
+		case credUpdates <- snap:
+		default:
+		}
+	}
 	challenges := make(chan challenge)
 	var pending *challenge
 	var controls chan fileCommand
@@ -260,6 +268,14 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 					if err := publish(announcement{route: e.route}, now); err != nil {
 						return err
 					}
+				}
+			}
+		case creds := <-credUpdates:
+			if state != "stopping" && active.Session != "" {
+				seq++
+				m := message{"v": 1, "session": active.Session, "generation": active.Generation, "seq": seq, "event": "pair_credentials", "credentials": creds}
+				if err := enc.Encode(m); err != nil {
+					return err
 				}
 			}
 		case prompt := <-challenges:
@@ -512,6 +528,10 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 			}
 			if start {
 				r.PIN = ""
+				if len(r.Credentials) > 0 {
+					keys.load(r.Credentials)
+					r.Credentials = nil
+				}
 				active = r
 				seq = 0
 				state = "connecting"

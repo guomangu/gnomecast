@@ -163,6 +163,7 @@ struct _NdWindow
   GtkLabel        *conversion_note;
   NdSourceSpec    *media;
   NdFilePlayer    *player;
+  GHashTable      *airplay_credentials;
   NdRoute         *desktop_route;
   AdwDialog       *pair_dialog;
   NdFilePlayer    *pair_player;
@@ -1682,6 +1683,30 @@ desktop_route_present (NdWindow *self)
 }
 
 static void
+store_airplay_credentials (NdFilePlayer *player, const gchar *device_id,
+                           const gchar *blob, NdWindow *self)
+{
+  if (self->airplay_credentials && device_id && *device_id && blob && *blob)
+    g_hash_table_replace (self->airplay_credentials, g_strdup (device_id), g_strdup (blob));
+}
+
+static void
+apply_airplay_credentials (NdWindow *self, NdFilePlayer *player, const NdRoute *route)
+{
+  const gchar *creds = (self->airplay_credentials && route && route->device) ?
+    g_hash_table_lookup (self->airplay_credentials, route->device) : NULL;
+  nd_file_player_set_credentials (player, creds);
+}
+
+static void
+forget_airplay_pairings (NdWindow *self)
+{
+  if (self->airplay_credentials)
+    g_hash_table_remove_all (self->airplay_credentials);
+  nd_file_player_forget (self->player);
+}
+
+static void
 start_portal_stream (NdWindow *self, CastRequest *request)
 {
   guint32 node = request->node;
@@ -1722,6 +1747,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
       capture_failed (self, _("The PipeWire connection could not be opened."));
       return;
     }
+  apply_airplay_credentials (self, self->player, self->desktop_route);
   nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
                                 self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
                                 self->economy, self->software);
@@ -2110,6 +2136,7 @@ show_go_route (NdWindow *self, NdRoute *route)
         {
           clear_p2p_result (self);
           self->file_route = nd_route_copy (route);
+          apply_airplay_credentials (self, self->player, self->file_route);
           nd_file_player_start (self->player, self->media, self->file_route);
           launch_pending_extra_targets (self);
         }
@@ -2273,6 +2300,7 @@ multi_target_start_player (MultiTarget *target)
           render_multi_targets (self);
           return;
         }
+      apply_airplay_credentials (self, target->player, target->route);
       nd_file_player_start_desktop (target->player, target->route, fd, self->portal_node,
                                     self->fill_window, self->share_audio,
                                     self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
@@ -2280,6 +2308,7 @@ multi_target_start_player (MultiTarget *target)
     }
   else if (self->media)
     {
+      apply_airplay_credentials (self, target->player, target->route);
       nd_file_player_start (target->player, self->media, target->route);
     }
   render_multi_targets (self);
@@ -2434,6 +2463,8 @@ add_extra_target (NdWindow *self, const NdRoute *route)
   target->route = nd_route_copy (route);
   target->player = nd_file_player_new ();
   target->state = g_strdup ("connecting");
+  g_signal_connect_object (target->player, "credentials",
+                           G_CALLBACK (store_airplay_credentials), self, 0);
   g_signal_connect (target->player, "state", G_CALLBACK (multi_target_state_cb), target);
   g_ptr_array_add (self->extra_targets, target);
   multi_target_start_player (target);
@@ -2567,6 +2598,7 @@ primary_reconnect_cb (gpointer data)
         }
       self->diagnostic_phase = _("Reconnecting…");
       update_diagnostics (self);
+      apply_airplay_credentials (self, self->player, self->desktop_route);
       nd_file_player_start_desktop (self->player, self->desktop_route, fd, self->portal_node,
                                     self->fill_window, self->share_audio,
                                     self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
@@ -3436,6 +3468,7 @@ gnome_nd_window_dispose (GObject *obj)
   close_pair_dialog (self);
   stop_all_extra_targets (self);
   g_clear_pointer (&self->selected_routes, g_hash_table_unref);
+  g_clear_pointer (&self->airplay_credentials, g_hash_table_unref);
   g_clear_object (&self->selected_native_sink);
   g_clear_pointer (&self->pending_extra_routes, g_ptr_array_unref);
   g_clear_pointer (&self->extra_targets, g_ptr_array_unref);
@@ -3572,6 +3605,7 @@ gnome_nd_window_init (NdWindow *self)
   self->routes = nd_route_store_new ();
   self->selected_routes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
                                                  (GDestroyNotify) nd_route_free);
+  self->airplay_credentials = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   self->pending_extra_routes = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_route_free);
   self->extra_targets = g_ptr_array_new_with_free_func ((GDestroyNotify) multi_target_free);
   g_signal_connect_object (self->multi_cast_start, "clicked",
@@ -3635,6 +3669,7 @@ gnome_nd_window_init (NdWindow *self)
       g_signal_connect_object (self->file_volume, "value-changed", G_CALLBACK (volume_changed), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->file_mute, "toggled", G_CALLBACK (mute_changed), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->player, "progress", G_CALLBACK (player_progress), self, 0);
+      g_signal_connect_object (self->player, "credentials", G_CALLBACK (store_airplay_credentials), self, 0);
       g_signal_connect_object (self->player, "state", G_CALLBACK (player_state), self, 0);
       const gchar *software_help = _("Hardware acceleration is automatic when unchecked. Software encoding uses the CPU and may increase its load.");
       gtk_widget_set_tooltip_text (GTK_WIDGET (self->software_button), software_help);
@@ -3657,7 +3692,7 @@ gnome_nd_window_init (NdWindow *self)
       g_signal_connect_object (self->choose_file, "clicked",
                                G_CALLBACK (choose_media), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->forget_pairing, "clicked",
-                               G_CALLBACK (nd_file_player_forget), self->player, G_CONNECT_SWAPPED);
+                               G_CALLBACK (forget_airplay_pairings), self, G_CONNECT_SWAPPED);
       source_changed (self);
       refresh_networks (self);
     }

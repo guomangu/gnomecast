@@ -20,6 +20,7 @@ struct _NdFilePlayer
   NdSourceSpec *media;
   gchar *uuid;
   gchar *pending;
+  gchar *credentials_json;
   gint64 generation;
   gint64 sequence;
   guint timer;
@@ -61,6 +62,7 @@ static guint state_signal;
 static guint mixer_signal;
 static guint progress_signal;
 static guint transport_signal;
+static guint credentials_signal;
 
 static void
 drop_client (NdFilePlayer *self)
@@ -242,6 +244,17 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
   if (g_str_equal (op, "start"))
     {
       const NdRoute *r = self->route;
+      if (self->credentials_json && *self->credentials_json)
+        {
+          g_autoptr(JsonParser) cp = json_parser_new ();
+          if (json_parser_load_from_data (cp, self->credentials_json, -1, NULL))
+            {
+              JsonNode *cn = json_parser_get_root (cp);
+              if (cn && JSON_NODE_HOLDS_OBJECT (cn))
+                json_object_set_object_member (request, "credentials",
+                                               json_object_ref (json_node_get_object (cn)));
+            }
+        }
       JsonObject *route = json_object_new ();
       JsonObject *source = json_object_new ();
       json_object_set_string_member (route, "protocol", r->protocol);
@@ -492,6 +505,19 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
       number_field (obj, "generation") != self->generation || seq <= self->sequence)
     return;
   const gchar *event = text_field (obj, "event");
+  if (g_str_equal (event, "pair_credentials"))
+    {
+      JsonNode *creds = json_object_get_member (obj, "credentials");
+      if (creds && JSON_NODE_HOLDS_OBJECT (creds) && self->route && self->route->device)
+        {
+          self->sequence = seq;
+          g_autofree gchar *blob = json_to_string (creds, FALSE);
+          g_free (self->credentials_json);
+          self->credentials_json = g_strdup (blob);
+          g_signal_emit (self, credentials_signal, 0, self->route->device, blob);
+        }
+      return;
+    }
   if (g_str_equal (event, "mixer") || g_str_equal (event, "mixer_changed"))
     {
       file_mixer (self, obj, seq, g_str_equal (event, "mixer_changed"));
@@ -689,6 +715,13 @@ nd_file_player_pair (NdFilePlayer *self, const gchar *pin)
     }
 }
 
+void
+nd_file_player_set_credentials (NdFilePlayer *self, const gchar *credentials_json)
+{
+  g_free (self->credentials_json);
+  self->credentials_json = credentials_json && *credentials_json ? g_strdup (credentials_json) : NULL;
+}
+
 gboolean
 nd_file_player_set_paused (NdFilePlayer *self, gboolean paused)
 {
@@ -762,6 +795,7 @@ nd_file_player_forget (NdFilePlayer *self)
 {
   if (nd_file_player_busy (self))
     return;
+  g_clear_pointer (&self->credentials_json, g_free);
   self->forgetting = TRUE;
   if (self->ready)
     command (self, "forget", NULL);
@@ -775,6 +809,7 @@ nd_file_player_dispose (GObject *object)
   NdFilePlayer *self = ND_FILE_PLAYER (object);
   drop_client (self);
   reset (self);
+  g_clear_pointer (&self->credentials_json, g_free);
   G_OBJECT_CLASS (nd_file_player_parent_class)->dispose (object);
 }
 
@@ -782,6 +817,8 @@ static void
 nd_file_player_class_init (NdFilePlayerClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = nd_file_player_dispose;
+  credentials_signal = g_signal_new ("credentials", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
+                                     0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
   transport_signal = g_signal_new ("transport", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,
                                    0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_STRING);
   mixer_signal = g_signal_new ("mixer", ND_TYPE_FILE_PLAYER, G_SIGNAL_RUN_LAST,

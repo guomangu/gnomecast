@@ -28,6 +28,7 @@ const gchar *nd_file_player_get_encoder (NdFilePlayer *self);
  * Always consumes fd. Desktop playing detail is "live" or "video_only". */
 void nd_file_player_start_desktop (NdFilePlayer *self, const NdRoute *route, int fd, guint32 node, gboolean fill, gboolean audio, gboolean window, gboolean economy, gboolean software);
 void nd_file_player_pair (NdFilePlayer *self, const gchar *pin);
+void nd_file_player_set_credentials (NdFilePlayer *self, const gchar *credentials_json);
 /* File only. TRUE means submitted, not confirmed. Keep the previous state
  * until paused, playing, control_failed or a terminal event arrives. */
 gboolean nd_file_player_set_paused (NdFilePlayer *self, gboolean paused);
