@@ -27,11 +27,11 @@ void           nd_relay_target_free      (NdRelayTarget *target);
 
 /* Signals:
  * - "refresh-targets" ()
- * - "relay-native-start" (NdSink *sink, const gchar *media_url, gboolean live)
- * - "relay-native-stop" ()
+ * - "relay-native-start" (const gchar *relay_id, NdSink *sink, const gchar *media_url, gboolean live)
+ * - "relay-native-stop" (const gchar *relay_id) -- empty/NULL stops all native relays
  * - "running-changed" (gboolean running)
  */
-GtkWidget *nd_receiver_page_new              (void);
+GtkWidget *nd_receiver_page_new              (gpointer        avahi_client);
 void       nd_receiver_page_set_interface    (NdReceiverPage *self,
                                               const gchar    *iface);
 void       nd_receiver_page_set_options      (NdReceiverPage *self,
@@ -40,6 +40,7 @@ void       nd_receiver_page_set_options      (NdReceiverPage *self,
 void       nd_receiver_page_set_targets      (NdReceiverPage *self,
                                               GPtrArray      *targets); /* element-type NdRelayTarget */
 void       nd_receiver_page_set_native_state (NdReceiverPage *self,
+                                              const gchar    *relay_id,
                                               const gchar    *state,
                                               const gchar    *detail);
 gboolean   nd_receiver_page_is_running       (NdReceiverPage *self);

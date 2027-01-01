@@ -37,6 +37,7 @@ type receiverRequest struct {
 	EnableDLNA     *bool  `json:"dlna,omitempty"`
 	EnableMiracast *bool  `json:"miracast,omitempty"`
 	StreamID       string `json:"stream_id,omitempty"`
+	RelayID        string `json:"relay_id,omitempty"`
 	Route          route  `json:"route,omitempty"`
 	Economy        bool   `json:"economy,omitempty"`
 	Software       bool   `json:"software,omitempty"`
@@ -154,6 +155,16 @@ func (b *liveBroadcaster) Close() {
 	}
 }
 
+type activeRelay struct {
+	id         string
+	streamID   string
+	targetName string
+	protocol   string
+	state      string
+	detail     string
+	cancel     context.CancelFunc
+}
+
 type castReceiver struct {
 	cfg      receiverConfig
 	uuid     string
@@ -180,12 +191,9 @@ type castReceiver struct {
 	airplaySrv   *airplayReceiver
 
 	mu            sync.Mutex
-	activeStream  *incomingStream
-	relayCancel   context.CancelFunc
-	relayTarget   string
-	relayProto    string
-	relayState    string
-	relayDetail   string
+	streams       map[string]*incomingStream
+	latestStream  string
+	relays        map[string]*activeRelay
 	relaySeq      atomic.Uint64
 	pairKeys      *pairCache
 	pendingPIN    chan string
@@ -311,10 +319,11 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		emit:          emit,
 		ctx:           ctx,
 		cancel:        cancel,
+		streams:       make(map[string]*incomingStream),
+		relays:        make(map[string]*activeRelay),
 		pairKeys:      &pairCache{},
 		volume:        100,
 		playbackState: "STOPPED",
-		relayState:    "idle",
 	}
 
 	// Bind unified HTTP listener (AirPlay + DLNA + Web Companion + Relay Hub).
@@ -492,20 +501,11 @@ func (r *castReceiver) localRelayURL(stream *incomingStream) string {
 
 func (r *castReceiver) setIncomingStream(stream *incomingStream) {
 	r.mu.Lock()
-	prev := r.activeStream
-	r.activeStream = stream
+	r.streams[stream.ID] = stream
+	r.latestStream = stream.ID
 	r.playbackState = "PLAYING"
 	r.positionSec = 0
 	r.mu.Unlock()
-
-	if prev != nil {
-		if prev.liveHub != nil {
-			prev.liveHub.Close()
-		}
-		if prev.cleanup != nil {
-			prev.cleanup()
-		}
-	}
 
 	r.emit(message{
 		"v":            1,
@@ -524,13 +524,25 @@ func (r *castReceiver) setIncomingStream(stream *incomingStream) {
 
 func (r *castReceiver) clearIncomingStream(streamID, reason string) {
 	r.mu.Lock()
-	prev := r.activeStream
-	if prev == nil || (streamID != "" && prev.ID != streamID) {
+	if streamID == "" {
+		streamID = r.latestStream
+	}
+	prev, ok := r.streams[streamID]
+	if !ok {
 		r.mu.Unlock()
 		return
 	}
-	r.activeStream = nil
-	r.playbackState = "STOPPED"
+	delete(r.streams, streamID)
+	if r.latestStream == streamID {
+		r.latestStream = ""
+		for id := range r.streams {
+			r.latestStream = id
+			break
+		}
+	}
+	if len(r.streams) == 0 {
+		r.playbackState = "STOPPED"
+	}
 	r.mu.Unlock()
 
 	if prev.liveHub != nil {
@@ -539,7 +551,7 @@ func (r *castReceiver) clearIncomingStream(streamID, reason string) {
 	if prev.cleanup != nil {
 		prev.cleanup()
 	}
-	r.stopRelay()
+	r.stopRelaysForStream(prev.ID)
 
 	r.emit(message{
 		"v":         1,
@@ -551,7 +563,7 @@ func (r *castReceiver) clearIncomingStream(streamID, reason string) {
 
 func (r *castReceiver) emitControl(action string, value any) {
 	r.mu.Lock()
-	stream := r.activeStream
+	sid := r.latestStream
 	switch action {
 	case "pause":
 		r.playbackState = "PAUSED_PLAYBACK"
@@ -572,10 +584,6 @@ func (r *castReceiver) emitControl(action string, value any) {
 	}
 	r.mu.Unlock()
 
-	sid := ""
-	if stream != nil {
-		sid = stream.ID
-	}
 	msg := message{
 		"v":         1,
 		"event":     "incoming_control",
@@ -588,14 +596,31 @@ func (r *castReceiver) emitControl(action string, value any) {
 	r.emit(msg)
 }
 
-func (r *castReceiver) getActiveStream() *incomingStream {
+func (r *castReceiver) getStreamByID(id string) *incomingStream {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.activeStream
+	if id == "" {
+		id = r.latestStream
+	}
+	return r.streams[id]
+}
+
+func (r *castReceiver) getActiveStream() *incomingStream {
+	return r.getStreamByID("")
+}
+
+func (r *castReceiver) listStreams() []*incomingStream {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*incomingStream, 0, len(r.streams))
+	for _, s := range r.streams {
+		out = append(out, s)
+	}
+	return out
 }
 
 func (r *castReceiver) Close() {
-	r.stopRelay()
+	r.stopRelay("")
 	r.cancel()
 
 	for _, srv := range r.mdnsServers {
@@ -619,10 +644,14 @@ func (r *castReceiver) Close() {
 	}
 
 	r.mu.Lock()
-	prev := r.activeStream
-	r.activeStream = nil
+	all := make([]*incomingStream, 0, len(r.streams))
+	for _, s := range r.streams {
+		all = append(all, s)
+	}
+	clear(r.streams)
+	r.latestStream = ""
 	r.mu.Unlock()
-	if prev != nil {
+	for _, prev := range all {
 		if prev.liveHub != nil {
 			prev.liveHub.Close()
 		}
@@ -805,15 +834,22 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					send(message{"v": 1, "reply": req.ID, "ok": false, "error": "UNSUPPORTED_ROUTE"})
 					continue
 				}
-				if err := active.startRelay(req.Route, req.StreamID, req.Economy, req.Software); err != nil {
+				relayID, err := active.startRelay(req.RelayID, req.Route, req.StreamID, req.Economy, req.Software)
+				if err != nil {
 					send(message{"v": 1, "reply": req.ID, "ok": false, "error": "RELAY_FAILED", "detail": err.Error()})
 					continue
 				}
-				send(message{"v": 1, "reply": req.ID, "ok": true})
+				send(message{"v": 1, "reply": req.ID, "ok": true, "relay_id": relayID})
 
 			case "relay_stop":
 				if active != nil {
-					active.stopRelay()
+					active.stopRelay(req.RelayID)
+				}
+				send(message{"v": 1, "reply": req.ID, "ok": true})
+
+			case "stream_stop":
+				if active != nil {
+					active.clearIncomingStream(req.StreamID, "user_stopped")
 				}
 				send(message{"v": 1, "reply": req.ID, "ok": true})
 

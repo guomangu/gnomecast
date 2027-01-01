@@ -20,7 +20,7 @@ func (r *castReceiver) registerRelayRoutes(mux *http.ServeMux) {
 
 func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Request) {
 	id := strings.TrimPrefix(req.URL.Path, "/relay/stream/")
-	stream := r.getActiveStream()
+	stream := r.getStreamByID(id)
 	if stream == nil || stream.ID != id {
 		http.NotFound(w, req)
 		return
@@ -127,17 +127,22 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 	http.NotFound(w, req)
 }
 
-func (r *castReceiver) emitRelayState(state, targetName, proto, detail string) {
+func (r *castReceiver) emitRelayState(relayID, streamID, state, targetName, proto, detail string) {
 	r.mu.Lock()
-	r.relayState = state
-	r.relayTarget = targetName
-	r.relayProto = proto
-	r.relayDetail = detail
+	if ar, ok := r.relays[relayID]; ok {
+		ar.state = state
+		ar.detail = detail
+		if state == "idle" || state == "error" {
+			delete(r.relays, relayID)
+		}
+	}
 	r.mu.Unlock()
 
 	r.emit(message{
 		"v":           1,
 		"event":       "relay_state",
+		"relay_id":    relayID,
+		"stream_id":   streamID,
 		"state":       state,
 		"target_name": targetName,
 		"protocol":    proto,
@@ -145,19 +150,46 @@ func (r *castReceiver) emitRelayState(state, targetName, proto, detail string) {
 	})
 }
 
-func (r *castReceiver) stopRelay() {
+func (r *castReceiver) stopRelay(relayID string) {
 	r.mu.Lock()
-	cancel := r.relayCancel
-	r.relayCancel = nil
-	wasActive := cancel != nil
-	r.relayState = "idle"
-	r.relayDetail = ""
-	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	var toStop []*activeRelay
+	if relayID != "" {
+		if ar, ok := r.relays[relayID]; ok {
+			toStop = append(toStop, ar)
+			delete(r.relays, relayID)
+		}
+	} else {
+		for _, ar := range r.relays {
+			toStop = append(toStop, ar)
+		}
+		clear(r.relays)
 	}
-	if wasActive {
-		r.emitRelayState("idle", "", "", "")
+	r.mu.Unlock()
+
+	for _, ar := range toStop {
+		if ar.cancel != nil {
+			ar.cancel()
+		}
+		r.emitRelayState(ar.id, ar.streamID, "idle", ar.targetName, ar.protocol, "")
+	}
+}
+
+func (r *castReceiver) stopRelaysForStream(streamID string) {
+	r.mu.Lock()
+	var toStop []*activeRelay
+	for id, ar := range r.relays {
+		if ar.streamID == streamID {
+			toStop = append(toStop, ar)
+			delete(r.relays, id)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, ar := range toStop {
+		if ar.cancel != nil {
+			ar.cancel()
+		}
+		r.emitRelayState(ar.id, ar.streamID, "idle", ar.targetName, ar.protocol, "")
 	}
 }
 
@@ -199,30 +231,42 @@ func (r *castReceiver) askRelayPIN(ctx context.Context) (string, error) {
 	}
 }
 
-func (r *castReceiver) startRelay(target route, streamID string, economy, software bool) error {
-	stream := r.getActiveStream()
+func (r *castReceiver) startRelay(relayID string, target route, streamID string, economy, software bool) (string, error) {
+	stream := r.getStreamByID(streamID)
 	if stream == nil {
-		return errors.New("no active incoming stream")
-	}
-	if streamID != "" && stream.ID != streamID {
-		return errors.New("stream id mismatch")
+		return "", errors.New("no active incoming stream")
 	}
 	dst, err := destination(target)
 	if err != nil {
-		return err
+		return "", err
 	}
 	local, err := sourceAddress(target, dst)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	r.stopRelay()
+	if relayID == "" {
+		seq := r.relaySeq.Add(1)
+		relayID = fmt.Sprintf("rel-%d-%s", seq, stream.ID)
+	}
+	// Replace only an existing relay with the exact same relayID; other relays keep running!
+	r.stopRelay(relayID)
+
 	relayCtx, cancel := context.WithCancel(r.ctx)
+	ar := &activeRelay{
+		id:         relayID,
+		streamID:   stream.ID,
+		targetName: target.Name,
+		protocol:   target.Protocol,
+		state:      "connecting",
+		detail:     stream.Title,
+		cancel:     cancel,
+	}
 	r.mu.Lock()
-	r.relayCancel = cancel
+	r.relays[relayID] = ar
 	r.mu.Unlock()
 
-	r.emitRelayState("connecting", target.Name, target.Protocol, stream.Title)
+	r.emitRelayState(relayID, stream.ID, "connecting", target.Name, target.Protocol, stream.Title)
 
 	r.wg.Add(1)
 	go func() {
@@ -235,7 +279,7 @@ func (r *castReceiver) startRelay(target route, streamID string, economy, softwa
 			defer close(donePlaying)
 			select {
 			case <-playing:
-				r.emitRelayState("relaying", target.Name, target.Protocol, stream.Title)
+				r.emitRelayState(relayID, stream.ID, "relaying", target.Name, target.Protocol, stream.Title)
 			case <-relayCtx.Done():
 			}
 		}()
@@ -256,7 +300,6 @@ func (r *castReceiver) startRelay(target route, streamID string, economy, softwa
 			relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), economy, playing)
 
 		default:
-			// Relay URL through our local proxy URL so the target has CORS, Range, and LAN reachability.
 			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s", local, r.httpPort, stream.ID)
 			req := request{
 				Route: target,
@@ -274,16 +317,16 @@ func (r *castReceiver) startRelay(target route, streamID string, economy, softwa
 		}
 
 		if relayCtx.Err() != nil {
-			r.emitRelayState("idle", target.Name, target.Protocol, "")
+			r.emitRelayState(relayID, stream.ID, "idle", target.Name, target.Protocol, "")
 			return
 		}
 		if relayErr != nil {
-			r.emitRelayState("error", target.Name, target.Protocol, relayErr.Error())
+			r.emitRelayState(relayID, stream.ID, "error", target.Name, target.Protocol, relayErr.Error())
 		} else {
-			r.emitRelayState("idle", target.Name, target.Protocol, "")
+			r.emitRelayState(relayID, stream.ID, "idle", target.Name, target.Protocol, "")
 		}
 	}()
-	return nil
+	return relayID, nil
 }
 
 // relayLiveStream adapts an incoming live stream (AirPlay mirroring H.264,

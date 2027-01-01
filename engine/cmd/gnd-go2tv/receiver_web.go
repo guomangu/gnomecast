@@ -214,10 +214,32 @@ setInterval(refreshStatus, 2500);
 
 func (r *castReceiver) handleAPIStatus(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
-	stream := r.activeStream
-	relayTarget := r.relayTarget
-	relayState := r.relayState
-	relayProto := r.relayProto
+	var streams []map[string]any
+	var latest *incomingStream
+	for _, s := range r.streams {
+		if s.ID == r.latestStream || latest == nil {
+			latest = s
+		}
+		streams = append(streams, map[string]any{
+			"id":       s.ID,
+			"protocol": s.Protocol,
+			"title":    s.Title,
+			"sender":   s.Sender,
+			"live":     s.Live,
+		})
+	}
+	var relays []map[string]any
+	var relaySummary []string
+	for _, ar := range r.relays {
+		relays = append(relays, map[string]any{
+			"id":          ar.id,
+			"stream_id":   ar.streamID,
+			"target_name": ar.targetName,
+			"protocol":    ar.protocol,
+			"state":       ar.state,
+		})
+		relaySummary = append(relaySummary, ar.targetName)
+	}
 	r.mu.Unlock()
 
 	resp := map[string]any{
@@ -228,16 +250,17 @@ func (r *castReceiver) handleAPIStatus(w http.ResponseWriter, req *http.Request)
 		"miracast_port": r.wfdPort,
 		"web_url":       r.webURL,
 		"protocols":     r.protocolsList(),
-		"relay_target":  relayTarget,
-		"relay_state":   relayState,
-		"relay_proto":   relayProto,
+		"streams":       streams,
+		"relays":        relays,
+		"relay_target":  strings.Join(relaySummary, ", "),
+		"relay_state":   func() string { if len(relays) > 0 { return "relaying" }; return "idle" }(),
 	}
-	if stream != nil {
-		resp["stream_id"] = stream.ID
-		resp["stream_protocol"] = stream.Protocol
-		resp["stream_title"] = stream.Title
-		resp["stream_sender"] = stream.Sender
-		resp["stream_live"] = stream.Live
+	if latest != nil {
+		resp["stream_id"] = latest.ID
+		resp["stream_protocol"] = latest.Protocol
+		resp["stream_title"] = latest.Title
+		resp["stream_sender"] = latest.Sender
+		resp["stream_live"] = latest.Live
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)

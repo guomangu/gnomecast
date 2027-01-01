@@ -36,26 +36,38 @@ on_stream (NdCastReceiver *r, const gchar *sid, const gchar *proto, const gchar 
   g_assert_false (live);
   ctx->got_stream = TRUE;
 
-  NdRoute route = {
+  NdRoute route1 = {
     .protocol = "cast",
     .device = "atv-1",
     .interface = "lo",
     .location = "127.0.0.1:8009",
     .name = "Android TV Salon",
   };
-  g_assert_true (nd_cast_receiver_start_relay (r, &route, sid, FALSE, FALSE));
+  NdRoute route2 = {
+    .protocol = "dlna",
+    .device = "tv-2",
+    .interface = "lo",
+    .location = "http://127.0.0.1:8200/desc.xml",
+    .name = "Freebox Salon",
+  };
+  g_assert_true (nd_cast_receiver_start_relay (r, "rel-1", &route1, sid, FALSE, FALSE));
+  g_assert_true (nd_cast_receiver_start_relay (r, "rel-2", &route2, sid, FALSE, FALSE));
 }
 
 static void
-on_relay_state (NdCastReceiver *r, const gchar *state, const gchar *target,
+on_relay_state (NdCastReceiver *r, const gchar *relay_id, const gchar *stream_id,
+                const gchar *state, const gchar *target,
                 const gchar *proto, const gchar *detail, TestCtx *ctx)
 {
   if (g_strcmp0 (state, "relaying") == 0)
     {
-      g_assert_cmpstr (target, ==, "Android TV Salon");
-      g_assert_cmpstr (proto, ==, "cast");
-      ctx->got_relaying = TRUE;
-      nd_cast_receiver_stop (r);
+      if (g_strcmp0 (relay_id, "rel-2") == 0)
+        {
+          g_assert_cmpstr (target, ==, "Freebox Salon");
+          g_assert_cmpstr (proto, ==, "dlna");
+          ctx->got_relaying = TRUE;
+          nd_cast_receiver_stop (r);
+        }
     }
 }
 

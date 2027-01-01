@@ -274,7 +274,7 @@ func (a *airplayReceiver) handleStop(w http.ResponseWriter, r *http.Request) {
 
 func (a *airplayReceiver) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	a.parent.mu.Lock()
-	active := a.parent.activeStream != nil
+	active := len(a.parent.streams) > 0
 	state := a.parent.playbackState
 	dur := a.parent.durationSec
 	pos := a.parent.positionSec

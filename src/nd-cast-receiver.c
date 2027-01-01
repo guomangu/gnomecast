@@ -267,11 +267,15 @@ client_message_cb (NdGoClient *client, const gchar *json, gpointer data)
     }
   else if (g_strcmp0 (event, "relay_state") == 0)
     {
+      const gchar *relay_id = obj_string (obj, "relay_id");
+      const gchar *stream_id = obj_string (obj, "stream_id");
       const gchar *state = obj_string (obj, "state");
       const gchar *target = obj_string (obj, "target_name");
       const gchar *proto = obj_string (obj, "protocol");
       const gchar *detail = obj_string (obj, "detail");
       g_signal_emit (self, signals[SIG_RELAY_STATE], 0,
+                     relay_id ? relay_id : "",
+                     stream_id ? stream_id : "",
                      state ? state : "idle",
                      target ? target : "",
                      proto ? proto : "",
@@ -342,6 +346,7 @@ nd_cast_receiver_stop (NdCastReceiver *self)
 
 gboolean
 nd_cast_receiver_start_relay (NdCastReceiver *self,
+                              const gchar    *relay_id,
                               const NdRoute  *route,
                               const gchar    *stream_id,
                               gboolean        economy,
@@ -361,6 +366,11 @@ nd_cast_receiver_start_relay (NdCastReceiver *self,
   json_builder_add_string_value (b, id);
   json_builder_set_member_name (b, "op");
   json_builder_add_string_value (b, "relay_start");
+  if (relay_id && *relay_id)
+    {
+      json_builder_set_member_name (b, "relay_id");
+      json_builder_add_string_value (b, relay_id);
+    }
   if (stream_id && *stream_id)
     {
       json_builder_set_member_name (b, "stream_id");
@@ -402,7 +412,7 @@ nd_cast_receiver_start_relay (NdCastReceiver *self,
 }
 
 void
-nd_cast_receiver_stop_relay (NdCastReceiver *self)
+nd_cast_receiver_stop_relay (NdCastReceiver *self, const gchar *relay_id)
 {
   g_return_if_fail (ND_IS_CAST_RECEIVER (self));
   if (!self->client || !self->running)
@@ -416,6 +426,32 @@ nd_cast_receiver_stop_relay (NdCastReceiver *self)
   json_builder_add_string_value (b, id);
   json_builder_set_member_name (b, "op");
   json_builder_add_string_value (b, "relay_stop");
+  if (relay_id && *relay_id)
+    {
+      json_builder_set_member_name (b, "relay_id");
+      json_builder_add_string_value (b, relay_id);
+    }
+  json_builder_end_object (b);
+  send_builder (self, b);
+}
+
+void
+nd_cast_receiver_stop_stream (NdCastReceiver *self, const gchar *stream_id)
+{
+  g_return_if_fail (ND_IS_CAST_RECEIVER (self));
+  if (!self->client || !self->running || !stream_id || !*stream_id)
+    return;
+  g_autoptr(JsonBuilder) b = json_builder_new ();
+  g_autofree gchar *id = next_req_id (self);
+  json_builder_begin_object (b);
+  json_builder_set_member_name (b, "v");
+  json_builder_add_int_value (b, 1);
+  json_builder_set_member_name (b, "id");
+  json_builder_add_string_value (b, id);
+  json_builder_set_member_name (b, "op");
+  json_builder_add_string_value (b, "stream_stop");
+  json_builder_set_member_name (b, "stream_id");
+  json_builder_add_string_value (b, stream_id);
   json_builder_end_object (b);
   send_builder (self, b);
 }
@@ -487,8 +523,9 @@ nd_cast_receiver_class_init (NdCastReceiverClass *klass)
                                               0, NULL, NULL, NULL, G_TYPE_NONE, 2,
                                               G_TYPE_STRING, G_TYPE_STRING);
   signals[SIG_RELAY_STATE] = g_signal_new ("relay-state", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
-                                           0, NULL, NULL, NULL, G_TYPE_NONE, 4,
-                                           G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+                                           0, NULL, NULL, NULL, G_TYPE_NONE, 6,
+                                           G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
+                                           G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
   signals[SIG_PAIRING_REQUIRED] = g_signal_new ("pairing-required", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
                                                 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
   signals[SIG_ERROR] = g_signal_new ("error", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,

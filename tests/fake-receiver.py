@@ -46,10 +46,14 @@ for raw in sys.stdin:
             "live": False,
         })
     elif op == "relay_start":
-        emit({"v": 1, "reply": rid, "ok": True})
+        relay_id = req.get("relay_id", "rel-1")
+        stream_id = req.get("stream_id", "s-air-1")
+        emit({"v": 1, "reply": rid, "ok": True, "relay_id": relay_id})
         route = req.get("route", {})
         emit({
             "v": 1, "event": "relay_state",
+            "relay_id": relay_id,
+            "stream_id": stream_id,
             "state": "relaying",
             "target_name": route.get("name", "Android TV"),
             "protocol": route.get("protocol", "cast"),
@@ -57,7 +61,7 @@ for raw in sys.stdin:
         })
     elif op == "relay_stop":
         emit({"v": 1, "reply": rid, "ok": True})
-        emit({"v": 1, "event": "relay_state", "state": "idle", "target_name": "", "protocol": "", "detail": ""})
+        emit({"v": 1, "event": "relay_state", "relay_id": req.get("relay_id", ""), "stream_id": "", "state": "idle", "target_name": "", "protocol": "", "detail": ""})
     elif op == "stop_receiver":
         emit({"v": 1, "reply": rid, "ok": True})
     else:

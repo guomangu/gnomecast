@@ -42,13 +42,18 @@ const gchar    *nd_cast_receiver_get_stream_title  (NdCastReceiver         *self
 const gchar    *nd_cast_receiver_get_stream_sender (NdCastReceiver         *self);
 gboolean        nd_cast_receiver_get_stream_live   (NdCastReceiver         *self);
 
-/* Relay controls for Go2TV targets (DLNA, Google Cast, AirPlay). */
+/* Relay controls for Go2TV targets (DLNA, Google Cast, AirPlay).
+ * Supports concurrent M-to-N relays identified by relay_id. */
 gboolean        nd_cast_receiver_start_relay       (NdCastReceiver         *self,
+                                                    const gchar            *relay_id,
                                                     const NdRoute          *route,
                                                     const gchar            *stream_id,
                                                     gboolean                economy,
                                                     gboolean                software);
-void            nd_cast_receiver_stop_relay        (NdCastReceiver         *self);
+void            nd_cast_receiver_stop_relay        (NdCastReceiver         *self,
+                                                    const gchar            *relay_id);
+void            nd_cast_receiver_stop_stream       (NdCastReceiver         *self,
+                                                    const gchar            *stream_id);
 void            nd_cast_receiver_send_pin          (NdCastReceiver         *self,
                                                     const gchar            *pin);
 

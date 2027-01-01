@@ -416,8 +416,9 @@ func TestReceiverWebAndEndToEndAirPlayToDLNARelay(t *testing.T) {
 		Location:  targetSrv.URL + "/desc.xml",
 		Name:      "Mock TV",
 	}
-	if err := srv.startRelay(targetRoute, streamID, false, false); err != nil {
-		t.Fatalf("startRelay failed: %v", err)
+	relayID, err := srv.startRelay("r1", targetRoute, streamID, false, false)
+	if err != nil || relayID != "r1" {
+		t.Fatalf("startRelay failed: err=%v id=%s", err, relayID)
 	}
 
 	// Wait for relay_state == "relaying"
@@ -442,7 +443,141 @@ relayed:
 	if !bytes.Equal(fetched, videoPayload) {
 		t.Fatalf("target DLNA TV did not receive exact relayed video bytes (got %d, want %d)", len(fetched), len(videoPayload))
 	}
-	srv.stopRelay()
+	srv.stopRelay("")
+}
+
+func TestReceiverDIALAndMultiStreamMultiTarget(t *testing.T) {
+	payload := bytes.Repeat([]byte("MULTI-TARGET-CAST-"), 32)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write(payload)
+	}))
+	defer upstream.Close()
+
+	makeMockTV := func(name string) (*httptest.Server, *[]byte, *sync.Mutex) {
+		var mu sync.Mutex
+		var gotURI string
+		var fetched []byte
+		var playing bool
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/desc.xml" {
+				w.Header().Set("Content-Type", "text/xml")
+				_, _ = io.WriteString(w, `<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><friendlyName>`+name+`</friendlyName><serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><serviceId>urn:upnp-org:serviceId:AVTransport</serviceId><SCPDURL>/scpd.xml</SCPDURL><controlURL>/ctrl</controlURL><eventSubURL>/evt</eventSubURL></service></serviceList></device></root>`)
+				return
+			}
+			action := soapActionName(r)
+			raw, _ := io.ReadAll(r.Body)
+			body := string(raw)
+			switch action {
+			case "SetAVTransportURI":
+				mu.Lock()
+				gotURI = xmlTagValue(body, "CurrentURI")
+				mu.Unlock()
+				writeSOAPResponse(w, "urn:schemas-upnp-org:service:AVTransport:1", action, "")
+			case "Play":
+				mu.Lock()
+				uri := gotURI
+				playing = true
+				mu.Unlock()
+				if resp, err := http.Get(uri); err == nil {
+					b, _ := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					mu.Lock()
+					fetched = b
+					mu.Unlock()
+				}
+				writeSOAPResponse(w, "urn:schemas-upnp-org:service:AVTransport:1", action, "")
+			case "GetTransportInfo":
+				mu.Lock()
+				st := "STOPPED"
+				if playing {
+					st = "PLAYING"
+				}
+				mu.Unlock()
+				writeSOAPResponse(w, "urn:schemas-upnp-org:service:AVTransport:1", action, "<CurrentTransportState>"+st+"</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>")
+			default:
+				writeSOAPResponse(w, "urn:schemas-upnp-org:service:AVTransport:1", action, "")
+			}
+		}))
+		return s, &fetched, &mu
+	}
+
+	tv1, data1, mu1 := makeMockTV("TV Salon")
+	defer tv1.Close()
+	tv2, data2, mu2 := makeMockTV("TV Chambre")
+	defer tv2.Close()
+
+	srv, events := startTestReceiver(t)
+	base := fmt.Sprintf("http://%s:%d", srv.ip, srv.httpPort)
+
+	// 1. Verify DIAL header + YouTube launch
+	resp, err := http.Get(base + "/dlna/device.xml")
+	if err != nil || !strings.HasSuffix(resp.Header.Get("Application-URL"), "/apps/") {
+		t.Fatalf("missing Application-URL DIAL header: %q err=%v", resp.Header.Get("Application-URL"), err)
+	}
+	resp.Body.Close()
+
+	resp, err = http.Post(base+"/apps/YouTube", "text/plain", strings.NewReader("v=dQw4w9WgXcQ"))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /apps/YouTube failed: %v", err)
+	}
+	resp.Body.Close()
+	evDial := waitEvent(t, events, "incoming_stream")
+	if evDial["protocol"] != "dial" {
+		t.Fatalf("expected dial stream, got %v", evDial)
+	}
+
+	// 2. Simultaneously receive a second stream via AirPlay without dropping DIAL!
+	resp, err = http.Post(base+"/play", "text/parameters", strings.NewReader("Content-Location: "+upstream.URL+"/multi.mp4\nStart-Position: 0.0\n"))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("AirPlay POST /play failed: %v", err)
+	}
+	resp.Body.Close()
+	evAir := waitEvent(t, events, "incoming_stream")
+	airID, _ := evAir["stream_id"].(string)
+
+	if len(srv.listStreams()) != 2 {
+		t.Fatalf("expected 2 concurrent incoming streams, got %d", len(srv.listStreams()))
+	}
+
+	// 3. Simultaneously relay the AirPlay stream to BOTH TV 1 and TV 2!
+	_, err = srv.startRelay("rel-tv1", route{Protocol: "dlna", Device: "tv1", Interface: "lo", Location: tv1.URL + "/desc.xml", Name: "TV Salon"}, airID, false, false)
+	if err != nil {
+		t.Fatalf("startRelay tv1: %v", err)
+	}
+	_, err = srv.startRelay("rel-tv2", route{Protocol: "dlna", Device: "tv2", Interface: "lo", Location: tv2.URL + "/desc.xml", Name: "TV Chambre"}, airID, false, false)
+	if err != nil {
+		t.Fatalf("startRelay tv2: %v", err)
+	}
+
+	got1, got2 := false, false
+	deadline := time.After(6 * time.Second)
+	for !(got1 && got2) {
+		select {
+		case e := <-events:
+			if e["event"] == "relay_state" && e["state"] == "relaying" {
+				if e["relay_id"] == "rel-tv1" {
+					got1 = true
+				}
+				if e["relay_id"] == "rel-tv2" {
+					got2 = true
+				}
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for both relays (got1=%v got2=%v)", got1, got2)
+		}
+	}
+
+	mu1.Lock()
+	ok1 := bytes.Equal(*data1, payload)
+	mu1.Unlock()
+	mu2.Lock()
+	ok2 := bytes.Equal(*data2, payload)
+	mu2.Unlock()
+	if !ok1 || !ok2 {
+		t.Fatalf("both TVs must receive exact payload (ok1=%v ok2=%v)", ok1, ok2)
+	}
+	srv.stopRelay("")
 }
 
 func TestReceiverIPCProtocol(t *testing.T) {

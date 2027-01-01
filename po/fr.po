@@ -1288,3 +1288,63 @@ msgstr "Impossible de se connecter à la cible native"
 
 msgid "Native target connection failed"
 msgstr "La connexion à la cible native a échoué"
+
+msgid "Receive multiple streams and relay to multiple targets simultaneously"
+msgstr "Recevoir plusieurs flux et les relayer simultanément vers plusieurs cibles"
+
+msgid "Relaying (%u)"
+msgstr "Relais actifs (%u)"
+
+msgid "Receiving (%u)"
+msgstr "Réceptions (%u)"
+
+msgid "Relay to %u targets"
+msgstr "Relayer vers %u cibles"
+
+msgid "Relay to selected targets"
+msgstr "Relayer vers les cibles cochées"
+
+msgid "Waiting for incoming casts…"
+msgstr "En attente de diffusions entrantes…"
+
+msgid "AirPlay, Google Cast, DLNA, DIAL, Miracast or Web QR"
+msgstr "AirPlay, Google Cast, DLNA, DIAL, Miracast ou Web QR"
+
+msgid "Stop this incoming stream"
+msgstr "Arrêter ce flux entrant"
+
+msgid "No active relays"
+msgstr "Aucun relais actif"
+
+msgid "%u active relay(s)"
+msgstr "%u relais actif(s)"
+
+msgid "Stream"
+msgstr "Flux"
+
+msgid "Target"
+msgstr "Cible"
+
+msgid "Connecting…"
+msgstr "Connexion…"
+
+msgid "Relaying active"
+msgstr "Relais actif"
+
+msgid "Relay error"
+msgstr "Erreur de relais"
+
+msgid "Stop this relay"
+msgstr "Arrêter ce relais"
+
+msgid "Incoming streams"
+msgstr "Flux entrants"
+
+msgid "Stop all relays"
+msgstr "Arrêter tous les relais"
+
+msgid "Redirect to targets (multi-select)"
+msgstr "Rediriger vers les cibles (sélection multiple)"
+
+msgid "Auto-relay incoming streams to all checked targets"
+msgstr "Relayer automatiquement les flux entrants vers toutes les cibles cochées"

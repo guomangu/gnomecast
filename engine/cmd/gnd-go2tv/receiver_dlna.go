@@ -46,6 +46,7 @@ func (d *dlnaReceiver) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/dlna/event/avtransport", d.handleEventSub)
 	mux.HandleFunc("/dlna/event/rendering", d.handleEventSub)
 	mux.HandleFunc("/dlna/event/connection", d.handleEventSub)
+	mux.HandleFunc("/apps/", d.handleDIALApp)
 }
 
 func (d *dlnaReceiver) deviceLocation() string {
@@ -113,6 +114,8 @@ var ssdpSearchTargets = []string{
 	"urn:schemas-upnp-org:service:AVTransport:1",
 	"urn:schemas-upnp-org:service:RenderingControl:1",
 	"urn:schemas-upnp-org:service:ConnectionManager:1",
+	"urn:dial-multiscreen-org:service:dial:1",
+	"urn:dial-multiscreen-org:device:dial:1",
 }
 
 func (d *dlnaReceiver) handleMSearch(req string, src *net.UDPAddr) {
@@ -242,7 +245,84 @@ func (d *dlnaReceiver) handleDeviceXML(w http.ResponseWriter, r *http.Request) {
 </root>
 `, friendly, d.parent.uuid)
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	w.Header().Set("Application-URL", fmt.Sprintf("http://%s:%d/apps/", d.parent.ip, d.parent.httpPort))
 	_, _ = io.WriteString(w, body)
+}
+
+func (d *dlnaReceiver) handleDIALApp(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/apps/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	appName := parts[0]
+	if appName != "YouTube" && appName != "YouTubeMusic" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		state := "stopped"
+		for _, s := range d.parent.listStreams() {
+			if s.Protocol == "dial" && strings.EqualFold(s.Title, appName) {
+				state = "running"
+				break
+			}
+		}
+		xmlResp := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<service xmlns="urn:dial-multiscreen-org:schemas:dial" dialVer="2.2">
+  <name>%s</name>
+  <options allowStop="true"/>
+  <state>%s</state>
+</service>`, html.EscapeString(appName), state)
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, xmlResp)
+
+	case http.MethodPost:
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+		payload := strings.TrimSpace(string(raw))
+		sourceURL := ""
+		title := appName
+		for _, kv := range strings.Split(payload, "&") {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == "v" && v != "" {
+				sourceURL = "https://www.youtube.com/watch?v=" + v
+				title = appName + " (" + v + ")"
+				break
+			}
+		}
+		stream := &incomingStream{
+			ID:          randomStreamID(),
+			Protocol:    "dial",
+			Kind:        "url",
+			Title:       title,
+			Sender:      senderHost(r),
+			SourceURL:   sourceURL,
+			ContentType: "video/mp4",
+			Live:        false,
+			CreatedAt:   time.Now(),
+		}
+		d.parent.setIncomingStream(stream)
+		w.Header().Set("Location", fmt.Sprintf("http://%s:%d/apps/%s/run", d.parent.ip, d.parent.httpPort, appName))
+		w.WriteHeader(http.StatusCreated)
+
+	case http.MethodDelete:
+		for _, s := range d.parent.listStreams() {
+			if s.Protocol == "dial" {
+				d.parent.clearIncomingStream(s.ID, "sender_stopped")
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
 }
 
 func (d *dlnaReceiver) handleAVTransportSCPD(w http.ResponseWriter, r *http.Request) {

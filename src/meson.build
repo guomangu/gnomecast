@@ -162,6 +162,7 @@ gnome_nd_app_sources = [
   'nd-file-stream.c',
   'nd-relay-stream.c',
   'nd-cast-receiver.c',
+  'nd-avahi-publisher.c',
   'nd-route.c',
   'nd-go-client.c',
   'nd-source-spec.c',
