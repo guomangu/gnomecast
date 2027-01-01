@@ -3,7 +3,22 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+static const struct {
+  const char *code, *prefix;
+} failures[] = {
+  { "PLAY_REJECTED", "The AirPlay 1 receiver rejected /play" },
+  { "PLAY_TIMEOUT", "The playback command timed out" },
+  { "PLAY_FAILED", "The playback command failed" },
+  { "HTTP_HEAD_ONLY", "The receiver sent only a HEAD request" },
+  { "HTTP_REJECTED", "The receiver’s HTTP request was rejected" },
+  { "HTTP_NO_DATA", "The media GET request was accepted" },
+  { "HTTP_PLAYLIST_ONLY", "The receiver fetched only the playlist" },
+  { "HTTP_INTERRUPTED", "Live transmission failed after it started" },
+  { "HTTP_UNREACHABLE", "No media request reached the local port" },
+};
+
 typedef struct {
+  const char *expected;
   guint phases;
   gboolean pairing, playing, failed, ended, legacy;
 } Probe;
@@ -35,7 +50,15 @@ state (NdFilePlayer *player, const char *name, const char *detail, Probe *p)
     }
   if (g_str_equal (name, "error"))
     {
-      g_assert_nonnull (strstr (detail, p->legacy ? "requires authentication" : "No media request reached the local port"));
+      if (p->legacy)
+        g_assert_nonnull (strstr (detail, "requires authentication"));
+      else if (p->expected)
+        g_assert_true (g_str_has_prefix (detail, p->expected));
+      else
+        {
+          g_assert_true (g_str_has_prefix (detail, "The media service did not respond in time."));
+          g_assert_null (strstr (detail, "No media request"));
+        }
       p->failed = TRUE;
     }
   if (g_str_equal (name, "ended"))
@@ -61,6 +84,9 @@ run (gconstpointer data)
   NdRoute route = { "airplay", (char *) data, "test0", "127.0.0.1:7000", "Test", FALSE };
   g_autoptr(NdFilePlayer) player = nd_file_player_new ();
   Probe probe = { .legacy = g_str_equal (route.device, "legacy-auth") };
+  for (guint i = 0; i < G_N_ELEMENTS (failures); i++)
+    if (g_str_equal (route.device, failures[i].code))
+      probe.expected = failures[i].prefix;
   route.airplay1 = route.airplay1_hls = probe.legacy;
   int pair[2];
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), ==, 0);
@@ -73,7 +99,7 @@ run (gconstpointer data)
                                 probe.legacy || success,
                                 g_str_equal (route.device, "no-get"), success);
 
-  if (!probe.legacy && !g_str_equal (route.device, "no-get"))
+  if (!probe.expected && !probe.legacy && !g_str_equal (route.device, "no-get"))
     {
       pump (&probe.pairing, 3000);
       pump (NULL, ND_TEST_CONNECT_MS + 250);
@@ -165,5 +191,10 @@ main (int argc, char **argv)
   g_test_add_data_func ("/desktop/encoder-redacted", "success-invalid", run);
   g_test_add_data_func ("/desktop/legacy-auth", "legacy-auth", run);
   g_test_add_func ("/desktop/cancel-retry", cancel_and_retry);
+  for (guint i = 0; i < G_N_ELEMENTS (failures); i++)
+    {
+      g_autofree char *name = g_strconcat ("/desktop/listening/", failures[i].code, NULL);
+      g_test_add_data_func (name, failures[i].code, run);
+    }
   return g_test_run ();
 }
