@@ -131,7 +131,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 					}()
 					return nil
 				})
-			})
+			}, trace)
 	}
 	var stream io.ReadCloser
 	var dir string
@@ -176,7 +176,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 				return playDLNA(ctx, r, peer, local, mediaURL, "video/mp2t", ready, nil, stopHTTP)
 			}
 			return playRemote(ctx, r, mediaURL, "application/vnd.apple.mpegurl", ready, pin, keys)
-		})
+		}, trace)
 }
 
 func startHLS(ffmpeg string, audio bool) (*hls.Session, error) {

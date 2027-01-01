@@ -23,6 +23,7 @@ import (
 var errLegacyControl = errors.New("AirPlay video control failed")
 
 type legacyVideo struct {
+	live                      bool
 	progress                  *remoteProgress
 	client                    *http.Client
 	endpoint, id              string
@@ -45,6 +46,9 @@ func (v *legacyVideo) call(ctx context.Context, method, path, body string) ([]by
 		if ctx.Err() != nil {
 			return nil, 0, ctx.Err()
 		}
+		if v.live && path == "/play" {
+			return nil, 0, liveCommandError(ctx, err)
+		}
 		return nil, 0, errLegacyControl
 	}
 	defer res.Body.Close()
@@ -60,6 +64,9 @@ func (v *legacyVideo) call(ctx context.Context, method, path, body string) ([]by
 	}
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil && v.live && path == "/play" {
+		return nil, res.StatusCode, liveCommandError(ctx, err)
+	}
 	if err != nil || len(data) > limit {
 		return nil, res.StatusCode, errLegacyControl
 	}
@@ -196,15 +203,25 @@ func playAirPlay1Accepted(ctx context.Context, r request, mediaURL string, playi
 	rand.Read(b[:])
 	b[6] = b[6]&15 | 64
 	b[8] = b[8]&63 | 128
-	v := legacyVideo{
+	v := legacyVideo{live: r.Source.Kind == "desktop",
 		endpoint: "http://" + dst.String(), previous: -1,
 		id:     fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]),
 		client: &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	body := "Content-Location: " + mediaURL + "\r\nStart-Position: 0.000000\r\n"
-	if _, _, err = v.call(ctx, http.MethodPost, "/play", body); err != nil {
-		return err
+	if _, code, err := v.call(ctx, http.MethodPost, "/play", body); err != nil {
+		if !v.live || errors.Is(err, errPair) || errors.Is(err, errPlayTimeout) {
+			return err
+		}
+		if code == 408 || code == 504 {
+			return errPlayTimeout
+		}
+		if code >= 300 {
+			return errPlayRejected
+		}
+		return playCommandError(ctx, r, err)
 	}
+	markLiveAccepted(ctx)
 	polling := false
 	defer func() {
 		if errors.Is(result, errReplaced) || polling && errors.Is(result, errPair) {

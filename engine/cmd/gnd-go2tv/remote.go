@@ -258,15 +258,16 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 	case "cast":
 		c, err := a.cast("cast://" + rt.Location)
 		if err != nil {
-			return err
+			return playCommandError(ctx, r, err)
 		}
 		defer c.ForceClose()
 		if err = c.ConnectContext(setup); err != nil {
-			return err
+			return playCommandError(ctx, r, err)
 		}
 		if err = c.LoadMediaContext(setup, castprotocol.LoadRequest{SubtitleURL: r.SubtitleURL, MediaURL: mediaURL, ContentType: mime, Live: r.Source.Kind == "desktop"}); err != nil {
-			return err
+			return playCommandError(ctx, r, err)
 		}
+		markLiveAccepted(ctx)
 		var mixer *remoteMixer
 		if r.Source.Kind == "file" && wantsMixer(ctx) {
 			client, _ := c.(castMixer)
@@ -422,7 +423,10 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			err = c.Connect(setup)
 		}
 		if err != nil {
-			return err
+			if r.Source.Kind == "desktop" && (errors.Is(err, airplay.ErrPasswordRequired) || errors.Is(err, airplaycast.ErrPairingRequired)) {
+				return errPair
+			}
+			return playCommandError(ctx, r, err)
 		}
 		req := airplaycast.LoadRequest{URL: mediaURL, Live: r.Source.Kind == "desktop", SubtitleTrack: -1, Image: strings.HasPrefix(mime, "image/")}
 		if rt.AudioOnly {
@@ -438,8 +442,12 @@ func (a remoteAdapters) play(ctx context.Context, r request, mediaURL, mime stri
 			}
 		}
 		if err = c.Load(setup, req); err != nil {
-			return err
+			if r.Source.Kind == "desktop" && (errors.Is(err, airplay.ErrPasswordRequired) || errors.Is(err, airplaycast.ErrPairingRequired)) {
+				return errPair
+			}
+			return playCommandError(ctx, r, err)
 		}
+		markLiveAccepted(ctx)
 		var item uint64
 		replaced := false
 		var progress remoteProgress
