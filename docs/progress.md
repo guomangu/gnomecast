@@ -2,6 +2,8 @@
 
 ## Preview41
 
+Le contrôle go vet passe après ajout de la libération du contexte dans la tâche de lecture IPC, en complément de l’arrêt par le contrôleur.
+
 Base 29e8ba6, régression Cast intégrée à 5724859, moteur et application à fa42020, préparation hors dépôt à caa81c2. [Diagnostic et recette](audit-receiver-protocols.md#7-qualification-de-preview41). Aucun RPM 41 validé.
 
 - Go 1.27.5, module hors ligne et fixtures de state. TestReceiverCastVLCRetries échoue avant correction puis passe sur net.Pipe. Exécution isolée de chaque test de premier niveau du binaire produit avec `go test -race -mod=vendor -c ./cmd/gnd-go2tv` et GND_MEDIA_FIXTURES pointant sur state/fixtures. 68 réussites, 25 refus de sockets sur 93. Aucun test ignoré. Les tests de lecture partagée et d’échec précoce FFmpeg passent. Les six conversions parallèles d’un MKV synthétique rejoint en cours de lecture donnent les pistes attendues dans FFprobe (HLS et TS, A/V, audio ou vidéo).

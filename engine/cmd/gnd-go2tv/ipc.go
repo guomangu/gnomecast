@@ -552,8 +552,8 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				if err := event("state"); err != nil {
 					return err
 				}
-				var session context.Context
-				session, stop = context.WithCancel(ctx)
+				session, release := context.WithCancel(ctx)
+				stop = release
 				if !desktop {
 					session, controls = withFileControls(session)
 					mixer = mixerState{Volume: -1}
@@ -580,6 +580,7 @@ func sessionIPC(parent context.Context, in io.Reader, out io.Writer, fd int) err
 				}
 				consumed = true
 				go func(result chan<- error, ready chan<- struct{}, phase chan<- bool) {
+					defer release()
 					ask := func(prompt context.Context) (string, error) {
 						if desktop {
 							return waitForPIN(prompt, challenges)
