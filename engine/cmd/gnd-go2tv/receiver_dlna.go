@@ -297,6 +297,12 @@ func (d *dlnaReceiver) handleDIALApp(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		if sourceURL == "" {
+			// Pairing-only DIAL launch (no video ID yet): acknowledge without creating a ghost empty stream.
+			w.Header().Set("Location", fmt.Sprintf("http://%s:%d/apps/%s/run", d.parent.ip, d.parent.httpPort, appName))
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
 		stream := &incomingStream{
 			ID:          randomStreamID(),
 			Protocol:    "dial",

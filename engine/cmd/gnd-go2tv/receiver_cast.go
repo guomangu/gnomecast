@@ -231,6 +231,12 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 	transportID := "gnomecast-session-1"
 	appLaunched := false
 	mediaSessionID := 1
+	var connStreamID string
+	defer func() {
+		if connStreamID != "" {
+			c.parent.clearIncomingStream(connStreamID, "disconnected")
+		}
+	}()
 	var writeMu sync.Mutex
 
 	reply := func(src, dst, ns string, payload any) {
@@ -395,6 +401,10 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 							Live:        live,
 							CreatedAt:   time.Now(),
 						}
+						if connStreamID != "" {
+							c.parent.clearIncomingStream(connStreamID, "replaced")
+						}
+						connStreamID = stream.ID
 						c.parent.setIncomingStream(stream)
 					}
 				}
@@ -409,7 +419,8 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PAUSED"))
 
 			case "STOP":
-				c.parent.clearIncomingStream("", "sender_stopped")
+				c.parent.clearIncomingStream(connStreamID, "sender_stopped")
+				connStreamID = ""
 				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "IDLE"))
 
 			case "SEEK":
