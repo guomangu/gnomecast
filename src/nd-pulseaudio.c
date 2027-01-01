@@ -284,8 +284,11 @@ on_pa_server_info (pa_context           *c,
   if (info && info->default_sink_name && *info->default_sink_name)
     {
       g_free (self->monitor_device);
-      self->monitor_device = g_strdup_printf ("%s.monitor", info->default_sink_name);
-      g_debug ("NdPulseaudio: Capturing default system monitor: %s", self->monitor_device);
+      /* Use @DEFAULT_MONITOR@ so PipeWire-Pulse dynamically tracks the active
+       * system output even if the user switches speakers/headphones. */
+      self->monitor_device = g_strdup ("@DEFAULT_MONITOR@");
+      g_debug ("NdPulseaudio: Capturing default system monitor (@DEFAULT_MONITOR@, current sink: %s)",
+               info->default_sink_name);
       g_clear_pointer (&self->operation, pa_operation_unref);
       return_idle_success (g_steal_pointer (&self->init_task));
       return;

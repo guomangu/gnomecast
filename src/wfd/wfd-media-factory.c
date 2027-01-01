@@ -502,14 +502,29 @@ create_audio (WfdMediaFactory *self, gint index)
                 "leaky", 0,
                 NULL);
 
+  g_autoptr(GstCaps) raw_caps = gst_caps_new_simple ("audio/x-raw",
+                                                     "channels", G_TYPE_INT, 2,
+                                                     "rate", G_TYPE_INT, 48000,
+                                                     NULL);
   caps = gst_caps_new_simple ("audio/mpeg",
+                              "mpegversion", G_TYPE_INT, 4,
+                              "stream-format", G_TYPE_STRING, "adts",
                               "channels", G_TYPE_INT, 2,
                               "rate", G_TYPE_INT, 48000,
                               NULL);
 
   success &= gst_element_link_many (audio_source, audioresample, audioconvert, NULL);
-  success &= gst_element_link (audioconvert, audioencoder);
-  success &= gst_element_link_filtered (audioencoder, queue_mpegmux_audio, caps);
+  success &= gst_element_link_filtered (audioconvert, audioencoder, raw_caps);
+  GstElement *aacparse = make_in_bin (audio_pipeline, "aacparse", "wfd-audio-aac-parse");
+  if (aacparse)
+    {
+      success &= gst_element_link (audioencoder, aacparse);
+      success &= gst_element_link_filtered (aacparse, queue_mpegmux_audio, caps);
+    }
+  else
+    {
+      success &= gst_element_link_filtered (audioencoder, queue_mpegmux_audio, caps);
+    }
   g_clear_pointer (&caps, gst_caps_unref);
 
   success &= add_ghost_pad (GST_ELEMENT (audio_pipeline), queue_mpegmux_audio, "src");
@@ -845,6 +860,7 @@ wfd_configure_media_element (GstBin *bin, WfdParams *params)
               !gst_element_link_pads (audio_pipeline, "src", mpegmux, "sink_4352"))
             return WFD_MEDIA_CONFIG_FAILED;
           gst_element_set_locked_state (audio_pipeline, FALSE);
+          gst_element_sync_state_with_parent (audio_pipeline);
         }
       else
         {
