@@ -21,6 +21,7 @@ struct _NdFilePlayer
   gchar *uuid;
   gchar *pending;
   gchar *credentials_json;
+  gchar *audio_device;
   gint64 generation;
   gint64 sequence;
   guint timer;
@@ -275,6 +276,8 @@ command (NdFilePlayer *self, const gchar *op, const gchar *pin)
           json_object_set_boolean_member (source, "window", self->window);
           json_object_set_boolean_member (source, "fill", self->fill);
           json_object_set_boolean_member (source, "audio", self->desktop_audio);
+          if (self->audio_device && *self->audio_device)
+            json_object_set_string_member (source, "audio_device", self->audio_device);
           json_object_set_boolean_member (source, "economy", self->economy);
           json_object_set_boolean_member (source, "software", self->software);
         }
@@ -722,6 +725,13 @@ nd_file_player_set_credentials (NdFilePlayer *self, const gchar *credentials_jso
   self->credentials_json = credentials_json && *credentials_json ? g_strdup (credentials_json) : NULL;
 }
 
+void
+nd_file_player_set_audio_device (NdFilePlayer *self, const gchar *audio_device)
+{
+  g_free (self->audio_device);
+  self->audio_device = audio_device && *audio_device ? g_strdup (audio_device) : NULL;
+}
+
 gboolean
 nd_file_player_set_paused (NdFilePlayer *self, gboolean paused)
 {
@@ -810,6 +820,7 @@ nd_file_player_dispose (GObject *object)
   drop_client (self);
   reset (self);
   g_clear_pointer (&self->credentials_json, g_free);
+  g_clear_pointer (&self->audio_device, g_free);
   G_OBJECT_CLASS (nd_file_player_parent_class)->dispose (object);
 }
 

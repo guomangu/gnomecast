@@ -10,6 +10,32 @@ import (
 // The private engine has a single live portal grant per process.
 var FillWindow atomic.Bool
 
+var audioTargetMu sync.Mutex
+var audioTargetSpec string
+
+// SetAudioTarget configures the PipeWire audio target for the active desktop
+// grant: "" or "default" captures the default sink, "sink:<name>" captures a
+// specific output sink (e.g. Bluetooth headphones), and "source:<name>"
+// captures a specific input source (e.g. Bluetooth/USB microphone).
+func SetAudioTarget(spec string) {
+	audioTargetMu.Lock()
+	audioTargetSpec = spec
+	audioTargetMu.Unlock()
+}
+
+func AudioTarget() (string, bool) {
+	audioTargetMu.Lock()
+	spec := audioTargetSpec
+	audioTargetMu.Unlock()
+	if len(spec) > 7 && spec[:7] == "source:" {
+		return spec[7:], false
+	}
+	if len(spec) > 5 && spec[:5] == "sink:" {
+		return spec[5:], true
+	}
+	return "", true
+}
+
 // WindowRegion bounds the view to the compositor's rectangle, retaining pitch.
 func WindowRegion(src []byte, w, h, pitch, x, y, cw, ch int) ([]byte, int, int, int) {
 	if pitch == 0 {

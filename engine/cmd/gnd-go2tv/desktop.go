@@ -63,7 +63,7 @@ func runDesktop(parent context.Context, fd int, r request, playing chan<- struct
 	if err != nil {
 		return errCapture
 	}
-	release, err := capture.BindPortalWithEncoder(copyFD, r.Source.Node, r.Source.Fill, r.Source.Window, r.Source.Economy, r.Source.Software)
+	release, err := capture.BindPortalWithAudio(copyFD, r.Source.Node, r.Source.Fill, r.Source.Window, r.Source.Economy, r.Source.Software, r.Source.AudioDevice)
 	if err != nil {
 		syscall.Close(copyFD)
 		return errCapture
@@ -186,5 +186,5 @@ func startHLS(ffmpeg string, audio bool) (*hls.Session, error) {
 }
 
 func (s sourceSpec) desktopAudio() bool {
-	return s.Kind == "desktop" && (s.Audio == nil || *s.Audio)
+	return s.Kind == "desktop" && s.AudioDevice != "none" && (s.Audio == nil || *s.Audio)
 }

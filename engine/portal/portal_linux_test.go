@@ -366,3 +366,19 @@ func TestDesktopEncoderGrant(t *testing.T) {
 		t.Fatal("exposed label")
 	}
 }
+
+func TestAudioTargetRouting(t *testing.T) {
+	pipewire.SetAudioTarget("")
+	if target, sink := pipewire.AudioTarget(); target != "" || !sink {
+		t.Fatalf("default: got %q %v", target, sink)
+	}
+	pipewire.SetAudioTarget("sink:bluez_output.AA_BB.a2dp-sink")
+	if target, sink := pipewire.AudioTarget(); target != "bluez_output.AA_BB.a2dp-sink" || !sink {
+		t.Fatalf("sink: got %q %v", target, sink)
+	}
+	pipewire.SetAudioTarget("source:bluez_input.AA_BB.0")
+	if target, sink := pipewire.AudioTarget(); target != "bluez_input.AA_BB.0" || sink {
+		t.Fatalf("source: got %q %v", target, sink)
+	}
+	pipewire.SetAudioTarget("")
+}

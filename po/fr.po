@@ -970,3 +970,90 @@ msgstr "Diffusion active · 1 récepteur"
 #, c-format
 msgid "Active cast · %u receivers"
 msgstr "Diffusion active · %u récepteurs"
+
+msgid "Audio source (system, Bluetooth, microphone…)"
+msgstr "Source audio (système, Bluetooth, micro…)"
+
+msgid "Refresh audio sources"
+msgstr "Actualiser les sources audio"
+
+msgid "Bluetooth · Output"
+msgstr "Bluetooth · Sortie"
+
+msgid "Output"
+msgstr "Sortie"
+
+msgid "Bluetooth · Mic"
+msgstr "Bluetooth · Micro"
+
+msgid "Input"
+msgstr "Entrée"
+
+msgid "🔊 Default system output"
+msgstr "🔊 Sortie système par défaut"
+
+msgid "🔇 No audio (video only)"
+msgstr "🔇 Aucun son (vidéo seule)"
+
+msgid "Default audio"
+msgstr "Audio par défaut"
+
+msgid "Muted"
+msgstr "Muet"
+
+msgid "Independent window"
+msgstr "Fenêtre indépendante"
+
+msgid "Independent screen"
+msgstr "Écran indépendant"
+
+msgid "Choosing source…"
+msgstr "Choix de la source…"
+
+msgid "Choose media file for this receiver"
+msgstr "Choisir un fichier média pour ce récepteur"
+
+msgid "Choosing file…"
+msgstr "Choix du fichier…"
+
+msgid "Audio & Video Settings"
+msgstr "Paramètres audio et vidéo"
+
+msgid "Adjust audio routing (including Bluetooth devices and microphones) or video encoding for this receiver without interrupting other streams."
+msgstr "Ajustez le routage audio (y compris les appareils Bluetooth et micros) ou l’encodage vidéo pour ce récepteur sans interrompre les autres flux."
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "Shared source"
+msgstr "Source partagée"
+
+msgid "Video source"
+msgstr "Source vidéo"
+
+msgid "Share current source"
+msgstr "Partager la source en cours"
+
+msgid "New window or screen…"
+msgstr "Nouvelle fenêtre ou écran…"
+
+msgid "New virtual display (1080p)"
+msgstr "Nouvel écran virtuel (1080p)"
+
+msgid "Different local file…"
+msgstr "Autre fichier local…"
+
+msgid "Audio source"
+msgstr "Source audio"
+
+msgid "Choose target receiver"
+msgstr "Choisir le récepteur cible"
+
+msgid " · Audio only"
+msgstr " · Audio seul"
+
+msgid "Receiver"
+msgstr "Récepteur"
+
+msgid "Virtual display"
+msgstr "Écran virtuel"

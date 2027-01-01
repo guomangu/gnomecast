@@ -120,6 +120,23 @@
                                                   </object>
                                                 </child>
                                                 <child>
+                                                  <object class="GtkBox" id="audio_source_box">
+                                                    <property name="spacing">6</property>
+                                                    <child>
+                                                      <object class="GtkDropDown" id="audio_source_choice">
+                                                        <property name="hexpand">True</property>
+                                                        <property name="tooltip-text" translatable="yes">Audio source (system, Bluetooth, microphone…)</property>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkButton" id="refresh_audio_sources">
+                                                        <property name="icon-name">view-refresh-symbolic</property>
+                                                        <property name="tooltip-text" translatable="yes">Refresh audio sources</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                                <child>
                                                   <object class="GtkCheckButton" id="economy">
                                                     <property name="active">False</property>
                                                     <property name="label" translatable="yes">Economy · 720p</property>

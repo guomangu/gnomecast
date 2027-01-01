@@ -76,6 +76,20 @@ typedef struct
   gboolean      stopping;
   guint         reconnect_attempts;
   guint         reconnect_timer;
+
+  /* Modular per-target source and A/V settings */
+  gboolean      own_source;
+  XdpSession   *own_session;
+  GCancellable *portal_cancellable;
+  guint32       own_node;
+  guint32       own_source_type;
+  gboolean      fill_window;
+  NdSourceSpec *own_media;
+  gchar        *source_label;
+  gchar        *audio_device;
+  gchar        *audio_label;
+  gboolean      economy;
+  gboolean      software;
 } MultiTarget;
 
 struct _NdWindow
@@ -151,6 +165,12 @@ struct _NdWindow
 
   GtkToggleButton *desktop_source;
   GtkCheckButton  *system_audio;
+  GtkWidget       *audio_source_box;
+  GtkDropDown     *audio_source_choice;
+  GtkButton       *refresh_audio_sources;
+  GPtrArray       *audio_devices;
+  GCancellable    *audio_list_cancellable;
+  gchar           *primary_audio_device;
   gboolean         share_audio;
   GtkCheckButton  *economy_button;
   gboolean         economy;
@@ -415,12 +435,135 @@ route_identity_key (const NdRoute *route)
 }
 
 static void render_multi_targets (NdWindow *self);
+static gboolean primary_is_active (NdWindow *self);
 static void stop_primary_only (NdWindow *self);
 static void stop_all_extra_targets (NdWindow *self);
 static gboolean schedule_primary_reconnect (NdWindow *self, gboolean native_mode);
 static void launch_pending_extra_targets (NdWindow *self);
 static void update_multi_cast_bar (NdWindow *self);
 static void begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar *cidr);
+
+static gchar *
+format_audio_device_label (const NdAudioDevice *dev)
+{
+  const gchar *icon = dev->is_monitor ? (dev->is_bluetooth ? "🎧" : "🔊") : "🎙️";
+  const gchar *role = dev->is_monitor ?
+    (dev->is_bluetooth ? _("Bluetooth · Output") : _("Output")) :
+    (dev->is_bluetooth ? _("Bluetooth · Mic") : _("Input"));
+  return g_strdup_printf ("%s %s (%s)", icon, dev->description, role);
+}
+
+static GtkStringList *
+build_audio_dropdown_model (NdWindow *self, const gchar *current_id, guint *selected_out)
+{
+  GtkStringList *list = gtk_string_list_new (NULL);
+  guint selected = 0;
+
+  gtk_string_list_append (list, _("🔊 Default system output"));
+  gtk_string_list_append (list, _("🔇 No audio (video only)"));
+  if (g_strcmp0 (current_id, "none") == 0)
+    selected = 1;
+
+  if (self->audio_devices)
+    {
+      for (guint i = 0; i < self->audio_devices->len; i++)
+        {
+          const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+          g_autofree gchar *label = format_audio_device_label (dev);
+          if (current_id && g_str_equal (dev->id, current_id))
+            selected = i + 2;
+          gtk_string_list_append (list, label);
+        }
+    }
+  if (selected_out)
+    *selected_out = selected;
+  return list;
+}
+
+static const gchar *
+audio_id_for_dropdown_index (NdWindow *self, guint index)
+{
+  if (index == 0)
+    return "default";
+  if (index == 1)
+    return "none";
+  if (self->audio_devices && index - 2 < self->audio_devices->len)
+    {
+      const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, index - 2);
+      return dev->id;
+    }
+  return "default";
+}
+
+static gchar *
+audio_label_for_id (NdWindow *self, const gchar *id)
+{
+  if (!id || !*id || g_str_equal (id, "default"))
+    return g_strdup (_("Default audio"));
+  if (g_str_equal (id, "none"))
+    return g_strdup (_("Muted"));
+  if (self->audio_devices)
+    {
+      for (guint i = 0; i < self->audio_devices->len; i++)
+        {
+          const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+          if (g_str_equal (dev->id, id))
+            return format_audio_device_label (dev);
+        }
+    }
+  return g_strdup (id);
+}
+
+static const gchar *
+selected_primary_audio_device (NdWindow *self)
+{
+  if (!self->system_audio || !gtk_check_button_get_active (self->system_audio))
+    return "none";
+  if (!self->audio_source_choice)
+    return "default";
+  guint idx = gtk_drop_down_get_selected (self->audio_source_choice);
+  if (idx == GTK_INVALID_LIST_POSITION)
+    return "default";
+  return audio_id_for_dropdown_index (self, idx);
+}
+
+static void
+audio_devices_listed_cb (GObject *source, GAsyncResult *res, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GPtrArray) devices = nd_pulseaudio_list_devices_finish (res, &error);
+  GWeakRef *ref = data;
+  g_autoptr(NdWindow) self = g_weak_ref_get (ref);
+  g_weak_ref_clear (ref);
+  g_free (ref);
+  if (!self || !devices)
+    return;
+
+  g_autofree gchar *previous = g_strdup (self->audio_source_choice ?
+    audio_id_for_dropdown_index (self, gtk_drop_down_get_selected (self->audio_source_choice)) :
+    "default");
+  g_clear_pointer (&self->audio_devices, g_ptr_array_unref);
+  self->audio_devices = g_steal_pointer (&devices);
+
+  guint selected = 0;
+  g_autoptr(GtkStringList) model = build_audio_dropdown_model (self, previous, &selected);
+  gtk_drop_down_set_model (self->audio_source_choice, G_LIST_MODEL (model));
+  gtk_drop_down_set_selected (self->audio_source_choice, selected);
+}
+
+static void
+refresh_audio_devices (NdWindow *self)
+{
+  if (self->audio_list_cancellable)
+    {
+      g_cancellable_cancel (self->audio_list_cancellable);
+      g_clear_object (&self->audio_list_cancellable);
+    }
+  self->audio_list_cancellable = g_cancellable_new ();
+  GWeakRef *ref = g_new0 (GWeakRef, 1);
+  g_weak_ref_init (ref, self);
+  nd_pulseaudio_list_devices_async (self->audio_list_cancellable, audio_devices_listed_cb, ref);
+}
 
 static void
 set_native_discovery (NdWindow *self, gboolean enabled)
@@ -1642,8 +1785,10 @@ prepare_audio (NdWindow *self, guint64 generation, guint32 node, guint32 type)
   CastRequest *request = cast_request_new (self, generation);
   request->node = node;
   request->source_type = type;
-  g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new (ND_APPLICATION_NAME,
-                                                    (gchar *) nd_cast_session_get_uuid (self->cast));
+  const gchar *audio_dev = self->primary_audio_device ? self->primary_audio_device : "default";
+  g_autoptr(NdPulseaudio) pulse = nd_pulseaudio_new_with_device (ND_APPLICATION_NAME,
+                                                                 (gchar *) nd_cast_session_get_uuid (self->cast),
+                                                                 audio_dev);
   /* PulseAudio does not implement cancellation. Finish even obsolete requests
    * so their private module can be unloaded. */
   g_async_initable_init_async (G_ASYNC_INITABLE (pulse), G_PRIORITY_DEFAULT, NULL,
@@ -1754,8 +1899,10 @@ start_portal_stream (NdWindow *self, CastRequest *request)
       return;
     }
   apply_airplay_credentials (self, self->player, self->desktop_route);
+  nd_file_player_set_audio_device (self->player, self->primary_audio_device);
   nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
-                                self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
+                                self->share_audio && g_strcmp0 (self->primary_audio_device, "none") != 0,
+                                type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
                                 self->economy, self->software);
   launch_pending_extra_targets (self);
 }
@@ -1856,7 +2003,9 @@ portal_created (GObject *object, GAsyncResult *result, gpointer data)
 static void
 request_portal (NdWindow *self, guint64 generation)
 {
-  self->share_audio = gtk_check_button_get_active (self->system_audio);
+  g_free (self->primary_audio_device);
+  self->primary_audio_device = g_strdup (selected_primary_audio_device (self));
+  self->share_audio = g_strcmp0 (self->primary_audio_device, "none") != 0;
   g_autoptr(GError) error = NULL;
   gtk_label_set_text (self->connect_state_label, _("Starting to stream"));
   gtk_stack_set_visible_child_name (self->step_stack, "connect");
@@ -1903,6 +2052,8 @@ source_changed (NdWindow *self)
     g_file_get_basename (nd_source_spec_get_file (self->media)) : NULL;
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
   gtk_widget_set_visible (GTK_WIDGET (self->system_audio), !file);
+  gtk_widget_set_visible (self->audio_source_box,
+                          !file && gtk_check_button_get_active (self->system_audio));
   gtk_widget_set_visible (GTK_WIDGET (self->economy_button), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->virtual_display_button), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->software_button), !file);
@@ -2267,6 +2418,17 @@ multi_target_free (MultiTarget *target)
     return;
   target->stopping = TRUE;
   g_clear_handle_id (&target->reconnect_timer, g_source_remove);
+  if (target->portal_cancellable)
+    {
+      g_cancellable_cancel (target->portal_cancellable);
+      g_clear_object (&target->portal_cancellable);
+    }
+  if (target->own_session)
+    {
+      g_signal_handlers_disconnect_by_data (target->own_session, target);
+      xdp_session_close (target->own_session);
+      g_clear_object (&target->own_session);
+    }
   if (target->player)
     {
       if (target->window && target->window->pair_player == target->player)
@@ -2276,6 +2438,10 @@ multi_target_free (MultiTarget *target)
         nd_file_player_stop (target->player);
       g_clear_object (&target->player);
     }
+  g_clear_object (&target->own_media);
+  g_clear_pointer (&target->source_label, g_free);
+  g_clear_pointer (&target->audio_device, g_free);
+  g_clear_pointer (&target->audio_label, g_free);
   g_clear_pointer (&target->route, nd_route_free);
   g_clear_pointer (&target->state, g_free);
   g_clear_pointer (&target->detail, g_free);
@@ -2303,9 +2469,16 @@ multi_target_start_player (MultiTarget *target)
   g_free (target->state);
   target->state = g_strdup ("connecting");
   g_clear_pointer (&target->detail, g_free);
-  if (self->session && self->portal_node)
+
+  XdpSession *sess = target->own_source ? target->own_session : self->session;
+  guint32 node = target->own_source ? target->own_node : self->portal_node;
+  guint32 stype = target->own_source ? target->own_source_type : self->portal_source_type;
+  gboolean fill = target->own_source ? target->fill_window : self->fill_window;
+  NdSourceSpec *media = target->own_source ? target->own_media : self->media;
+
+  if (sess && node)
     {
-      int fd = xdp_session_open_pipewire_remote (self->session);
+      int fd = xdp_session_open_pipewire_remote (sess);
       if (!nd_capture_source_valid_fd (fd))
         {
           if (fd >= 0)
@@ -2316,18 +2489,176 @@ multi_target_start_player (MultiTarget *target)
           render_multi_targets (self);
           return;
         }
+      const gchar *adev = target->audio_device ? target->audio_device : "default";
+      gboolean want_audio = g_strcmp0 (adev, "none") != 0;
       apply_airplay_credentials (self, target->player, target->route);
-      nd_file_player_start_desktop (target->player, target->route, fd, self->portal_node,
-                                    self->fill_window, self->share_audio,
-                                    self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
-                                    self->economy, self->software);
+      nd_file_player_set_audio_device (target->player, adev);
+      nd_file_player_start_desktop (target->player, target->route, fd, node,
+                                    fill, want_audio,
+                                    stype == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
+                                    target->economy, target->software);
     }
-  else if (self->media)
+  else if (media)
     {
       apply_airplay_credentials (self, target->player, target->route);
-      nd_file_player_start (target->player, self->media, target->route);
+      nd_file_player_start (target->player, media, target->route);
     }
   render_multi_targets (self);
+}
+
+static void
+multi_target_own_portal_closed (XdpSession *session, MultiTarget *target)
+{
+  NdWindow *self = target->window;
+  if (target->own_session != session)
+    return;
+  g_clear_object (&target->own_session);
+  target->own_node = 0;
+  g_ptr_array_remove (self->extra_targets, target);
+  if (self->extra_targets->len == 0 && !primary_is_active (self))
+    stop_cast (self);
+  else
+    render_multi_targets (self);
+}
+
+static void
+multi_target_portal_started (GObject *object, GAsyncResult *result, gpointer data)
+{
+  MultiTarget *target = data;
+  g_autoptr(GError) error = NULL;
+  gboolean ok = xdp_session_start_finish (XDP_SESSION (object), result, &error);
+  if (target->stopping || target->own_session != XDP_SESSION (object))
+    return;
+  NdWindow *self = target->window;
+  if (!ok)
+    {
+      g_ptr_array_remove (self->extra_targets, target);
+      if (self->extra_targets->len == 0 && !primary_is_active (self))
+        stop_cast (self);
+      else
+        render_multi_targets (self);
+      return;
+    }
+  guint32 node = 0, type = 0;
+  GVariant *streams = xdp_session_get_streams (target->own_session);
+  if (!streams || !nd_capture_source_parse_streams (streams, &node, &type, &error))
+    {
+      g_free (target->state);
+      target->state = g_strdup ("error");
+      target->detail = g_strdup (_("The portal did not return a usable PipeWire stream."));
+      render_multi_targets (self);
+      return;
+    }
+  target->own_node = node;
+  target->own_source_type = type;
+  target->fill_window = (type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW);
+  g_free (target->source_label);
+  target->source_label = g_strdup (type == ND_SCREEN_CAST_SOURCE_TYPE_VIRTUAL ? _("Virtual display") :
+                                   type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW ? _("Independent window") :
+                                   _("Independent screen"));
+  multi_target_start_player (target);
+}
+
+static void
+multi_target_portal_created (GObject *object, GAsyncResult *result, gpointer data)
+{
+  MultiTarget *target = data;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(XdpSession) session =
+    xdp_portal_create_screencast_session_finish (XDP_PORTAL (object), result, &error);
+  if (target->stopping)
+    {
+      if (session)
+        xdp_session_close (session);
+      return;
+    }
+  NdWindow *self = target->window;
+  if (!session)
+    {
+      g_free (target->state);
+      target->state = g_strdup ("error");
+      target->detail = g_strdup (_("The screen sharing portal could not create a session."));
+      render_multi_targets (self);
+      return;
+    }
+  target->own_session = g_steal_pointer (&session);
+  g_signal_connect (target->own_session, "closed", G_CALLBACK (multi_target_own_portal_closed), target);
+  XdpParent *parent = xdp_parent_new_gtk (GTK_WINDOW (self));
+  xdp_session_start (target->own_session, parent, target->portal_cancellable,
+                     multi_target_portal_started, target);
+  xdp_parent_free (parent);
+}
+
+static void
+multi_target_request_own_portal (MultiTarget *target, gboolean virtual_only)
+{
+  NdWindow *self = target->window;
+  g_autoptr(GError) error = NULL;
+  if (!self->portal)
+    self->portal = xdp_portal_initable_new (&error);
+  if (!self->portal)
+    {
+      g_free (target->state);
+      target->state = g_strdup ("error");
+      target->detail = g_strdup (_("The screen sharing portal could not create a session."));
+      render_multi_targets (self);
+      return;
+    }
+  g_free (target->state);
+  target->state = g_strdup ("preparing");
+  g_free (target->source_label);
+  target->source_label = g_strdup (virtual_only ? _("Virtual display") : _("Choosing source…"));
+  target->portal_cancellable = g_cancellable_new ();
+  render_multi_targets (self);
+  XdpOutputType outputs = virtual_only ? XDP_OUTPUT_VIRTUAL :
+    (XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL);
+  xdp_portal_create_screencast_session (self->portal,
+                                        outputs,
+                                        XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
+                                        XDP_PERSIST_MODE_NONE, NULL,
+                                        target->portal_cancellable,
+                                        multi_target_portal_created, target);
+}
+
+static void
+multi_target_file_picked (GObject *source, GAsyncResult *result, gpointer data)
+{
+  MultiTarget *target = data;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GFile) file = gtk_file_dialog_open_finish (GTK_FILE_DIALOG (source), result, &error);
+  if (target->stopping)
+    return;
+  NdWindow *self = target->window;
+  if (!file)
+    {
+      g_ptr_array_remove (self->extra_targets, target);
+      if (self->extra_targets->len == 0 && !primary_is_active (self))
+        stop_cast (self);
+      else
+        render_multi_targets (self);
+      return;
+    }
+  target->own_media = nd_source_spec_new_file (file);
+  g_autofree gchar *base = g_file_get_basename (file);
+  g_free (target->source_label);
+  target->source_label = base ? g_filename_display_name (base) : g_strdup (_("File"));
+  multi_target_start_player (target);
+}
+
+static void
+multi_target_pick_own_file (MultiTarget *target)
+{
+  NdWindow *self = target->window;
+  g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new ();
+  gtk_file_dialog_set_title (dialog, _("Choose media file for this receiver"));
+  target->portal_cancellable = g_cancellable_new ();
+  g_free (target->state);
+  target->state = g_strdup ("preparing");
+  g_free (target->source_label);
+  target->source_label = g_strdup (_("Choosing file…"));
+  render_multi_targets (self);
+  gtk_file_dialog_open (dialog, GTK_WINDOW (self), target->portal_cancellable,
+                        multi_target_file_picked, target);
 }
 
 static void
@@ -2351,6 +2682,9 @@ multi_target_state_cb (NdFilePlayer *player, const gchar *state, const gchar *de
       return;
     }
 
+  XdpSession *sess = target->own_source ? target->own_session : self->session;
+  NdSourceSpec *media = target->own_source ? target->own_media : self->media;
+
   if (g_str_equal (state, "playing"))
     {
       target->was_confirmed = TRUE;
@@ -2358,11 +2692,11 @@ multi_target_state_cb (NdFilePlayer *player, const gchar *state, const gchar *de
       g_clear_handle_id (&target->reconnect_timer, g_source_remove);
     }
   else if (!self->user_stopping &&
-           (self->session || self->media) &&
+           (sess || media) &&
            (target->was_confirmed || target->reconnect_attempts > 0) &&
            target->reconnect_attempts < MAX_RECONNECT_ATTEMPTS &&
            ((g_str_equal (state, "error") && nd_file_player_is_recoverable (player)) ||
-            (g_str_equal (state, "ended") && self->session && nd_file_player_was_confirmed (player))))
+            (g_str_equal (state, "ended") && sess && nd_file_player_was_confirmed (player))))
     {
       target->reconnect_attempts++;
       guint delay = reconnect_delay_seconds (target->reconnect_attempts);
@@ -2464,6 +2798,128 @@ multi_target_retry_clicked (GtkButton *button, MultiTarget *target)
 }
 
 static void
+target_config_response (AdwAlertDialog *dialog, const gchar *response, gpointer data)
+{
+  if (!g_str_equal (response, "apply"))
+    return;
+  NdWindow *self = g_object_get_data (G_OBJECT (dialog), "nd-window");
+  MultiTarget *target = g_object_get_data (G_OBJECT (dialog), "nd-target");
+  GtkDropDown *audio_dd = g_object_get_data (G_OBJECT (dialog), "audio-dd");
+  GtkCheckButton *econ_cb = g_object_get_data (G_OBJECT (dialog), "econ-cb");
+  GtkCheckButton *soft_cb = g_object_get_data (G_OBJECT (dialog), "soft-cb");
+  if (!self || !audio_dd)
+    return;
+
+  const gchar *new_audio = audio_id_for_dropdown_index (self, gtk_drop_down_get_selected (audio_dd));
+  gboolean new_econ = econ_cb && gtk_check_button_get_active (econ_cb);
+  gboolean new_soft = soft_cb && gtk_check_button_get_active (soft_cb);
+
+  if (target)
+    {
+      /* Verify target is still alive in extra_targets. */
+      if (!self->extra_targets || !g_ptr_array_find (self->extra_targets, target, NULL))
+        return;
+      g_free (target->audio_device);
+      target->audio_device = g_strdup (new_audio);
+      g_free (target->audio_label);
+      target->audio_label = audio_label_for_id (self, new_audio);
+      target->economy = new_econ;
+      target->software = new_soft;
+      target->stopping = TRUE;
+      if (nd_file_player_busy (target->player))
+        nd_file_player_stop (target->player);
+      target->stopping = FALSE;
+      target->reconnect_attempts = 0;
+      multi_target_start_player (target);
+      return;
+    }
+
+  /* Reconfigure primary live desktop target on-the-fly without re-prompting portal. */
+  if (self->desktop_route && self->session && self->portal_node)
+    {
+      g_free (self->primary_audio_device);
+      self->primary_audio_device = g_strdup (new_audio);
+      self->share_audio = g_strcmp0 (new_audio, "none") != 0;
+      self->economy = new_econ;
+      self->software = new_soft;
+      gboolean prev_stopping = self->user_stopping;
+      self->user_stopping = TRUE;
+      if (nd_file_player_busy (self->player))
+        nd_file_player_stop (self->player);
+      self->user_stopping = prev_stopping;
+      int fd = xdp_session_open_pipewire_remote (self->session);
+      if (nd_capture_source_valid_fd (fd))
+        {
+          apply_airplay_credentials (self, self->player, self->desktop_route);
+          nd_file_player_set_audio_device (self->player, self->primary_audio_device);
+          nd_file_player_start_desktop (self->player, self->desktop_route, fd, self->portal_node,
+                                        self->fill_window, self->share_audio,
+                                        self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
+                                        self->economy, self->software);
+          render_multi_targets (self);
+        }
+      else if (fd >= 0)
+        close (fd);
+    }
+}
+
+static void
+show_target_config_dialog (NdWindow *self, MultiTarget *target)
+{
+  const gchar *name = target ? target->route->name :
+                      self->desktop_route ? self->desktop_route->name : _("Receiver");
+  const gchar *cur_audio = target ? target->audio_device : self->primary_audio_device;
+  gboolean cur_econ = target ? target->economy : self->economy;
+  gboolean cur_soft = target ? target->software : self->software;
+
+  g_autofree gchar *title = g_strdup_printf ("%s · %s", _("Audio & Video Settings"), name);
+  AdwDialog *dlg = adw_alert_dialog_new (title,
+    _("Adjust audio routing (including Bluetooth devices and microphones) or video encoding for this receiver without interrupting other streams."));
+  AdwAlertDialog *alert = ADW_ALERT_DIALOG (dlg);
+
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+  guint sel = 0;
+  g_autoptr(GtkStringList) model = build_audio_dropdown_model (self, cur_audio, &sel);
+  GtkWidget *audio_dd = gtk_drop_down_new (G_LIST_MODEL (g_object_ref (model)), NULL);
+  gtk_drop_down_set_selected (GTK_DROP_DOWN (audio_dd), sel);
+  gtk_box_append (GTK_BOX (box), audio_dd);
+
+  GtkWidget *econ_cb = gtk_check_button_new_with_label (_("Economy · 720p"));
+  gtk_check_button_set_active (GTK_CHECK_BUTTON (econ_cb), cur_econ);
+  gtk_box_append (GTK_BOX (box), econ_cb);
+
+  GtkWidget *soft_cb = gtk_check_button_new_with_label (_("Software encoding"));
+  gtk_check_button_set_active (GTK_CHECK_BUTTON (soft_cb), cur_soft);
+  gtk_box_append (GTK_BOX (box), soft_cb);
+
+  g_object_set_data (G_OBJECT (dlg), "nd-window", self);
+  g_object_set_data (G_OBJECT (dlg), "nd-target", target);
+  g_object_set_data (G_OBJECT (dlg), "audio-dd", audio_dd);
+  g_object_set_data (G_OBJECT (dlg), "econ-cb", econ_cb);
+  g_object_set_data (G_OBJECT (dlg), "soft-cb", soft_cb);
+
+  adw_alert_dialog_set_extra_child (alert, box);
+  adw_alert_dialog_add_responses (alert, "cancel", _("Cancel"), "apply", _("Apply"), NULL);
+  adw_alert_dialog_set_default_response (alert, "apply");
+  adw_alert_dialog_set_response_appearance (alert, "apply", ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_close_response (alert, "cancel");
+  g_signal_connect_object (alert, "response", G_CALLBACK (target_config_response), self, 0);
+  adw_dialog_present (dlg, GTK_WIDGET (self));
+}
+
+static void
+primary_config_clicked (GtkButton *button, NdWindow *self)
+{
+  show_target_config_dialog (self, NULL);
+}
+
+static void
+multi_target_config_clicked (GtkButton *button, MultiTarget *target)
+{
+  show_target_config_dialog (target->window, target);
+}
+
+static void
 render_multi_targets (NdWindow *self)
 {
   if (!self->multi_targets_list)
@@ -2474,10 +2930,11 @@ render_multi_targets (NdWindow *self)
 
   gboolean has_extra = self->extra_targets && self->extra_targets->len > 0;
   gboolean has_primary = primary_is_active (self);
-  if (has_extra)
+  gboolean show_panel = has_extra || (self->desktop_route != NULL);
+  if (show_panel)
     {
-      /* Show the initial receiver as an equal peer row with its own independent
-       * stop button so any receiver can be disconnected without stopping others. */
+      /* Show the initial receiver as an equal peer row with its own A/V config
+       * and independent stop button. */
       if (has_primary)
         {
           const NdRoute *pr = self->desktop_route ? self->desktop_route : self->file_route;
@@ -2489,13 +2946,22 @@ render_multi_targets (NdWindow *self)
               const gchar *st = self->reconnect_timer ? _("Reconnecting…") :
                                 self->primary_was_streaming || self->file_route ? _("Streaming") :
                                 _("Connecting…");
-              subtitle = g_strdup_printf ("%s · %s · %s", pr->protocol, pr->interface, st);
+              g_autofree gchar *alabel = self->desktop_route ?
+                audio_label_for_id (self, self->primary_audio_device) : NULL;
+              subtitle = alabel ?
+                g_strdup_printf ("%s · %s · %s · %s", pr->protocol, alabel,
+                                 self->economy ? "720p" : "1080p", st) :
+                g_strdup_printf ("%s · %s · %s", pr->protocol, pr->interface, st);
             }
           else if (self->stream_sink)
             {
               g_object_get (self->stream_sink, "display-name", &title, NULL);
               const gchar *st = self->reconnect_timer ? _("Reconnecting…") : _("Streaming");
-              subtitle = g_strdup_printf ("%s · GND · %s", native_protocol (self->stream_sink), st);
+              g_autofree gchar *alabel = !self->file_stream ?
+                audio_label_for_id (self, self->primary_audio_device) : NULL;
+              subtitle = alabel ?
+                g_strdup_printf ("%s · %s · %s", native_protocol (self->stream_sink), alabel, st) :
+                g_strdup_printf ("%s · GND · %s", native_protocol (self->stream_sink), st);
             }
           if (title)
             {
@@ -2504,6 +2970,15 @@ render_multi_targets (NdWindow *self)
               adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
               if (subtitle)
                 adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+              if (self->desktop_route && self->session)
+                {
+                  GtkWidget *cfg_btn = gtk_button_new_from_icon_name ("emblem-system-symbolic");
+                  gtk_widget_set_valign (cfg_btn, GTK_ALIGN_CENTER);
+                  gtk_widget_set_tooltip_text (cfg_btn, _("Audio & Video Settings"));
+                  gtk_widget_add_css_class (cfg_btn, "flat");
+                  g_signal_connect_object (cfg_btn, "clicked", G_CALLBACK (primary_config_clicked), self, 0);
+                  adw_action_row_add_suffix (ADW_ACTION_ROW (row), cfg_btn);
+                }
               GtkWidget *stop_btn = gtk_button_new_from_icon_name ("media-playback-stop-symbolic");
               gtk_widget_set_valign (stop_btn, GTK_ALIGN_CENTER);
               gtk_widget_set_tooltip_text (stop_btn, _("Stop this receiver"));
@@ -2534,11 +3009,31 @@ render_multi_targets (NdWindow *self)
           else if (g_strcmp0 (target->state, "ended") == 0)
             status = _("Ended");
 
-          g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · %s",
-                                                        target->route->protocol,
-                                                        target->route->interface,
-                                                        status);
+          gboolean is_desktop = (target->own_source && target->own_session != NULL) ||
+                                (!target->own_source && self->session != NULL);
+          const gchar *src_lbl = target->source_label ? target->source_label : _("Shared source");
+          g_autofree gchar *subtitle = is_desktop ?
+            g_strdup_printf ("%s · %s · %s · %s · %s",
+                             src_lbl,
+                             target->audio_label ? target->audio_label : _("Default audio"),
+                             target->economy ? "720p" : "1080p",
+                             target->route->protocol,
+                             status) :
+            g_strdup_printf ("%s · %s · %s",
+                             src_lbl,
+                             target->route->protocol,
+                             status);
           adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+
+          if (is_desktop)
+            {
+              GtkWidget *cfg_btn = gtk_button_new_from_icon_name ("emblem-system-symbolic");
+              gtk_widget_set_valign (cfg_btn, GTK_ALIGN_CENTER);
+              gtk_widget_set_tooltip_text (cfg_btn, _("Audio & Video Settings"));
+              gtk_widget_add_css_class (cfg_btn, "flat");
+              g_signal_connect (cfg_btn, "clicked", G_CALLBACK (multi_target_config_clicked), target);
+              adw_action_row_add_suffix (ADW_ACTION_ROW (row), cfg_btn);
+            }
 
           if (g_strcmp0 (target->state, "error") == 0 ||
               g_strcmp0 (target->state, "reconnecting") == 0 ||
@@ -2563,7 +3058,7 @@ render_multi_targets (NdWindow *self)
         }
     }
 
-  gtk_widget_set_visible (self->multi_targets_box, has_extra);
+  gtk_widget_set_visible (self->multi_targets_box, show_panel);
   guint total_active = (has_primary ? 1 : 0) + (self->extra_targets ? self->extra_targets->len : 0);
   if (has_extra && !has_primary)
     {
@@ -2575,27 +3070,67 @@ render_multi_targets (NdWindow *self)
   gtk_button_set_label (self->stream_cancel, total_active > 1 ? _("Stop All") : _("Cancel"));
   gboolean can_add = !self->test_pattern && !self->test_file &&
                      (self->session != NULL || self->file_route != NULL ||
-                      self->file_stream != NULL || (self->media != NULL && has_extra));
+                      self->file_stream != NULL || (self->media != NULL && has_extra) || has_extra);
   gtk_widget_set_visible (GTK_WIDGET (self->add_target_button), can_add);
 }
 
+typedef enum
+{
+  ADD_SOURCE_SHARED = 0,
+  ADD_SOURCE_NEW_PORTAL,
+  ADD_SOURCE_NEW_VIRTUAL,
+  ADD_SOURCE_NEW_FILE
+} AddSourceMode;
+
 static void
-add_extra_target (NdWindow *self, const NdRoute *route)
+add_extra_target_full (NdWindow      *self,
+                       const NdRoute *route,
+                       AddSourceMode  source_mode,
+                       const gchar   *audio_device,
+                       gboolean       economy,
+                       gboolean       software)
 {
   if (!route || route_is_active (self, route))
     return;
-  if (self->session && !nd_route_supports_desktop (route))
+  gboolean needs_desktop = (source_mode == ADD_SOURCE_NEW_PORTAL ||
+                            source_mode == ADD_SOURCE_NEW_VIRTUAL ||
+                            (source_mode == ADD_SOURCE_SHARED && self->session != NULL));
+  if (needs_desktop && !nd_route_supports_desktop (route))
     return;
+
   MultiTarget *target = g_new0 (MultiTarget, 1);
   target->window = self;
   target->route = nd_route_copy (route);
   target->player = nd_file_player_new ();
   target->state = g_strdup ("connecting");
+  target->own_source = (source_mode != ADD_SOURCE_SHARED);
+  target->economy = economy;
+  target->software = software;
+  target->audio_device = g_strdup (audio_device && *audio_device ? audio_device : "default");
+  target->audio_label = audio_label_for_id (self, target->audio_device);
+  if (source_mode == ADD_SOURCE_SHARED)
+    target->source_label = g_strdup (_("Shared source"));
   g_signal_connect_object (target->player, "credentials",
                            G_CALLBACK (store_airplay_credentials), self, 0);
   g_signal_connect (target->player, "state", G_CALLBACK (multi_target_state_cb), target);
   g_ptr_array_add (self->extra_targets, target);
-  multi_target_start_player (target);
+
+  if (source_mode == ADD_SOURCE_NEW_PORTAL)
+    multi_target_request_own_portal (target, FALSE);
+  else if (source_mode == ADD_SOURCE_NEW_VIRTUAL)
+    multi_target_request_own_portal (target, TRUE);
+  else if (source_mode == ADD_SOURCE_NEW_FILE)
+    multi_target_pick_own_file (target);
+  else
+    multi_target_start_player (target);
+}
+
+static void
+add_extra_target (NdWindow *self, const NdRoute *route)
+{
+  add_extra_target_full (self, route, ADD_SOURCE_SHARED,
+                         self->primary_audio_device ? self->primary_audio_device : "default",
+                         self->economy, self->software);
 }
 
 static void
@@ -2624,10 +3159,33 @@ static void
 add_target_row_activated (GtkListBox *box, GtkListBoxRow *row, NdWindow *self)
 {
   NdRoute *route = g_object_get_data (G_OBJECT (row), "go-route");
-  if (self->add_target_dialog)
-    adw_dialog_force_close (g_steal_pointer (&self->add_target_dialog));
+  AdwDialog *dlg = self->add_target_dialog;
+  AddSourceMode mode = ADD_SOURCE_SHARED;
+  g_autofree gchar *audio_dev = g_strdup (self->primary_audio_device ? self->primary_audio_device : "default");
+  gboolean econ = self->economy;
+  gboolean soft = self->software;
+
+  if (dlg)
+    {
+      GtkDropDown *src_dd = g_object_get_data (G_OBJECT (dlg), "source-dd");
+      GtkDropDown *aud_dd = g_object_get_data (G_OBJECT (dlg), "audio-dd");
+      GtkCheckButton *econ_cb = g_object_get_data (G_OBJECT (dlg), "econ-cb");
+      GtkCheckButton *soft_cb = g_object_get_data (G_OBJECT (dlg), "soft-cb");
+      if (src_dd)
+        mode = (AddSourceMode) gtk_drop_down_get_selected (src_dd);
+      if (aud_dd)
+        {
+          g_free (audio_dev);
+          audio_dev = g_strdup (audio_id_for_dropdown_index (self, gtk_drop_down_get_selected (aud_dd)));
+        }
+      if (econ_cb)
+        econ = gtk_check_button_get_active (econ_cb);
+      if (soft_cb)
+        soft = gtk_check_button_get_active (soft_cb);
+      adw_dialog_force_close (g_steal_pointer (&self->add_target_dialog));
+    }
   if (route)
-    add_extra_target (self, route);
+    add_extra_target_full (self, route, mode, audio_dev, econ, soft);
 }
 
 static void
@@ -2642,42 +3200,92 @@ show_add_target_dialog (NdWindow *self)
 {
   if (self->add_target_dialog ||
       (!self->session && !self->file_route && !self->file_stream &&
-       !(self->media && self->extra_targets && self->extra_targets->len > 0)))
+       !(self->extra_targets && self->extra_targets->len > 0)))
     return;
   AdwDialog *dialog = adw_dialog_new ();
   adw_dialog_set_title (dialog, _("Add receiver"));
-  adw_dialog_set_content_width (dialog, 360);
-  adw_dialog_set_content_height (dialog, 360);
+  adw_dialog_set_content_width (dialog, 420);
+  adw_dialog_set_content_height (dialog, 520);
   self->add_target_dialog = dialog;
   g_signal_connect_object (dialog, "closed", G_CALLBACK (add_target_dialog_closed), self, 0);
 
   GtkWidget *toolbar = adw_toolbar_view_new ();
   adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), adw_header_bar_new ());
 
+  GtkWidget *outer = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_set_margin_top (outer, 12);
+  gtk_widget_set_margin_bottom (outer, 12);
+  gtk_widget_set_margin_start (outer, 12);
+  gtk_widget_set_margin_end (outer, 12);
+
+  /* Modular source selection */
+  GtkWidget *src_lbl = gtk_label_new (_("Video source"));
+  gtk_label_set_xalign (GTK_LABEL (src_lbl), 0);
+  gtk_widget_add_css_class (src_lbl, "heading");
+  gtk_box_append (GTK_BOX (outer), src_lbl);
+
+  const char *src_items[] = {
+    _("Share current source"),
+    _("New window or screen…"),
+    _("New virtual display (1080p)"),
+    _("Different local file…"),
+    NULL
+  };
+  GtkWidget *src_dd = gtk_drop_down_new_from_strings (src_items);
+  gtk_drop_down_set_selected (GTK_DROP_DOWN (src_dd), 0);
+  gtk_box_append (GTK_BOX (outer), src_dd);
+
+  /* Modular audio selection */
+  GtkWidget *aud_lbl = gtk_label_new (_("Audio source"));
+  gtk_label_set_xalign (GTK_LABEL (aud_lbl), 0);
+  gtk_widget_add_css_class (aud_lbl, "heading");
+  gtk_box_append (GTK_BOX (outer), aud_lbl);
+
+  guint audio_sel = 0;
+  g_autoptr(GtkStringList) audio_model = build_audio_dropdown_model (self, self->primary_audio_device, &audio_sel);
+  GtkWidget *aud_dd = gtk_drop_down_new (G_LIST_MODEL (g_object_ref (audio_model)), NULL);
+  gtk_drop_down_set_selected (GTK_DROP_DOWN (aud_dd), audio_sel);
+  gtk_box_append (GTK_BOX (outer), aud_dd);
+
+  /* Modular video encoding profile */
+  GtkWidget *opts_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  GtkWidget *econ_cb = gtk_check_button_new_with_label (_("Economy · 720p"));
+  gtk_check_button_set_active (GTK_CHECK_BUTTON (econ_cb), self->economy);
+  GtkWidget *soft_cb = gtk_check_button_new_with_label (_("Software encoding"));
+  gtk_check_button_set_active (GTK_CHECK_BUTTON (soft_cb), self->software);
+  gtk_box_append (GTK_BOX (opts_row), econ_cb);
+  gtk_box_append (GTK_BOX (opts_row), soft_cb);
+  gtk_box_append (GTK_BOX (outer), opts_row);
+
+  g_object_set_data (G_OBJECT (dialog), "source-dd", src_dd);
+  g_object_set_data (G_OBJECT (dialog), "audio-dd", aud_dd);
+  g_object_set_data (G_OBJECT (dialog), "econ-cb", econ_cb);
+  g_object_set_data (G_OBJECT (dialog), "soft-cb", soft_cb);
+
+  GtkWidget *rec_lbl = gtk_label_new (_("Choose target receiver"));
+  gtk_label_set_xalign (GTK_LABEL (rec_lbl), 0);
+  gtk_widget_add_css_class (rec_lbl, "heading");
+  gtk_box_append (GTK_BOX (outer), rec_lbl);
+
   GtkWidget *list = gtk_list_box_new ();
   gtk_widget_add_css_class (list, "boxed-list");
-  gtk_widget_set_margin_top (list, 12);
-  gtk_widget_set_margin_bottom (list, 12);
-  gtk_widget_set_margin_start (list, 12);
-  gtk_widget_set_margin_end (list, 12);
   g_signal_connect_object (list, "row-activated", G_CALLBACK (add_target_row_activated), self, 0);
 
   const gchar *network = selected_network (self);
   GPtrArray *routes = nd_route_store_list (self->routes);
-  gboolean desktop = self->session != NULL;
   guint added = 0;
   for (guint i = 0; i < routes->len; i++)
     {
       const NdRoute *route = g_ptr_array_index (routes, i);
       if ((*network && g_strcmp0 (network, route->interface)) ||
-          route_is_active (self, route) ||
-          (desktop && !nd_route_supports_desktop (route)))
+          route_is_active (self, route))
         continue;
       GtkWidget *row = adw_action_row_new ();
       adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
       adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), route->name);
-      g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV",
-                                                    route->protocol, route->interface);
+      g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV%s",
+                                                    route->protocol, route->interface,
+                                                    route->audio_only ? _(" · Audio only") : "");
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
       gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
       g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
@@ -2686,24 +3294,23 @@ show_add_target_dialog (NdWindow *self)
       added++;
     }
 
-  GtkWidget *content;
   if (added > 0)
-    {
-      GtkWidget *scroll = gtk_scrolled_window_new ();
-      gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll),
-                                      GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-      gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), list);
-      content = scroll;
-    }
+    gtk_box_append (GTK_BOX (outer), list);
   else
     {
-      content = adw_status_page_new ();
-      adw_status_page_set_icon_name (ADW_STATUS_PAGE (content), "video-display-symbolic");
-      adw_status_page_set_title (ADW_STATUS_PAGE (content), _("No other receivers available"));
-      adw_status_page_set_description (ADW_STATUS_PAGE (content),
+      GtkWidget *empty = adw_status_page_new ();
+      adw_status_page_set_icon_name (ADW_STATUS_PAGE (empty), "video-display-symbolic");
+      adw_status_page_set_title (ADW_STATUS_PAGE (empty), _("No other receivers available"));
+      adw_status_page_set_description (ADW_STATUS_PAGE (empty),
                                        _("All compatible receivers are already active or none were discovered."));
+      gtk_box_append (GTK_BOX (outer), empty);
     }
-  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), content);
+
+  GtkWidget *scroll = gtk_scrolled_window_new ();
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll),
+                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), outer);
+  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), scroll);
   adw_dialog_set_child (dialog, toolbar);
   adw_dialog_present (dialog, GTK_WIDGET (self));
 }
@@ -2729,8 +3336,10 @@ primary_reconnect_cb (gpointer data)
       self->diagnostic_phase = _("Reconnecting…");
       update_diagnostics (self);
       apply_airplay_credentials (self, self->player, self->desktop_route);
+      nd_file_player_set_audio_device (self->player, self->primary_audio_device);
       nd_file_player_start_desktop (self->player, self->desktop_route, fd, self->portal_node,
-                                    self->fill_window, self->share_audio,
+                                    self->fill_window,
+                                    self->share_audio && g_strcmp0 (self->primary_audio_device, "none") != 0,
                                     self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
                                     self->economy, self->software);
       return G_SOURCE_REMOVE;
@@ -3591,6 +4200,13 @@ gnome_nd_window_dispose (GObject *obj)
 
   self->user_stopping = TRUE;
   release_cast_power (self);
+  if (self->audio_list_cancellable)
+    {
+      g_cancellable_cancel (self->audio_list_cancellable);
+      g_clear_object (&self->audio_list_cancellable);
+    }
+  g_clear_pointer (&self->audio_devices, g_ptr_array_unref);
+  g_clear_pointer (&self->primary_audio_device, g_free);
   g_clear_handle_id (&self->discovery_retry_timer, g_source_remove);
   g_clear_handle_id (&self->reconnect_timer, g_source_remove);
   g_clear_handle_id (&self->seek_timer, g_source_remove);
@@ -3644,6 +4260,9 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, step_stack);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, system_audio);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_source_box);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_source_choice);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, refresh_audio_sources);
   gtk_widget_class_bind_template_child_full (widget_class, "software", FALSE,
                                              G_STRUCT_OFFSET (NdWindow, software_button));
   gtk_widget_class_bind_template_child_full (widget_class, "economy", FALSE,
@@ -3819,12 +4438,23 @@ gnome_nd_window_init (NdWindow *self)
                                       GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, help, -1);
       g_signal_connect_object (self->desktop_source, "toggled",
                                G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->system_audio, "toggled",
+                               G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->refresh_audio_sources, "clicked",
+                               G_CALLBACK (refresh_audio_devices), self, G_CONNECT_SWAPPED);
+      {
+        guint sel = 0;
+        g_autoptr(GtkStringList) initial_audio = build_audio_dropdown_model (self, "default", &sel);
+        gtk_drop_down_set_model (self->audio_source_choice, G_LIST_MODEL (initial_audio));
+        gtk_drop_down_set_selected (self->audio_source_choice, sel);
+      }
       g_signal_connect_object (self->choose_file, "clicked",
                                G_CALLBACK (choose_media), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->forget_pairing, "clicked",
                                G_CALLBACK (forget_airplay_pairings), self, G_CONNECT_SWAPPED);
       source_changed (self);
       refresh_networks (self);
+      refresh_audio_devices (self);
     }
 
   g_signal_connect_object (self->find_sink_list,

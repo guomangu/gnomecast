@@ -156,7 +156,18 @@ def apply(module, check):
         pw = pw.replace('src, w, h, pitch := WindowRegion', 'regionKey := [4]int{x,y,cw,ch}\n\t\tif cw == 0 && ch == 0 { regionKey[2],regionKey[3] = int(in.width),int(in.height) }\n\t\ts.gate.change(regionKey)\n\t\tsrc, w, h, pitch := WindowRegion', 1)
         pw = pw.replace('\n\t} else {\n\t\tbuf = make([]byte, int(size))', '\n\t\tif s.gate != nil { s.gate.Push(regionKey,buf,s.publishFrame); return }\n\t} else {\n\t\tbuf = make([]byte, int(size))', 1)
         pw = pw.replace('\n\ts.frameMu.RLock()', '\n\ts.publishFrame(buf)\n}\n\nfunc (s *Stream) publishFrame(buf []byte) {\n\ts.frameMu.RLock()', 1)
-    if hashlib.sha256(pw.encode()).hexdigest() != "05d5d5c23834296f7880d5c915872e7849fcb4781b29f65aa8862820d5686c9f":
+    if hashlib.sha256(pw.encode()).hexdigest() == "05d5d5c23834296f7880d5c915872e7849fcb4781b29f65aa8862820d5686c9f":
+        pw = pw.replace(
+            'static inline struct pw_stream * create_audio_stream(struct pw_core *core, const char *name, struct go_stream_data *data) {\n    struct pw_properties *props = d_pw_properties_new(\n                PW_KEY_MEDIA_TYPE, "Audio",\n                PW_KEY_MEDIA_CATEGORY, "Capture",\n                PW_KEY_STREAM_CAPTURE_SINK, "true",\n                NULL);',
+            'static inline struct pw_stream * create_audio_stream(struct pw_core *core, const char *name, struct go_stream_data *data, const char *target, int capture_sink) {\n    struct pw_properties *props = (target != NULL && target[0] != \'\\0\')\n        ? d_pw_properties_new(\n                PW_KEY_MEDIA_TYPE, "Audio",\n                PW_KEY_MEDIA_CATEGORY, "Capture",\n                PW_KEY_TARGET_OBJECT, target,\n                capture_sink ? PW_KEY_STREAM_CAPTURE_SINK : NULL, capture_sink ? "true" : NULL,\n                NULL)\n        : d_pw_properties_new(\n                PW_KEY_MEDIA_TYPE, "Audio",\n                PW_KEY_MEDIA_CATEGORY, "Capture",\n                capture_sink ? PW_KEY_STREAM_CAPTURE_SINK : NULL, capture_sink ? "true" : NULL,\n                NULL);',
+            1,
+        )
+        pw = pw.replace(
+            'stream := C.create_audio_stream(s.core, name, s.cData)',
+            'targetStr, captureSink := AudioTarget()\n\tvar cTarget *C.char\n\tif targetStr != "" {\n\t\tcTarget = C.CString(targetStr)\n\t\tdefer C.free(unsafe.Pointer(cTarget))\n\t}\n\tcapFlag := C.int(0)\n\tif captureSink {\n\t\tcapFlag = 1\n\t}\n\tstream := C.create_audio_stream(s.core, name, s.cData, cTarget, capFlag)',
+            1,
+        )
+    if hashlib.sha256(pw.encode()).hexdigest() != "10765efd90623077f138f03816e6963bdd93bcebdea6376713d2f8aa9e505718":
         raise SystemExit("Unknown PipeWire input. Regenerate vendor.")
     region = (files / "window.go.in").read_bytes()
     if window.exists() and window.read_bytes() != region:

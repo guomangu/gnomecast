@@ -73,6 +73,11 @@ func BindPortalWithEconomy(fd int, node uint32, fill, window, economy bool) (fun
 
 // BindPortalWithEncoder keeps the selection policy scoped to this one grant.
 func BindPortalWithEncoder(fd int, node uint32, fill, window, economy, software bool) (func(), error) {
+	return BindPortalWithAudio(fd, node, fill, window, economy, software, "")
+}
+
+// BindPortalWithAudio adds optional PipeWire audio target routing to the grant.
+func BindPortalWithAudio(fd int, node uint32, fill, window, economy, software bool, audioDevice string) (func(), error) {
 	if fd < 3 || node == 0 || node == ^uint32(0) {
 		return nil, ErrInvalidOptions
 	}
@@ -99,6 +104,7 @@ func BindPortalWithEncoder(fd int, node uint32, fill, window, economy, software 
 	}
 	binding.current = r
 	pipewire.FillWindow.Store(fill)
+	pipewire.SetAudioTarget(audioDevice)
 	return func() {
 		binding.Lock()
 		defer binding.Unlock()
@@ -106,6 +112,7 @@ func BindPortalWithEncoder(fd int, node uint32, fill, window, economy, software 
 			r.gate.Stop()
 			binding.current = nil
 			pipewire.FillWindow.Store(false)
+			pipewire.SetAudioTarget("")
 			if !r.consumed {
 				syscall.Close(fd)
 			}

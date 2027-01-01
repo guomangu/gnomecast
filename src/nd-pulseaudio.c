@@ -17,11 +17,22 @@ struct _NdPulseaudio
   pa_context           *context;
   guint                 null_module_idx;
   gchar                *monitor_device;
+  gchar                *audio_device;
   gchar                *name;
   gchar                *uuid;
 
   pa_operation         *operation;
 };
+
+void
+nd_audio_device_free (NdAudioDevice *dev)
+{
+  if (!dev)
+    return;
+  g_free (dev->id);
+  g_free (dev->description);
+  g_free (dev);
+}
 
 static void      nd_pulseaudio_async_initable_iface_init (GAsyncInitableIface *iface);
 static void      nd_pulseaudio_async_initable_init_async (GAsyncInitable     *initable,
@@ -444,6 +455,20 @@ nd_pulseaudio_new (gchar *name, gchar *uuid)
                        NULL);
 }
 
+NdPulseaudio *
+nd_pulseaudio_new_with_device (const gchar *name,
+                               const gchar *uuid,
+                               const gchar *audio_device)
+{
+  NdPulseaudio *self = g_object_new (ND_TYPE_PULSEAUDIO,
+                                     "name", name,
+                                     "uuid", uuid,
+                                     NULL);
+  if (audio_device && *audio_device)
+    self->audio_device = g_strdup (audio_device);
+  return self;
+}
+
 static void
 nd_pulseaudio_finalize (GObject *object)
 {
@@ -474,6 +499,7 @@ nd_pulseaudio_finalize (GObject *object)
   self->mainloop_api = NULL;
   g_clear_pointer (&self->mainloop, pa_threaded_mainloop_free);
   g_clear_pointer (&self->monitor_device, g_free);
+  g_clear_pointer (&self->audio_device, g_free);
   g_clear_pointer (&self->name, g_free);
   g_clear_pointer (&self->uuid, g_free);
 
@@ -530,25 +556,38 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
   server = g_strdup (pa_context_get_server (self->context));
   pa_threaded_mainloop_unlock (self->mainloop);
 
-  /* Prefer native PipeWire audio sink capture (stream.capture.sink=true),
-   * matching Go2TV: this captures pre-mute/pre-volume system audio so Miracast
-   * keeps playing sound on the TV even when laptop speakers are muted. */
-  if (self->monitor_device)
+  if (g_strcmp0 (self->audio_device, "none") == 0)
+    return NULL;
+
+  /* Prefer native PipeWire audio capture:
+   * - "default" / NULL: stream.capture.sink=true (default system output, pre-mute)
+   * - "sink:<name>": target-object=<name> + stream.capture.sink=true (specific output/Bluetooth, pre-mute)
+   * - "source:<name>": target-object=<name> (specific mic / Bluetooth input) */
+  if (self->monitor_device || self->audio_device)
     {
       g_autofree gchar *pw_name = g_strdup_printf ("pipewire-audio-source-%s", self->uuid);
       src = gst_element_factory_make ("pipewiresrc", pw_name);
       if (src)
         {
+          gboolean is_source = self->audio_device && g_str_has_prefix (self->audio_device, "source:");
+          gboolean is_sink = self->audio_device && g_str_has_prefix (self->audio_device, "sink:");
+          const gchar *target = is_source ? self->audio_device + 7 :
+                                is_sink ? self->audio_device + 5 : NULL;
           GstStructure *props = gst_structure_new ("props",
                                                    "media.type", G_TYPE_STRING, "Audio",
                                                    "media.category", G_TYPE_STRING, "Capture",
                                                    "media.role", G_TYPE_STRING, "Screen",
-                                                   "stream.capture.sink", G_TYPE_BOOLEAN, TRUE,
                                                    NULL);
+          if (!is_source)
+            gst_structure_set (props, "stream.capture.sink", G_TYPE_BOOLEAN, TRUE, NULL);
+          if (target && *target)
+            gst_structure_set (props, "target.object", G_TYPE_STRING, target, NULL);
           g_object_set (src,
                         "stream-properties", props,
                         "do-timestamp", TRUE,
                         NULL);
+          if (target && *target)
+            g_object_set (src, "target-object", target, NULL);
           gst_structure_free (props);
           return g_steal_pointer (&src);
         }
@@ -559,9 +598,15 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
   if (!src)
     return NULL;
 
-  g_autofree gchar *device_name = self->monitor_device ?
-    g_strdup (self->monitor_device) :
-    g_strdup_printf (ND_PA_SINK "_%.8s.monitor", self->uuid);
+  g_autofree gchar *device_name = NULL;
+  if (self->audio_device && g_str_has_prefix (self->audio_device, "sink:"))
+    device_name = g_strdup_printf ("%s.monitor", self->audio_device + 5);
+  else if (self->audio_device && g_str_has_prefix (self->audio_device, "source:"))
+    device_name = g_strdup (self->audio_device + 7);
+  else if (self->monitor_device)
+    device_name = g_strdup (self->monitor_device);
+  else
+    device_name = g_strdup_printf (ND_PA_SINK "_%.8s.monitor", self->uuid);
   g_autofree gchar *client_name = g_strdup_printf ("GNOME Network Displays Audio Grabber for %s", self->name);
   g_object_set (src,
                 "device", device_name,
@@ -571,4 +616,168 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
                 NULL);
 
   return g_steal_pointer (&src);
+}
+
+typedef struct
+{
+  pa_threaded_mainloop *loop;
+  GPtrArray            *devices;
+  gboolean              ready;
+  gboolean              failed;
+  gboolean              sinks_done;
+  gboolean              sources_done;
+} AudioListCtx;
+
+static gboolean
+pa_props_is_bluetooth (const char *name, const pa_proplist *props)
+{
+  if (name && (strstr (name, "bluez") != NULL || strstr (name, "bluetooth") != NULL))
+    return TRUE;
+  if (props)
+    {
+      const char *bus = pa_proplist_gets (props, "device.bus");
+      if (bus && g_ascii_strcasecmp (bus, "bluetooth") == 0)
+        return TRUE;
+      const char *api = pa_proplist_gets (props, "device.api");
+      if (api && strstr (api, "bluez") != NULL)
+        return TRUE;
+    }
+  return FALSE;
+}
+
+static void
+list_sink_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
+{
+  AudioListCtx *ctx = userdata;
+  if (eol != 0)
+    {
+      ctx->sinks_done = TRUE;
+      pa_threaded_mainloop_signal (ctx->loop, 0);
+      return;
+    }
+  if (!i || !i->name || !*i->name || g_str_has_prefix (i->name, ND_PA_SINK))
+    return;
+  NdAudioDevice *dev = g_new0 (NdAudioDevice, 1);
+  dev->id = g_strdup_printf ("sink:%s", i->name);
+  dev->description = g_strdup (i->description && *i->description ? i->description : i->name);
+  dev->is_monitor = TRUE;
+  dev->is_bluetooth = pa_props_is_bluetooth (i->name, i->proplist);
+  g_ptr_array_add (ctx->devices, dev);
+}
+
+static void
+list_source_cb (pa_context *c, const pa_source_info *i, int eol, void *userdata)
+{
+  AudioListCtx *ctx = userdata;
+  if (eol != 0)
+    {
+      ctx->sources_done = TRUE;
+      pa_threaded_mainloop_signal (ctx->loop, 0);
+      return;
+    }
+  /* Skip monitor sources because sinks are already listed above as outputs. */
+  if (!i || !i->name || !*i->name || i->monitor_of_sink != PA_INVALID_INDEX)
+    return;
+  NdAudioDevice *dev = g_new0 (NdAudioDevice, 1);
+  dev->id = g_strdup_printf ("source:%s", i->name);
+  dev->description = g_strdup (i->description && *i->description ? i->description : i->name);
+  dev->is_monitor = FALSE;
+  dev->is_bluetooth = pa_props_is_bluetooth (i->name, i->proplist);
+  g_ptr_array_add (ctx->devices, dev);
+}
+
+static void
+list_state_cb (pa_context *c, void *userdata)
+{
+  AudioListCtx *ctx = userdata;
+  pa_context_state_t st = pa_context_get_state (c);
+  if (st == PA_CONTEXT_READY)
+    {
+      ctx->ready = TRUE;
+      pa_threaded_mainloop_signal (ctx->loop, 0);
+    }
+  else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED)
+    {
+      ctx->failed = TRUE;
+      pa_threaded_mainloop_signal (ctx->loop, 0);
+    }
+}
+
+static void
+list_devices_thread (GTask *task, gpointer source_object, gpointer task_data, GCancellable *cancellable)
+{
+  g_autoptr(GPtrArray) devices = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_audio_device_free);
+  AudioListCtx ctx = { .devices = devices };
+  ctx.loop = pa_threaded_mainloop_new ();
+  if (!ctx.loop || pa_threaded_mainloop_start (ctx.loop) < 0)
+    {
+      g_clear_pointer (&ctx.loop, pa_threaded_mainloop_free);
+      g_task_return_pointer (task, g_steal_pointer (&devices), (GDestroyNotify) g_ptr_array_unref);
+      return;
+    }
+
+  pa_threaded_mainloop_lock (ctx.loop);
+  pa_context *pa = pa_context_new (pa_threaded_mainloop_get_api (ctx.loop), "Gnomecast Audio Probe");
+  if (pa)
+    {
+      pa_context_set_state_callback (pa, list_state_cb, &ctx);
+      if (pa_context_connect (pa, NULL, PA_CONTEXT_NOFLAGS, NULL) >= 0)
+        {
+          gint64 deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
+          while (!ctx.ready && !ctx.failed && g_get_monotonic_time () < deadline &&
+                 !g_cancellable_is_cancelled (cancellable))
+            {
+              pa_threaded_mainloop_unlock (ctx.loop);
+              g_usleep (10 * G_TIME_SPAN_MILLISECOND);
+              pa_threaded_mainloop_lock (ctx.loop);
+            }
+          if (ctx.ready && !g_cancellable_is_cancelled (cancellable))
+            {
+              pa_operation *op1 = pa_context_get_sink_info_list (pa, list_sink_cb, &ctx);
+              pa_operation *op2 = pa_context_get_source_info_list (pa, list_source_cb, &ctx);
+              deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
+              while ((!ctx.sinks_done || !ctx.sources_done) && !ctx.failed &&
+                     g_get_monotonic_time () < deadline && !g_cancellable_is_cancelled (cancellable))
+                {
+                  pa_threaded_mainloop_unlock (ctx.loop);
+                  g_usleep (10 * G_TIME_SPAN_MILLISECOND);
+                  pa_threaded_mainloop_lock (ctx.loop);
+                }
+              if (op1)
+                {
+                  pa_operation_cancel (op1);
+                  pa_operation_unref (op1);
+                }
+              if (op2)
+                {
+                  pa_operation_cancel (op2);
+                  pa_operation_unref (op2);
+                }
+            }
+        }
+      pa_context_set_state_callback (pa, NULL, NULL);
+      pa_context_disconnect (pa);
+      pa_context_unref (pa);
+    }
+  pa_threaded_mainloop_unlock (ctx.loop);
+  pa_threaded_mainloop_stop (ctx.loop);
+  pa_threaded_mainloop_free (ctx.loop);
+
+  g_task_return_pointer (task, g_steal_pointer (&devices), (GDestroyNotify) g_ptr_array_unref);
+}
+
+void
+nd_pulseaudio_list_devices_async (GCancellable       *cancellable,
+                                  GAsyncReadyCallback callback,
+                                  gpointer            user_data)
+{
+  g_autoptr(GTask) task = g_task_new (NULL, cancellable, callback, user_data);
+  g_task_run_in_thread (task, list_devices_thread);
+}
+
+GPtrArray *
+nd_pulseaudio_list_devices_finish (GAsyncResult *result,
+                                   GError      **error)
+{
+  return g_task_propagate_pointer (G_TASK (result), error);
 }
