@@ -99,3 +99,11 @@ sudo nft list table inet opensnitch | awk '/p2p-wlo1-/{print $1, index($0,sprint
 ```
 
 Le contrôle effectué par l’utilisateur sur la table active le 1er janvier 2027 a renvoyé **iifname JOKER** et **oifname JOKER**. Les deux règles utilisent donc le préfixe attendu. L’antislash de la transcription ne figurait pas dans la sortie brute. Cette preuve écarte le problème d’échappement sur cette table. Elle ne vérifie pas les autres chaînes ni les compteurs sur le réseau réel. Ne pas élargir ces autorisations pour un supplicant-timeout.
+
+## FastCast sur Fire TV le 1er janvier 2027
+
+**Choisir FastCast en DLNA** pour tester le partage. Ouvrir FastCast, actualiser la liste après chaque redémarrage et vérifier le protocole. Le port peut changer. Le récepteur DLNA AirScreen présent sur la même adresse est un autre service.
+
+Le moteur installé de la preview14 a envoyé une mire MP4 H.264 muette de huit secondes puis un direct MPEG-TS issu de PipeWire isolé avec une balle animée, en mode fenêtre sans son. Le moteur a observé la demande du flux puis son envoi et l’état de lecture. L’utilisateur a confirmé les deux images animées sur le Fire Stick. Une vraie fenêtre du portail, l’audio et une session longue restent à vérifier sur ce récepteur.
+
+[FastCast](https://fastcast.cn/) annonce AirPlay. Sur cet exemplaire, les connexions TCP au port vidéo annoncé ont abouti avant et après réouverture. Les lectures HTTP de métadonnées sont restées sans réponse. Le port audio a répondu à OPTIONS. Deux essais de la mire HLS via POST /play (texte puis plist binaire) ont expiré après huit secondes sans réponse ni récupération observée. Ces mesures ne permettent pas de conclure à un défaut matériel ou à une panne de tout le réseau. Elles ne valident ni la duplication AirPlay native ni Google Cast. Le blocage Wi-Fi Direct décrit plus haut est indépendant du trajet DLNA sur le réseau local.

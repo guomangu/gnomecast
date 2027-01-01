@@ -268,3 +268,6 @@ Les 24 tests Meson et 30 répétitions cc-http passent. Sur les binaires extrait
 
 ### 8z — Volume et sourdine sur fichier
 Contrôles séparés Cast et DLNA, sans écriture initiale. AirPlay indisponible faute de mesure fiable. À 6f04a3a, 15 scénarios locaux, Go -race, 10 tests Meson et parcours GTK par Fedora 44 et 45 réussis. Aucun essai matériel.
+
+### 8aa — Diagnostic du direct sur Fire TV
+À f0bedd0, erreurs de commande distinctes des requêtes HEAD, rejet, playlist seule et GET sans données. Go -race et 10 tests ciblés sur chacune des Fedora 44 et 45 réussis. Voir [audit Fire TV](audit-fire-tv.md) pour les deux essais matériels réussis avec la preview14.
