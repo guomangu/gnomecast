@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -61,6 +63,10 @@ func (s shelf) update(a announcement, now time.Time) message {
 		if !exists && len(s) >= 256 {
 			return nil
 		}
+		// Never revert a resolved DLNA friendly name back to its raw UUID on SSDP refresh.
+		if exists && a.Protocol == "dlna" && a.Name == a.Device && old.route.Location == a.Location && old.route.Name != old.route.Device {
+			a.Name = old.route.Name
+		}
 		s[key] = entry{a.route, now.Add(time.Duration(min(a.ttl, 3600)) * time.Second)}
 		if exists {
 			if old.route == a.route {
@@ -73,6 +79,90 @@ func (s shelf) update(a announcement, now time.Time) message {
 }
 func safeText(s string) bool {
 	return len(s) > 0 && len(s) <= 512 && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+// unescapeDNSLabel decodes DNS-SD decimal escapes (\032 -> ' ', UTF-8 byte
+// sequences) and backslash escapes produced by miekg/dns.
+func unescapeDNSLabel(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			if i+3 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' && s[i+2] >= '0' && s[i+2] <= '9' && s[i+3] >= '0' && s[i+3] <= '9' {
+				v := int(s[i+1]-'0')*100 + int(s[i+2]-'0')*10 + int(s[i+3]-'0')
+				if v <= 255 {
+					out = append(out, byte(v))
+					i += 3
+					continue
+				}
+			}
+			i++
+			out = append(out, s[i])
+			continue
+		}
+		out = append(out, s[i])
+	}
+	decoded := strings.TrimSpace(string(out))
+	if safeText(decoded) {
+		return decoded
+	}
+	return s
+}
+
+func parseUPnPFriendlyName(body []byte) string {
+	var desc struct {
+		Device struct {
+			FriendlyName string `xml:"friendlyName"`
+			ModelName    string `xml:"modelName"`
+		} `xml:"device"`
+	}
+	if err := xml.Unmarshal(body, &desc); err != nil {
+		return ""
+	}
+	if name := strings.TrimSpace(desc.Device.FriendlyName); safeText(name) {
+		return name
+	}
+	if model := strings.TrimSpace(desc.Device.ModelName); safeText(model) {
+		return model
+	}
+	return ""
+}
+
+func fetchDLNAName(ctx context.Context, loc string, expectedIP net.IP) string {
+	u, err := url.Parse(loc)
+	if err != nil || u.Scheme != "http" || u.User != nil {
+		return ""
+	}
+	if expectedIP != nil && !expectedIP.Equal(net.ParseIP(u.Hostname())) {
+		return ""
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, loc, nil)
+	if err != nil {
+		return ""
+	}
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return ""
+	}
+	return parseUPnPFriendlyName(body)
 }
 
 func ssdp(packet []byte, source net.IP, iface string) []announcement {
@@ -225,13 +315,16 @@ func (cache fragments) merge(packet []byte, source net.IP, iface string, now tim
 		case strings.HasSuffix(key, "."+castService):
 			r.Protocol = "cast"
 			r.Device = fields["id"]
-			r.Name = fields["fn"]
+			r.Name = strings.TrimSpace(fields["fn"])
+			if !safeText(r.Name) {
+				r.Name = unescapeDNSLabel(srv.Hdr.Name[:len(key)-len(castService)-1])
+			}
 			ca, err := strconv.ParseUint(fields["ca"], 10, 32)
 			r.AudioOnly = err == nil && ca&1 == 0
 		case strings.HasSuffix(key, "."+airService):
 			r.Protocol = "airplay"
 			r.Device = fields["deviceid"]
-			r.Name = srv.Hdr.Name[:len(key)-len(airService)-1]
+			r.Name = unescapeDNSLabel(srv.Hdr.Name[:len(key)-len(airService)-1])
 			info, err := airplay.ParseTXT(fields)
 			if err == nil {
 				switch info.Family() {
@@ -426,6 +519,7 @@ func discover(ctx context.Context, name string) (<-chan announcement, <-chan mes
 		return nil, nil, nil
 	}
 	child, cancel := context.WithCancel(ctx)
+	raw := make(chan announcement, 32)
 	out := make(chan announcement, 32)
 	status := make(chan message, 32)
 	var group sync.WaitGroup
@@ -446,7 +540,7 @@ func discover(ctx context.Context, name string) (<-chan announcement, <-chan mes
 				group.Go(func() {
 					superviseProbe(child, iface.Name, kind, 2*time.Second, func() (*probe, error) {
 						return openProbe(&iface, ip, kind == "mdns")
-					}, out, status)
+					}, raw, status)
 				})
 			}
 			break
@@ -459,5 +553,57 @@ func discover(ctx context.Context, name string) (<-chan announcement, <-chan mes
 		cancel()
 		return nil, nil, nil
 	}
+	// Resolve DLNA UPnP <friendlyName> asynchronously so devices display their
+	// human-readable name instead of raw uuid:... identifiers.
+	var nameMu sync.Mutex
+	names := make(map[string]string)
+	inFlight := make(map[string]bool)
+	group.Go(func() {
+		for {
+			select {
+			case <-child.Done():
+				return
+			case a := <-raw:
+				if a.Protocol == "dlna" && a.ttl > 0 && a.Name == a.Device && a.Location != "" {
+					nameMu.Lock()
+					cached, hasCached := names[a.Location]
+					busy := inFlight[a.Location]
+					if !hasCached && !busy && len(names) < 256 {
+						inFlight[a.Location] = true
+						ann := a
+						group.Go(func() {
+							var expectedIP net.IP
+							if u, err := url.Parse(ann.Location); err == nil {
+								expectedIP = net.ParseIP(u.Hostname())
+							}
+							friendly := fetchDLNAName(child, ann.Location, expectedIP)
+							nameMu.Lock()
+							delete(inFlight, ann.Location)
+							if friendly != "" && len(names) < 256 {
+								names[ann.Location] = friendly
+							}
+							nameMu.Unlock()
+							if friendly != "" {
+								ann.Name = friendly
+								select {
+								case out <- ann:
+								case <-child.Done():
+								}
+							}
+						})
+					}
+					nameMu.Unlock()
+					if hasCached && safeText(cached) {
+						a.Name = cached
+					}
+				}
+				select {
+				case out <- a:
+				case <-child.Done():
+					return
+				}
+			}
+		}
+	})
 	return out, status, func() { cancel(); group.Wait() }
 }

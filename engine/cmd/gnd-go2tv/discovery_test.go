@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"github.com/miekg/dns"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -161,5 +164,43 @@ func TestProtectedAirPlayWithdraws(t *testing.T) {
 				t.Fatal("protected route remained selectable")
 			}
 		})
+	}
+}
+
+func TestFriendlyNameResolution(t *testing.T) {
+	if got := unescapeDNSLabel(`Freebox\032Player\032Salon`); got != "Freebox Player Salon" {
+		t.Fatalf("unescapeDNSLabel = %q", got)
+	}
+	if got := unescapeDNSLabel(`T\195\169l\195\169vision`); got != "Télévision" {
+		t.Fatalf("unescapeDNSLabel UTF-8 = %q", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><root><device><friendlyName>  Freebox Player  </friendlyName><modelName>FBX6</modelName></device></root>`))
+	}))
+	defer srv.Close()
+
+	if got := fetchDLNAName(context.Background(), srv.URL, net.ParseIP("127.0.0.1")); got != "Freebox Player" {
+		t.Fatalf("fetchDLNAName = %q", got)
+	}
+	if got := fetchDLNAName(context.Background(), srv.URL, net.ParseIP("192.0.2.99")); got != "" {
+		t.Fatalf("fetchDLNAName accepted wrong host: %q", got)
+	}
+
+	// Verify shelf preserves resolved friendly name when a periodic SSDP refresh arrives with raw UUID.
+	cache := make(shelf)
+	now := time.Unix(100, 0)
+	base := announcement{route: route{Protocol: "dlna", Device: "uuid:abc", Interface: "en0", Location: srv.URL, Name: "uuid:abc"}, ttl: 60}
+	if ev := cache.update(base, now); ev == nil || ev["event"] != "device_added" {
+		t.Fatalf("expected device_added, got %v", ev)
+	}
+	named := base
+	named.Name = "Freebox Player"
+	if ev := cache.update(named, now); ev == nil || ev["event"] != "device_changed" {
+		t.Fatalf("expected device_changed, got %v", ev)
+	}
+	if ev := cache.update(base, now.Add(5*time.Second)); ev != nil {
+		t.Fatalf("SSDP refresh reverted friendly name: %v", ev)
 	}
 }

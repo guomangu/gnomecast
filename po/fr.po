@@ -876,3 +876,72 @@ msgstr "Le récepteur a uniquement téléchargé la liste de lecture. Vérifiez 
 
 msgid "The playback command timed out. If available, select the same receiver via DLNA."
 msgstr "Le délai de réponse à la commande de lecture a expiré. Sélectionnez le même récepteur en DLNA si cette option est disponible."
+
+msgid "Cast to selected devices"
+msgstr "Diffuser sur les appareils sélectionnés"
+
+msgid "Cast to 1 device"
+msgstr "Diffuser sur 1 appareil"
+
+#, c-format
+msgid "Cast to %u devices"
+msgstr "Diffuser sur %u appareils"
+
+msgid "Clear"
+msgstr "Effacer"
+
+msgid "Additional Receivers"
+msgstr "Récepteurs supplémentaires"
+
+msgid "Add device…"
+msgstr "Ajouter un appareil…"
+
+msgid "Cast to another receiver simultaneously"
+msgstr "Diffuser simultanément sur un autre récepteur"
+
+msgid "Add receiver"
+msgstr "Ajouter un récepteur"
+
+msgid "Stop All"
+msgstr "Tout arrêter"
+
+msgid "Stop this receiver"
+msgstr "Arrêter ce récepteur"
+
+msgid "Reconnect"
+msgstr "Reconnecter"
+
+msgid "Reconnecting…"
+msgstr "Reconnexion en cours…"
+
+#, c-format
+msgid "Reconnecting (%u/%u) in %u s…"
+msgstr "Reconnexion (%u/%u) dans %u s…"
+
+#, c-format
+msgid "Unstable connection — reconnecting (%u/%u) in %u s…"
+msgstr "Connexion instable — reconnexion automatique (%u/%u) dans %u s…"
+
+msgid "Select for multi-device casting"
+msgstr "Sélectionner pour diffuser sur plusieurs appareils"
+
+msgid "No other receivers available"
+msgstr "Aucun autre récepteur disponible"
+
+msgid "All compatible receivers are already active or none were discovered."
+msgstr "Tous les récepteurs compatibles sont déjà actifs ou aucun n’a été détecté."
+
+msgid "Go2TV unavailable. Retrying discovery…"
+msgstr "Go2TV indisponible. Nouvelle tentative de découverte…"
+
+msgid "The PipeWire connection could not be reopened for reconnection."
+msgstr "Impossible de rouvrir la connexion PipeWire pour la reconnexion."
+
+msgid "Connection lost"
+msgstr "Connexion perdue"
+
+msgid "Preparing…"
+msgstr "Préparation…"
+
+msgid "Ended"
+msgstr "Terminé"

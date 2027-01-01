@@ -92,15 +92,8 @@ func (g *WindowGate) Stop() {
 }
 
 func (g *WindowGate) change(crop [4]int) {
-	if g == nil {
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.crop != crop {
-		g.reset()
-		g.crop = crop
-	}
+	// Keep visible state across transient crop changes during workspace switches.
+	_ = crop
 }
 
 func blackBGRA(frame []byte) bool {
@@ -123,10 +116,6 @@ func (g *WindowGate) Push(crop [4]int, frame []byte, publish func([]byte)) {
 	if g.stopped {
 		return
 	}
-	if g.crop != crop {
-		g.reset()
-		g.crop = crop
-	}
 	if g.timer != nil && !time.Now().Before(g.until) {
 		publish(g.pending)
 		g.reset()
@@ -134,14 +123,18 @@ func (g *WindowGate) Push(crop [4]int, frame []byte, publish func([]byte)) {
 	black := blackBGRA(frame)
 	if !black || !g.visible {
 		g.reset()
+		g.crop = crop
 		g.visible = !black
 		publish(frame)
 		return
 	}
 	if g.timer != nil {
+		g.pending = frame
+		g.crop = crop
 		return
 	}
-	const hold = 120 * time.Millisecond
+	const hold = 500 * time.Millisecond
+	g.crop = crop
 	g.pending = frame
 	g.until = time.Now().Add(hold)
 	var timer *time.Timer

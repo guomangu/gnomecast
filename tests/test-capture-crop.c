@@ -317,13 +317,15 @@ black_frames (gconstpointer data)
   gint64 start = g_get_monotonic_time ();
   send_frame (pad, 4, 0, 2);
   expect_frame (sink, 4, 0, 2 * GST_SECOND);
-  g_assert_cmpint (g_get_monotonic_time () - start, >=, 115 * G_TIME_SPAN_MILLISECOND);
+  g_assert_cmpint (g_get_monotonic_time () - start, >=, 480 * G_TIME_SPAN_MILLISECOND);
 
+  /* Transient black frames with crop jitter or DISCONT during a workspace
+   * switch must be absorbed without flashing black. */
   send_frame (pad, 5, 200, 2);
   expect_frame (sink, 5, 200, 0);
   send_frame (pad, 6, 0, 2);
   send_frame (pad, 7, 0, 3);
-  expect_frame (sink, 7, 0, 0);
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 50 * GST_MSECOND));
   send_frame (pad, 8, 200, 3);
   expect_frame (sink, 8, 200, 0);
   send_frame (pad, 9, 0, 3);
@@ -331,7 +333,7 @@ black_frames (gconstpointer data)
   g_assert_true (gst_pad_send_event (pad, gst_event_new_caps (rgb)));
   send_frame (pad, 10, 0, 3);
   expect_frame (sink, 10, 0, 0);
-  g_assert_null (gst_app_sink_try_pull_sample (sink, 150 * GST_MSECOND));
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 550 * GST_MSECOND));
 
   send_frame (pad, 11, 180, 3);
   expect_frame (sink, 11, 180, 0);
@@ -339,12 +341,12 @@ black_frames (gconstpointer data)
   g_assert_true (gst_pad_send_event (pad, gst_event_new_flush_start ()));
   g_assert_true (gst_pad_send_event (pad, gst_event_new_flush_stop (TRUE)));
   g_assert_true (gst_pad_send_event (pad, gst_event_new_segment (&segment)));
-  g_assert_null (gst_app_sink_try_pull_sample (sink, 150 * GST_MSECOND));
+  g_assert_null (gst_app_sink_try_pull_sample (sink, 550 * GST_MSECOND));
   send_frame (pad, 13, 180, 3);
   expect_frame (sink, 13, 180, 0);
   send_frame (pad, 14, 0, 3);
   gst_element_set_state (pipeline, GST_STATE_NULL);
-  g_usleep (150 * G_TIME_SPAN_MILLISECOND);
+  g_usleep (550 * G_TIME_SPAN_MILLISECOND);
 }
 
 int

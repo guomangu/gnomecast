@@ -63,6 +63,21 @@ typedef enum
   P2P_RTSP
 } P2pStage;
 
+#define MAX_RECONNECT_ATTEMPTS 5
+
+typedef struct
+{
+  NdWindow     *window;
+  NdRoute      *route;
+  NdFilePlayer *player;
+  gchar        *state;
+  gchar        *detail;
+  gboolean      was_confirmed;
+  gboolean      stopping;
+  guint         reconnect_attempts;
+  guint         reconnect_timer;
+} MultiTarget;
+
 struct _NdWindow
 {
   AdwApplicationWindow   parent_instance;
@@ -75,7 +90,15 @@ struct _NdWindow
 
   XdpPortal             *portal;
   XdpSession            *session;
+  guint32                portal_node;
+  guint32                portal_source_type;
   NdCaptureSource       *capture;
+  gboolean               primary_was_streaming;
+  gboolean               user_stopping;
+  guint                  reconnect_attempts;
+  guint                  reconnect_timer;
+  NdSink                *native_reconnect_target;
+  guint                  discovery_retry_timer;
   gboolean               video_only;
   gboolean               test_pattern;
   gboolean               test_file;
@@ -157,6 +180,17 @@ struct _NdWindow
   guint            update_routes;
   GtkListBox      *find_sink_list;
   NdSinkListModel *find_sink_list_model;
+  GtkWidget       *multi_cast_bar;
+  GtkButton       *multi_cast_start;
+  GtkButton       *multi_cast_clear;
+  GHashTable      *selected_routes;
+  NdSink          *selected_native_sink;
+  GPtrArray       *pending_extra_routes;
+  GPtrArray       *extra_targets;
+  GtkWidget       *multi_targets_box;
+  GtkListBox      *multi_targets_list;
+  GtkButton       *add_target_button;
+  AdwDialog       *add_target_dialog;
 
   GtkListBox      *connect_sink_list;
   GListStore      *connect_sink_list_model;
@@ -343,6 +377,8 @@ release_capture (NdWindow *self)
   if (self->framing_dialog)
     adw_dialog_force_close (g_steal_pointer (&self->framing_dialog));
   self->fill_window = FALSE;
+  self->portal_node = 0;
+  self->portal_source_type = 0;
   g_clear_object (&self->capture);
   self->video_only = FALSE;
   if (self->session)
@@ -357,6 +393,26 @@ release_capture (NdWindow *self)
       g_clear_object (&self->pulse);
     }
 }
+
+static guint
+reconnect_delay_seconds (guint attempt)
+{
+  static const guint delays[] = { 2, 4, 8, 12, 15 };
+  return delays[MIN (attempt > 0 ? attempt - 1 : 0, G_N_ELEMENTS (delays) - 1)];
+}
+
+static gchar *
+route_identity_key (const NdRoute *route)
+{
+  return g_strdup_printf ("%s|%s|%s", route->protocol, route->interface, route->device);
+}
+
+static void render_multi_targets (NdWindow *self);
+static void stop_all_extra_targets (NdWindow *self);
+static gboolean schedule_primary_reconnect (NdWindow *self, gboolean native_mode);
+static void launch_pending_extra_targets (NdWindow *self);
+static void update_multi_cast_bar (NdWindow *self);
+static void begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar *cidr);
 
 static void
 set_native_discovery (NdWindow *self, gboolean enabled)
@@ -429,6 +485,11 @@ clear_native_position (NdWindow *self)
 static void
 stop_cast (NdWindow *self)
 {
+  g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+  self->reconnect_attempts = 0;
+  self->primary_was_streaming = FALSE;
+  g_clear_object (&self->native_reconnect_target);
+  stop_all_extra_targets (self);
   self->p2p_started = self->p2p_expires = 0;
   self->p2p_playing = FALSE;
   self->p2p_step = NULL;
@@ -621,6 +682,12 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
           self->p2p_expires = 0;
           self->p2p_step = _("Miracast playback");
         }
+      if (!self->file_stream && !self->test_pattern)
+        {
+          self->primary_was_streaming = TRUE;
+          self->reconnect_attempts = 0;
+          g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+        }
       g_clear_handle_id (&self->transport_timeout, g_source_remove);
       if (self->video_only)
         gtk_label_set_text (self->stream_state_label, _("Live · No system audio"));
@@ -638,11 +705,17 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
       g_list_store_remove_all (self->error_sink_list_model);
 
       g_list_store_append (self->stream_sink_list_model, self->stream_sink);
+      render_multi_targets (self);
 
       gtk_stack_set_visible_child_name (self->step_stack, "stream");
       break;
 
     case ND_SINK_STATE_ERROR:
+      if (!self->file_stream && !self->test_pattern && !self->user_stopping &&
+          self->session && self->native_reconnect_target &&
+          (self->primary_was_streaming || self->reconnect_attempts > 0) &&
+          schedule_primary_reconnect (self, TRUE))
+        return;
       g_clear_handle_id (&self->file_drain, g_source_remove);
       if (self->file_stream)
         {
@@ -693,6 +766,11 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
       break;
 
     case ND_SINK_STATE_DISCONNECTED:
+      if (!self->file_stream && !self->test_pattern && !self->user_stopping &&
+          self->session && self->native_reconnect_target &&
+          (self->primary_was_streaming || self->reconnect_attempts > 0) &&
+          schedule_primary_reconnect (self, TRUE))
+        return;
       if (p2p && !self->p2p_playing)
         record_p2p_result (self, self->p2p_expires && g_get_monotonic_time () >= self->p2p_expires ?
                            p2p_timeout_reason (self) :
@@ -1447,7 +1525,11 @@ portal_closed (XdpSession *session, NdWindow *self)
 {
   if (self->session == session)
     {
+      g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+      self->reconnect_attempts = 0;
+      self->primary_was_streaming = FALSE;
       g_clear_object (&self->session);
+      stop_all_extra_targets (self);
       if (self->desktop_route && nd_file_player_busy (self->player))
         nd_file_player_stop (self->player);
       capture_failed (self, _("The screen sharing session was closed."));
@@ -1481,6 +1563,8 @@ start_portal_stream (NdWindow *self, CastRequest *request)
 {
   guint32 node = request->node;
   guint32 type = request->source_type;
+  self->portal_node = node;
+  self->portal_source_type = type;
   self->diagnostic_phase = _("Connecting to receiver");
   update_diagnostics (self);
   if (!self->desktop_route)
@@ -1489,6 +1573,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
         prepare_audio (self, request->generation, node, type);
       else
         start_native_capture (self, request);
+      launch_pending_extra_targets (self);
       return;
     }
   if (!desktop_route_present (self))
@@ -1516,6 +1601,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   nd_file_player_start_desktop (self->player, self->desktop_route, fd, node, self->fill_window,
                                 self->share_audio, type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
                                 self->economy, self->software);
+  launch_pending_extra_targets (self);
 }
 
 static void
@@ -1810,6 +1896,9 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
           if (playing)
             {
               self->playback_confirmed = TRUE;
+              self->primary_was_streaming = TRUE;
+              self->reconnect_attempts = 0;
+              g_clear_handle_id (&self->reconnect_timer, g_source_remove);
               update_diagnostics (self);
             }
           target = self->desktop_route->name;
@@ -1820,6 +1909,7 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
         g_strdup_printf ("%s · %s → %s · Go2TV", _("Paused"), source, target) :
         g_strdup_printf ("%s → %s · Go2TV", source, target);
       gtk_label_set_text (playing ? self->stream_state_label : self->connect_state_label, label);
+      render_multi_targets (self);
       gtk_stack_set_visible_child_name (self->step_stack, playing ? "stream" : "connect");
       return;
     }
@@ -1830,7 +1920,14 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       nd_file_player_start (player, self->media, self->file_route);
       return;
     }
+  if (self->desktop_route && !self->user_stopping && self->session &&
+      (self->primary_was_streaming || self->reconnect_attempts > 0) &&
+      ((g_str_equal (state, "error") && nd_file_player_is_recoverable (player)) ||
+       (g_str_equal (state, "ended") && nd_file_player_was_confirmed (player))) &&
+      schedule_primary_reconnect (self, FALSE))
+    return;
   g_clear_pointer (&self->file_route, nd_route_free);
+  stop_all_extra_targets (self);
   g_autofree gchar *failure = NULL;
   if (self->desktop_route)
     {
@@ -1871,6 +1968,7 @@ show_go_route (NdWindow *self, NdRoute *route)
           clear_p2p_result (self);
           self->file_route = nd_route_copy (route);
           nd_file_player_start (self->player, self->media, self->file_route);
+          launch_pending_extra_targets (self);
         }
       else
         choose_media (self);
@@ -1952,6 +2050,558 @@ file_target (NdWindow *self, NdSink *sink)
 }
 
 static gboolean
+route_matches_identity (const NdRoute *a, const NdRoute *b)
+{
+  return a && b &&
+         g_str_equal (a->protocol, b->protocol) &&
+         g_str_equal (a->interface, b->interface) &&
+         g_str_equal (a->device, b->device);
+}
+
+static gboolean
+route_is_active (NdWindow *self, const NdRoute *route)
+{
+  if (route_matches_identity (self->desktop_route, route) ||
+      route_matches_identity (self->file_route, route))
+    return TRUE;
+  if (self->extra_targets)
+    for (guint i = 0; i < self->extra_targets->len; i++)
+      {
+        MultiTarget *target = g_ptr_array_index (self->extra_targets, i);
+        if (route_matches_identity (target->route, route))
+          return TRUE;
+      }
+  return FALSE;
+}
+
+static void
+multi_target_free (MultiTarget *target)
+{
+  if (!target)
+    return;
+  target->stopping = TRUE;
+  g_clear_handle_id (&target->reconnect_timer, g_source_remove);
+  if (target->player)
+    {
+      g_signal_handlers_disconnect_by_data (target->player, target);
+      if (nd_file_player_busy (target->player))
+        nd_file_player_stop (target->player);
+      g_clear_object (&target->player);
+    }
+  g_clear_pointer (&target->route, nd_route_free);
+  g_clear_pointer (&target->state, g_free);
+  g_clear_pointer (&target->detail, g_free);
+  g_free (target);
+}
+
+static void multi_target_start_player (MultiTarget *target);
+
+static gboolean
+multi_target_reconnect_cb (gpointer data)
+{
+  MultiTarget *target = data;
+  target->reconnect_timer = 0;
+  if (target->stopping || target->window->user_stopping)
+    return G_SOURCE_REMOVE;
+  multi_target_start_player (target);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+multi_target_start_player (MultiTarget *target)
+{
+  NdWindow *self = target->window;
+  g_clear_handle_id (&target->reconnect_timer, g_source_remove);
+  g_free (target->state);
+  target->state = g_strdup ("connecting");
+  g_clear_pointer (&target->detail, g_free);
+  if (self->session && self->portal_node)
+    {
+      int fd = xdp_session_open_pipewire_remote (self->session);
+      if (!nd_capture_source_valid_fd (fd))
+        {
+          if (fd >= 0)
+            close (fd);
+          g_free (target->state);
+          target->state = g_strdup ("error");
+          target->detail = g_strdup (_("The PipeWire connection could not be opened."));
+          render_multi_targets (self);
+          return;
+        }
+      nd_file_player_start_desktop (target->player, target->route, fd, self->portal_node,
+                                    self->fill_window, self->share_audio,
+                                    self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
+                                    self->economy, self->software);
+    }
+  else if (self->media)
+    {
+      nd_file_player_start (target->player, self->media, target->route);
+    }
+  render_multi_targets (self);
+}
+
+static void
+multi_target_state_cb (NdFilePlayer *player, const gchar *state, const gchar *detail, MultiTarget *target)
+{
+  NdWindow *self = target->window;
+  if (target->stopping)
+    return;
+
+  if (g_str_equal (state, "playing"))
+    {
+      target->was_confirmed = TRUE;
+      target->reconnect_attempts = 0;
+      g_clear_handle_id (&target->reconnect_timer, g_source_remove);
+    }
+  else if (!self->user_stopping &&
+           (self->session || self->media) &&
+           (target->was_confirmed || target->reconnect_attempts > 0) &&
+           target->reconnect_attempts < MAX_RECONNECT_ATTEMPTS &&
+           ((g_str_equal (state, "error") && nd_file_player_is_recoverable (player)) ||
+            (g_str_equal (state, "ended") && self->session && nd_file_player_was_confirmed (player))))
+    {
+      target->reconnect_attempts++;
+      guint delay = reconnect_delay_seconds (target->reconnect_attempts);
+      g_free (target->state);
+      target->state = g_strdup ("reconnecting");
+      g_free (target->detail);
+      target->detail = g_strdup_printf (_("Reconnecting (%u/%u) in %u s…"),
+                                        target->reconnect_attempts, MAX_RECONNECT_ATTEMPTS, delay);
+      target->reconnect_timer = g_timeout_add_seconds (delay, multi_target_reconnect_cb, target);
+      render_multi_targets (self);
+      return;
+    }
+
+  g_free (target->state);
+  target->state = g_strdup (state);
+  g_free (target->detail);
+  target->detail = detail && *detail ? g_strdup (detail) : NULL;
+  render_multi_targets (self);
+}
+
+static void
+multi_target_stop_clicked (GtkButton *button, MultiTarget *target)
+{
+  NdWindow *self = target->window;
+  g_ptr_array_remove (self->extra_targets, target);
+  render_multi_targets (self);
+}
+
+static void
+multi_target_retry_clicked (GtkButton *button, MultiTarget *target)
+{
+  target->reconnect_attempts = 0;
+  multi_target_start_player (target);
+}
+
+static void
+render_multi_targets (NdWindow *self)
+{
+  if (!self->multi_targets_list)
+    return;
+  GtkListBoxRow *old;
+  while ((old = gtk_list_box_get_row_at_index (self->multi_targets_list, 0)))
+    gtk_list_box_remove (self->multi_targets_list, GTK_WIDGET (old));
+
+  gboolean has_extra = self->extra_targets && self->extra_targets->len > 0;
+  if (has_extra)
+    {
+      for (guint i = 0; i < self->extra_targets->len; i++)
+        {
+          MultiTarget *target = g_ptr_array_index (self->extra_targets, i);
+          GtkWidget *row = adw_action_row_new ();
+          adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+          adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), target->route->name);
+
+          const gchar *status = _("Connecting…");
+          if (g_strcmp0 (target->state, "playing") == 0)
+            status = _("Streaming");
+          else if (g_strcmp0 (target->state, "preparing") == 0)
+            status = _("Preparing…");
+          else if (g_strcmp0 (target->state, "reconnecting") == 0)
+            status = target->detail ? target->detail : _("Reconnecting…");
+          else if (g_strcmp0 (target->state, "error") == 0)
+            status = target->detail ? target->detail : _("Connection lost");
+          else if (g_strcmp0 (target->state, "ended") == 0)
+            status = _("Ended");
+
+          g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · %s",
+                                                        target->route->protocol,
+                                                        target->route->interface,
+                                                        status);
+          adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+
+          if (g_strcmp0 (target->state, "error") == 0 ||
+              g_strcmp0 (target->state, "reconnecting") == 0 ||
+              g_strcmp0 (target->state, "ended") == 0)
+            {
+              GtkWidget *retry = gtk_button_new_from_icon_name ("view-refresh-symbolic");
+              gtk_widget_set_valign (retry, GTK_ALIGN_CENTER);
+              gtk_widget_set_tooltip_text (retry, _("Reconnect"));
+              gtk_widget_add_css_class (retry, "flat");
+              g_signal_connect (retry, "clicked", G_CALLBACK (multi_target_retry_clicked), target);
+              adw_action_row_add_suffix (ADW_ACTION_ROW (row), retry);
+            }
+
+          GtkWidget *stop_btn = gtk_button_new_from_icon_name ("media-playback-stop-symbolic");
+          gtk_widget_set_valign (stop_btn, GTK_ALIGN_CENTER);
+          gtk_widget_set_tooltip_text (stop_btn, _("Stop this receiver"));
+          gtk_widget_add_css_class (stop_btn, "flat");
+          g_signal_connect (stop_btn, "clicked", G_CALLBACK (multi_target_stop_clicked), target);
+          adw_action_row_add_suffix (ADW_ACTION_ROW (row), stop_btn);
+
+          gtk_list_box_append (self->multi_targets_list, row);
+        }
+    }
+
+  gtk_widget_set_visible (self->multi_targets_box, has_extra);
+  gtk_button_set_label (self->stream_cancel, has_extra ? _("Stop All") : _("Cancel"));
+  gboolean can_add = !self->test_pattern && !self->test_file &&
+                     (self->session != NULL || self->file_route != NULL || self->file_stream != NULL);
+  gtk_widget_set_visible (GTK_WIDGET (self->add_target_button), can_add);
+}
+
+static void
+add_extra_target (NdWindow *self, const NdRoute *route)
+{
+  if (!route || route_is_active (self, route))
+    return;
+  if (self->session && !nd_route_supports_desktop (route))
+    return;
+  MultiTarget *target = g_new0 (MultiTarget, 1);
+  target->window = self;
+  target->route = nd_route_copy (route);
+  target->player = nd_file_player_new ();
+  target->state = g_strdup ("connecting");
+  g_signal_connect (target->player, "state", G_CALLBACK (multi_target_state_cb), target);
+  g_ptr_array_add (self->extra_targets, target);
+  multi_target_start_player (target);
+}
+
+static void
+launch_pending_extra_targets (NdWindow *self)
+{
+  if (!self->pending_extra_routes || self->pending_extra_routes->len == 0)
+    return;
+  for (guint i = 0; i < self->pending_extra_routes->len; i++)
+    add_extra_target (self, g_ptr_array_index (self->pending_extra_routes, i));
+  g_ptr_array_set_size (self->pending_extra_routes, 0);
+}
+
+static void
+stop_all_extra_targets (NdWindow *self)
+{
+  if (self->add_target_dialog)
+    adw_dialog_force_close (g_steal_pointer (&self->add_target_dialog));
+  if (self->pending_extra_routes)
+    g_ptr_array_set_size (self->pending_extra_routes, 0);
+  if (self->extra_targets)
+    g_ptr_array_set_size (self->extra_targets, 0);
+  render_multi_targets (self);
+}
+
+static void
+add_target_row_activated (GtkListBox *box, GtkListBoxRow *row, NdWindow *self)
+{
+  NdRoute *route = g_object_get_data (G_OBJECT (row), "go-route");
+  if (self->add_target_dialog)
+    adw_dialog_force_close (g_steal_pointer (&self->add_target_dialog));
+  if (route)
+    add_extra_target (self, route);
+}
+
+static void
+add_target_dialog_closed (AdwDialog *dialog, NdWindow *self)
+{
+  if (self->add_target_dialog == dialog)
+    self->add_target_dialog = NULL;
+}
+
+static void
+show_add_target_dialog (NdWindow *self)
+{
+  if (self->add_target_dialog || (!self->session && !self->file_route && !self->file_stream))
+    return;
+  AdwDialog *dialog = adw_dialog_new ();
+  adw_dialog_set_title (dialog, _("Add receiver"));
+  adw_dialog_set_content_width (dialog, 360);
+  adw_dialog_set_content_height (dialog, 360);
+  self->add_target_dialog = dialog;
+  g_signal_connect_object (dialog, "closed", G_CALLBACK (add_target_dialog_closed), self, 0);
+
+  GtkWidget *toolbar = adw_toolbar_view_new ();
+  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), adw_header_bar_new ());
+
+  GtkWidget *list = gtk_list_box_new ();
+  gtk_widget_add_css_class (list, "boxed-list");
+  gtk_widget_set_margin_top (list, 12);
+  gtk_widget_set_margin_bottom (list, 12);
+  gtk_widget_set_margin_start (list, 12);
+  gtk_widget_set_margin_end (list, 12);
+  g_signal_connect_object (list, "row-activated", G_CALLBACK (add_target_row_activated), self, 0);
+
+  const gchar *network = selected_network (self);
+  GPtrArray *routes = nd_route_store_list (self->routes);
+  gboolean desktop = self->session != NULL;
+  guint added = 0;
+  for (guint i = 0; i < routes->len; i++)
+    {
+      const NdRoute *route = g_ptr_array_index (routes, i);
+      if ((*network && g_strcmp0 (network, route->interface)) ||
+          route_is_active (self, route) ||
+          (desktop && !nd_route_supports_desktop (route)))
+        continue;
+      GtkWidget *row = adw_action_row_new ();
+      adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), route->name);
+      g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV",
+                                                    route->protocol, route->interface);
+      adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+      gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
+      g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
+                              (GDestroyNotify) nd_route_free);
+      gtk_list_box_append (GTK_LIST_BOX (list), row);
+      added++;
+    }
+
+  GtkWidget *content;
+  if (added > 0)
+    {
+      GtkWidget *scroll = gtk_scrolled_window_new ();
+      gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll),
+                                      GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+      gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), list);
+      content = scroll;
+    }
+  else
+    {
+      content = adw_status_page_new ();
+      adw_status_page_set_icon_name (ADW_STATUS_PAGE (content), "video-display-symbolic");
+      adw_status_page_set_title (ADW_STATUS_PAGE (content), _("No other receivers available"));
+      adw_status_page_set_description (ADW_STATUS_PAGE (content),
+                                       _("All compatible receivers are already active or none were discovered."));
+    }
+  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), content);
+  adw_dialog_set_child (dialog, toolbar);
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static gboolean
+primary_reconnect_cb (gpointer data)
+{
+  NdWindow *self = data;
+  self->reconnect_timer = 0;
+  if (self->user_stopping || !self->session || !self->portal_node)
+    return G_SOURCE_REMOVE;
+
+  if (self->desktop_route)
+    {
+      int fd = xdp_session_open_pipewire_remote (self->session);
+      if (!nd_capture_source_valid_fd (fd))
+        {
+          if (fd >= 0)
+            close (fd);
+          capture_failed (self, _("The PipeWire connection could not be reopened for reconnection."));
+          return G_SOURCE_REMOVE;
+        }
+      self->diagnostic_phase = _("Reconnecting…");
+      update_diagnostics (self);
+      nd_file_player_start_desktop (self->player, self->desktop_route, fd, self->portal_node,
+                                    self->fill_window, self->share_audio,
+                                    self->portal_source_type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW,
+                                    self->economy, self->software);
+      return G_SOURCE_REMOVE;
+    }
+
+  if (self->native_reconnect_target)
+    {
+      g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+      guint64 generation = nd_cast_session_begin (self->cast, self->native_reconnect_target, source);
+      if (!generation)
+        {
+          stop_cast (self);
+          return G_SOURCE_REMOVE;
+        }
+      CastRequest *request = cast_request_new (self, generation);
+      request->node = self->portal_node;
+      request->source_type = self->portal_source_type;
+      self->diagnostic_phase = _("Reconnecting…");
+      update_diagnostics (self);
+      if (self->share_audio)
+        prepare_audio (self, generation, self->portal_node, self->portal_source_type);
+      else
+        {
+          start_native_capture (self, request);
+          cast_request_free (request);
+        }
+    }
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+schedule_primary_reconnect (NdWindow *self, gboolean native_mode)
+{
+  if (self->user_stopping || !self->session || !self->portal_node ||
+      self->reconnect_attempts >= MAX_RECONNECT_ATTEMPTS)
+    return FALSE;
+
+  g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+  if (native_mode)
+    {
+      if (self->stream_sink)
+        {
+          g_clear_signal_handler (&self->phase_handler, self->stream_sink);
+          g_clear_signal_handler (&self->state_handler, self->stream_sink);
+        }
+      g_ptr_array_set_size (self->sink_property_bindings, 0);
+      nd_cast_session_stop (self->cast);
+      g_clear_object (&self->stream_sink);
+      g_clear_object (&self->capture);
+      if (self->pulse)
+        {
+          nd_pulseaudio_unload (self->pulse);
+          g_clear_object (&self->pulse);
+        }
+    }
+
+  self->reconnect_attempts++;
+  guint delay = reconnect_delay_seconds (self->reconnect_attempts);
+  g_autofree gchar *status = g_strdup_printf (
+    _("Unstable connection — reconnecting (%u/%u) in %u s…"),
+    self->reconnect_attempts, MAX_RECONNECT_ATTEMPTS, delay);
+  self->diagnostic_phase = _("Reconnecting…");
+  if (self->diagnostic_timer)
+    update_diagnostics (self);
+  gtk_label_set_text (self->connect_state_label, status);
+  if (self->extra_targets && self->extra_targets->len > 0)
+    gtk_label_set_text (self->stream_state_label, status);
+  else
+    gtk_stack_set_visible_child_name (self->step_stack, "connect");
+  self->reconnect_timer = g_timeout_add_seconds (delay, primary_reconnect_cb, self);
+  return TRUE;
+}
+
+static void
+update_multi_cast_bar (NdWindow *self)
+{
+  if (!self->multi_cast_bar)
+    return;
+  guint count = (self->selected_routes ? g_hash_table_size (self->selected_routes) : 0) +
+                (self->selected_native_sink ? 1 : 0);
+  gtk_widget_set_visible (self->multi_cast_bar, count > 0);
+  if (count > 0)
+    {
+      g_autofree gchar *label = count == 1 ?
+        g_strdup (_("Cast to 1 device")) :
+        g_strdup_printf (_("Cast to %u devices"), count);
+      gtk_button_set_label (self->multi_cast_start, label);
+    }
+}
+
+static void
+route_check_toggled (GtkCheckButton *check, NdWindow *self)
+{
+  NdRoute *route = g_object_get_data (G_OBJECT (check), "go-route");
+  if (!route)
+    return;
+  g_autofree gchar *key = route_identity_key (route);
+  if (gtk_check_button_get_active (check))
+    g_hash_table_replace (self->selected_routes, g_steal_pointer (&key), nd_route_copy (route));
+  else
+    g_hash_table_remove (self->selected_routes, key);
+  update_multi_cast_bar (self);
+}
+
+static void
+native_check_toggled (GtkCheckButton *check, NdWindow *self)
+{
+  NdSink *sink = g_object_get_data (G_OBJECT (check), "native-sink");
+  if (!sink)
+    return;
+  if (gtk_check_button_get_active (check))
+    {
+      g_set_object (&self->selected_native_sink, sink);
+      queue_routes (self);
+    }
+  else if (self->selected_native_sink == sink)
+    g_clear_object (&self->selected_native_sink);
+  update_multi_cast_bar (self);
+}
+
+static void
+multi_cast_clear_clicked (NdWindow *self)
+{
+  g_hash_table_remove_all (self->selected_routes);
+  g_clear_object (&self->selected_native_sink);
+  update_multi_cast_bar (self);
+  queue_routes (self);
+}
+
+static void
+multi_cast_start_clicked (NdWindow *self)
+{
+  if (self->update_routes || nd_file_player_busy (self->player) ||
+      nd_cast_session_get_source (self->cast))
+    return;
+
+  g_autoptr(NdSink) native_target = g_steal_pointer (&self->selected_native_sink);
+  g_autoptr(GPtrArray) chosen = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_route_free);
+  GHashTableIter iter;
+  gpointer val;
+  g_hash_table_iter_init (&iter, self->selected_routes);
+  while (g_hash_table_iter_next (&iter, NULL, &val))
+    {
+      const NdRoute *r = val;
+      if (file_mode (self) || nd_route_supports_desktop (r))
+        g_ptr_array_add (chosen, nd_route_copy (r));
+    }
+  g_hash_table_remove_all (self->selected_routes);
+  update_multi_cast_bar (self);
+  queue_routes (self);
+
+  if (!native_target && chosen->len == 0)
+    return;
+  if (file_mode (self) && !self->media)
+    {
+      choose_media (self);
+      return;
+    }
+
+  g_ptr_array_set_size (self->pending_extra_routes, 0);
+  if (native_target)
+    {
+      for (guint i = 0; i < chosen->len; i++)
+        g_ptr_array_add (self->pending_extra_routes, nd_route_copy (g_ptr_array_index (chosen, i)));
+      if (file_mode (self))
+        {
+          NdSink *ft = file_target (self, native_target);
+          if (ft)
+            {
+              start_native_file (self, ft, NULL);
+              launch_pending_extra_targets (self);
+            }
+          else if (chosen->len > 0)
+            {
+              g_ptr_array_remove_index (self->pending_extra_routes, 0);
+              show_go_route (self, g_ptr_array_index (chosen, 0));
+            }
+          return;
+        }
+      g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+      NdSink *target = native_target;
+      if (ND_IS_META_SINK (target) && transport_is_p2p (target))
+        target = nd_meta_sink_get_sink (ND_META_SINK (target));
+      if (target)
+        begin_native (self, target, source, NULL);
+      return;
+    }
+
+  for (guint i = 1; i < chosen->len; i++)
+    g_ptr_array_add (self->pending_extra_routes, nd_route_copy (g_ptr_array_index (chosen, i)));
+  show_go_route (self, g_ptr_array_index (chosen, 0));
+}
+
+static gboolean
 render_routes (gpointer data)
 {
   NdWindow *self = data;
@@ -2015,6 +2665,31 @@ render_routes (gpointer data)
                                       available ? _("Go2TV · File") : _("File playback unavailable"));
         }
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+      if (!self->test_pattern && !self->test_file && gtk_widget_get_sensitive (row))
+        {
+          GtkWidget *check = gtk_check_button_new ();
+          gtk_widget_set_valign (check, GTK_ALIGN_CENTER);
+          gtk_widget_set_tooltip_text (check, _("Select for multi-device casting"));
+          NdRoute *matched_route = file_mode (self) ? g_object_get_data (G_OBJECT (row), "go-route") : NULL;
+          if (matched_route)
+            {
+              g_autofree gchar *key = route_identity_key (matched_route);
+              gtk_check_button_set_active (GTK_CHECK_BUTTON (check),
+                                           g_hash_table_contains (self->selected_routes, key));
+              g_object_set_data_full (G_OBJECT (check), "go-route", nd_route_copy (matched_route),
+                                      (GDestroyNotify) nd_route_free);
+              g_signal_connect_object (check, "toggled", G_CALLBACK (route_check_toggled), self, 0);
+            }
+          else
+            {
+              gtk_check_button_set_active (GTK_CHECK_BUTTON (check),
+                                           self->selected_native_sink == sink);
+              g_object_set_data_full (G_OBJECT (check), "native-sink", g_object_ref (sink),
+                                      g_object_unref);
+              g_signal_connect_object (check, "toggled", G_CALLBACK (native_check_toggled), self, 0);
+            }
+          adw_action_row_add_prefix (ADW_ACTION_ROW (row), check);
+        }
       gtk_list_box_append (self->find_sink_list, row);
     }
   for (guint i = 0; i < routes->len; i++)
@@ -2037,7 +2712,8 @@ render_routes (gpointer data)
         capability = _("Live desktop may lag by several seconds");
       else if (g_str_equal (route->protocol, "dlna"))
         capability = _("Desktop requires support for live streams");
-      gtk_widget_set_sensitive (row, nd_route_supports_desktop (route) || file_mode (self));
+      gboolean selectable = nd_route_supports_desktop (route) || file_mode (self);
+      gtk_widget_set_sensitive (row, selectable);
       g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV · %s",
         route->airplay1 && !route->audio_only ? _("AirPlay 1 video") : route->protocol,
         route->interface, capability);
@@ -2045,8 +2721,22 @@ render_routes (gpointer data)
       gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
       g_object_set_data_full (G_OBJECT (row), "go-route", nd_route_copy (route),
                               (GDestroyNotify) nd_route_free);
+      if (!self->test_pattern && !self->test_file && selectable)
+        {
+          GtkWidget *check = gtk_check_button_new ();
+          gtk_widget_set_valign (check, GTK_ALIGN_CENTER);
+          gtk_widget_set_tooltip_text (check, _("Select for multi-device casting"));
+          g_autofree gchar *key = route_identity_key (route);
+          gtk_check_button_set_active (GTK_CHECK_BUTTON (check),
+                                       g_hash_table_contains (self->selected_routes, key));
+          g_object_set_data_full (G_OBJECT (check), "go-route", nd_route_copy (route),
+                                  (GDestroyNotify) nd_route_free);
+          g_signal_connect_object (check, "toggled", G_CALLBACK (route_check_toggled), self, 0);
+          adw_action_row_add_prefix (ADW_ACTION_ROW (row), check);
+        }
       gtk_list_box_append (self->find_sink_list, row);
     }
+  update_multi_cast_bar (self);
   gtk_widget_set_visible (GTK_WIDGET (self->ipv4_advanced), has_p2p);
   if (!has_p2p)
     gtk_check_button_set_active (self->ipv4_advanced, FALSE);
@@ -2208,13 +2898,26 @@ discovery_message (NdGoClient *client, const gchar *json, NdWindow *self)
     }
 }
 
+static void restart_discovery (NdWindow *self);
+
+static gboolean
+retry_discovery_cb (gpointer data)
+{
+  NdWindow *self = data;
+  self->discovery_retry_timer = 0;
+  restart_discovery (self);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 discovery_closed (NdGoClient *client, const gchar *reason, NdWindow *self)
 {
   clear_diagnostics (self);
   nd_route_store_clear (self->routes);
   queue_routes (self);
-  gtk_label_set_text (self->discovery_status, _("Go2TV unavailable. Showing native devices only."));
+  gtk_label_set_text (self->discovery_status, _("Go2TV unavailable. Retrying discovery…"));
+  if (!self->discovery_retry_timer)
+    self->discovery_retry_timer = g_timeout_add_seconds (3, retry_discovery_cb, self);
 }
 
 static void
@@ -2246,6 +2949,7 @@ disconnect_discovery (NdWindow *self)
 static void
 restart_discovery (NdWindow *self)
 {
+  g_clear_handle_id (&self->discovery_retry_timer, g_source_remove);
   disconnect_discovery (self);
   clear_diagnostics (self);
   nd_route_store_clear (self->routes);
@@ -2355,6 +3059,10 @@ begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar 
   guint64 generation = nd_cast_session_begin (self->cast, target, source);
   if (!generation)
     return;
+  if (nd_source_spec_get_kind (source) == ND_SOURCE_DESKTOP)
+    g_set_object (&self->native_reconnect_target, target);
+  else
+    g_clear_object (&self->native_reconnect_target);
   clear_p2p_result (self);
   gboolean p2p = ND_IS_WFD_P2P_SINK (target);
 #ifdef ND_TEST_P2P_TIMEOUT
@@ -2549,9 +3257,18 @@ gnome_nd_window_dispose (GObject *obj)
 {
   NdWindow *self = ND_WINDOW (obj);
 
+  self->user_stopping = TRUE;
+  g_clear_handle_id (&self->discovery_retry_timer, g_source_remove);
+  g_clear_handle_id (&self->reconnect_timer, g_source_remove);
   g_clear_handle_id (&self->seek_timer, g_source_remove);
   g_clear_handle_id (&self->volume_timer, g_source_remove);
   close_pair_dialog (self);
+  stop_all_extra_targets (self);
+  g_clear_pointer (&self->selected_routes, g_hash_table_unref);
+  g_clear_object (&self->selected_native_sink);
+  g_clear_pointer (&self->pending_extra_routes, g_ptr_array_unref);
+  g_clear_pointer (&self->extra_targets, g_ptr_array_unref);
+  g_clear_object (&self->native_reconnect_target);
   g_clear_pointer (&self->file_route, nd_route_free);
   g_clear_object (&self->queue);
   g_clear_object (&self->media);
@@ -2610,6 +3327,12 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, discovery_status);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, network_diagnostics);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, find_sink_list);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_cast_bar);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_cast_start);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_cast_clear);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_box);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_list);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, add_target_button);
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
@@ -2646,6 +3369,9 @@ gnome_nd_window_class_init (NdWindowClass *klass)
 static void
 stream_stop_clicked_cb (NdWindow *self)
 {
+  self->user_stopping = TRUE;
+  g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+  stop_all_extra_targets (self);
   if (self->p2p_started && !self->p2p_playing)
     record_p2p_result (self, self->p2p_expires && g_get_monotonic_time () >= self->p2p_expires ?
                        p2p_timeout_reason (self) : _("Connection cancelled."));
@@ -2653,6 +3379,7 @@ stream_stop_clicked_cb (NdWindow *self)
     nd_file_player_stop (self->player);
   else
     stop_cast (self);
+  self->user_stopping = FALSE;
 }
 
 static void
@@ -2670,6 +3397,16 @@ gnome_nd_window_init (NdWindow *self)
   self->meta_provider = nd_meta_provider_new ();
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
   self->routes = nd_route_store_new ();
+  self->selected_routes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                                 (GDestroyNotify) nd_route_free);
+  self->pending_extra_routes = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_route_free);
+  self->extra_targets = g_ptr_array_new_with_free_func ((GDestroyNotify) multi_target_free);
+  g_signal_connect_object (self->multi_cast_start, "clicked",
+                           G_CALLBACK (multi_cast_start_clicked), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->multi_cast_clear, "clicked",
+                           G_CALLBACK (multi_cast_clear_clicked), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->add_target_button, "clicked",
+                           G_CALLBACK (show_add_target_dialog), self, G_CONNECT_SWAPPED);
   self->probe_states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   g_signal_connect_object (self->network_diagnostics, "clicked",
                            G_CALLBACK (show_network_diagnostics), self, G_CONNECT_SWAPPED);

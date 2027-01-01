@@ -247,6 +247,29 @@
                                                 </style>
                                               </object>
                                             </child>
+                                            <child>
+                                              <object class="GtkBox" id="multi_cast_bar">
+                                                <property name="visible">False</property>
+                                                <property name="spacing">8</property>
+                                                <child>
+                                                  <object class="GtkButton" id="multi_cast_start">
+                                                    <property name="hexpand">True</property>
+                                                    <property name="label" translatable="yes">Cast to selected devices</property>
+                                                    <style>
+                                                      <class name="suggested-action"/>
+                                                    </style>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkButton" id="multi_cast_clear">
+                                                    <property name="label" translatable="yes">Clear</property>
+                                                    <style>
+                                                      <class name="flat"/>
+                                                    </style>
+                                                  </object>
+                                                </child>
+                                              </object>
+                                            </child>
                                           </object>
                                         </child>
                                       </object>
@@ -411,13 +434,41 @@
                                   </object>
                                 </child>
                                 <child>
+                                  <object class="GtkBox" id="multi_targets_box">
+                                    <property name="visible">False</property>
+                                    <property name="orientation">vertical</property>
+                                    <property name="spacing">6</property>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label" translatable="yes">Additional Receivers</property>
+                                        <property name="xalign">0</property>
+                                        <style>
+                                          <class name="heading"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkFrame">
+                                        <child>
+                                          <object class="GtkListBox" id="multi_targets_list">
+                                            <property name="selection-mode">none</property>
+                                          </object>
+                                        </child>
+                                        <style>
+                                          <class name="view"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
                                   <object class="GtkBox">
+                                    <property name="spacing">8</property>
                                     <child>
                                       <object class="GtkButton" id="queue_edit">
                                         <property name="visible">False</property>
                                         <property name="icon-name">view-list-symbolic</property>
                                         <property name="tooltip-text" translatable="yes">Play queue</property>
-                                        <property name="margin-end">8</property>
                                         <accessibility>
                                           <property name="label" translatable="yes">Play queue</property>
                                         </accessibility>
@@ -427,7 +478,13 @@
                                       <object class="GtkButton" id="file_pause">
                                         <property name="visible">False</property>
                                         <property name="label" translatable="yes">Pause</property>
-                                        <property name="margin-end">8</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkButton" id="add_target_button">
+                                        <property name="visible">False</property>
+                                        <property name="label" translatable="yes">Add device…</property>
+                                        <property name="tooltip-text" translatable="yes">Cast to another receiver simultaneously</property>
                                       </object>
                                     </child>
                                     <child>

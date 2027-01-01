@@ -12,6 +12,8 @@
  * never forward a crop as metadata on a larger, still readable buffer. */
 #define CROP_CAPS "video/x-raw,format=(string){ RGB, BGR, RGBx, BGRx, xRGB, xBGR, RGBA, BGRA, ARGB, ABGR, GRAY8, I420, YV12, NV12, NV21 }"
 
+#define WINDOW_BLACK_HOLD_MS 500
+
 typedef struct
 {
   GstElement parent;
@@ -19,6 +21,7 @@ typedef struct
   GstVideoInfo input;
   GstCaps *caps;
   gint width, height;
+  gint pending_width, pending_height;
   gboolean window, previous_visible;
   guint x, y;
   GstClockID deadline;
@@ -39,7 +42,7 @@ static GstStaticPadTemplate crop_out = GST_STATIC_PAD_TEMPLATE ("src", GST_PAD_S
  * callback only schedules work: it never blocks the shared clock thread on
  * the stream lock or on downstream backpressure. */
 static void
-reset_black (NdPortalCrop *self)
+cancel_black_timer (NdPortalCrop *self)
 {
   if (self->deadline)
     {
@@ -47,8 +50,17 @@ reset_black (NdPortalCrop *self)
       g_clear_pointer (&self->deadline, gst_clock_id_unref);
     }
   gst_clear_buffer (&self->black);
+  self->pending_width = self->pending_height = 0;
+}
+
+static void
+reset_black (NdPortalCrop *self)
+{
+  cancel_black_timer (self);
   self->previous_visible = FALSE;
 }
+
+static gboolean crop_set_size (NdPortalCrop *self, gint width, gint height);
 
 static void
 release_black (GstElement *element, gpointer data)
@@ -61,8 +73,11 @@ release_black (GstElement *element, gpointer data)
   if (self->deadline == data)
     {
       GstBuffer *black = g_steal_pointer (&self->black);
+      gint pw = self->pending_width;
+      gint ph = self->pending_height;
       reset_black (self);
-      if (gst_pad_is_active (sink) && !GST_PAD_IS_FLUSHING (sink))
+      if (gst_pad_is_active (sink) && !GST_PAD_IS_FLUSHING (sink) &&
+          (!pw || !ph || crop_set_size (self, pw, ph)))
         gst_pad_push (self->src, black);
       else
         gst_buffer_unref (black);
@@ -150,13 +165,14 @@ crop_event (GstPad *pad, GstObject *parent, GstEvent *event)
   NdPortalCrop *self = (NdPortalCrop *) parent;
 
   /* FLUSH_START is not serialized. The flushing pad rejects pending data
-   * until the serialized FLUSH_STOP resets the previous generation. */
+   * until the serialized FLUSH_STOP resets the previous generation.
+   * Keep previous_visible across SEGMENT events emitted during workspace
+   * switches so transient black frames are still absorbed. */
   switch (GST_EVENT_TYPE (event))
     {
     case GST_EVENT_CAPS:
     case GST_EVENT_STREAM_START:
     case GST_EVENT_FLUSH_STOP:
-    case GST_EVENT_SEGMENT:
     case GST_EVENT_EOS:
       reset_black (self);
       break;
@@ -271,14 +287,9 @@ crop_chain (GstPad *pad G_GNUC_UNUSED, GstObject *parent, GstBuffer *input)
   if ((crop && gst_buffer_get_n_meta (buffer, GST_VIDEO_CROP_META_API_TYPE) != 1) ||
       !width || !height || x >= w || y >= h || width > w - x || height > h - y)
     {
-      reset_black (self);
+      cancel_black_timer (self);
       return GST_FLOW_OK;
     }
-  if (self->x != x || self->y != y || (guint) self->width != width ||
-      (guint) self->height != height || GST_BUFFER_FLAG_IS_SET (buffer, GST_BUFFER_FLAG_DISCONT))
-    reset_black (self);
-  self->x = x;
-  self->y = y;
   if (!gst_video_info_set_format (&output, GST_VIDEO_INFO_FORMAT (&self->input), width, height))
     return GST_FLOW_ERROR;
   g_autoptr (GstBuffer) out = gst_buffer_new_allocate (NULL, output.size, NULL);
@@ -295,35 +306,54 @@ crop_chain (GstPad *pad G_GNUC_UNUSED, GstObject *parent, GstBuffer *input)
   gst_buffer_unmap (out, &dest);
   if (!valid)
     {
-      reset_black (self);
+      cancel_black_timer (self);
       return GST_FLOW_OK;
     }
-  if (!crop_set_size (self, width, height))
-    return GST_FLOW_NOT_NEGOTIATED;
   gst_buffer_copy_into (out, buffer, GST_BUFFER_COPY_TIMESTAMPS, 0, -1);
   /* A due clock callback can be waiting for this very stream lock. In
    * that case commit the transition before processing a later frame. */
   if (self->deadline && g_get_monotonic_time () >= self->due_us)
     {
       GstBuffer *pending = g_steal_pointer (&self->black);
+      gint pw = self->pending_width;
+      gint ph = self->pending_height;
       reset_black (self);
+      if (pw && ph && !crop_set_size (self, pw, ph))
+        {
+          gst_buffer_unref (pending);
+          return GST_FLOW_NOT_NEGOTIATED;
+        }
       GstFlowReturn flow = gst_pad_push (self->src, pending);
       if (flow != GST_FLOW_OK)
         return flow;
     }
+  /* Hold transient black frames across workspace switches, even when
+   * DISCONT is set or the compositor temporarily shifts the crop rect. */
   if (self->window && black && self->previous_visible)
     {
       if (self->deadline)
-        return GST_FLOW_OK;
+        {
+          gst_buffer_replace (&self->black, out);
+          self->pending_width = width;
+          self->pending_height = height;
+          return GST_FLOW_OK;
+        }
       g_autoptr(GstClock) clock = gst_system_clock_obtain ();
-      self->due_us = g_get_monotonic_time () + 120 * G_TIME_SPAN_MILLISECOND;
-      self->deadline = gst_clock_new_single_shot_id (clock, gst_clock_get_time (clock) + 120 * GST_MSECOND);
+      self->due_us = g_get_monotonic_time () + WINDOW_BLACK_HOLD_MS * G_TIME_SPAN_MILLISECOND;
+      self->deadline = gst_clock_new_single_shot_id (clock,
+                                                     gst_clock_get_time (clock) + WINDOW_BLACK_HOLD_MS * GST_MSECOND);
       self->black = gst_buffer_ref (out);
+      self->pending_width = width;
+      self->pending_height = height;
       if (gst_clock_id_wait_async (self->deadline, black_due, gst_object_ref (self),
                                    (GDestroyNotify) gst_object_unref) == GST_CLOCK_OK)
         return GST_FLOW_OK;
     }
   reset_black (self);
+  self->x = x;
+  self->y = y;
+  if (!crop_set_size (self, width, height))
+    return GST_FLOW_NOT_NEGOTIATED;
   self->previous_visible = self->window && !black;
   return gst_pad_push (self->src, g_steal_pointer (&out));
 }

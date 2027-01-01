@@ -87,11 +87,12 @@ func gatedLiveHandler(prefix, peer string, stream io.Reader, dir string, report 
 				return
 			}
 			w.WriteHeader(http.StatusOK)
-			if err := http.NewResponseController(w).Flush(); err != nil {
+			rc := http.NewResponseController(w)
+			if err := rc.Flush(); err != nil {
 				report(err)
 				return
 			}
-			_, err = io.Copy(mediaWriter{w}, stream)
+			_, err = io.Copy(deadlineWriter{dst: mediaWriter{w}, rc: rc, timeout: 30 * time.Second}, stream)
 			if err == nil {
 				err = io.EOF
 			}
@@ -147,6 +148,17 @@ func gatedLiveHandler(prefix, peer string, stream io.Reader, dir string, report 
 		}
 		http.ServeContent(mediaWriter{w}, r, name, st.ModTime(), f)
 	}
+}
+
+type deadlineWriter struct {
+	dst     io.Writer
+	rc      *http.ResponseController
+	timeout time.Duration
+}
+
+func (d deadlineWriter) Write(p []byte) (int, error) {
+	_ = d.rc.SetWriteDeadline(time.Now().Add(d.timeout))
+	return d.dst.Write(p)
 }
 
 func liveAddress(addr string) bool {

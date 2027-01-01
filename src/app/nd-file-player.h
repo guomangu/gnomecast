@@ -16,6 +16,8 @@ NdFilePlayer *nd_file_player_new (void);
  * natural file end. Read before starting another item. Missing or ambiguous
  * receiver evidence, desktop sessions, cancellation and errors never advance. */
 gboolean nd_file_player_completed (NdFilePlayer *self);
+gboolean nd_file_player_was_confirmed (NdFilePlayer *self);
+gboolean nd_file_player_is_recoverable (NdFilePlayer *self);
 gboolean nd_file_player_busy (NdFilePlayer *self);
 void nd_file_player_start (NdFilePlayer *self, NdSourceSpec *source, const NdRoute *route);
 /* Static allowlisted name from this desktop session, or NULL until sending. */

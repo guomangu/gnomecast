@@ -38,6 +38,8 @@ struct _NdFilePlayer
   gint64 duration_ms;
   gint64 target_ms;
   gboolean completed;
+  gboolean last_confirmed;
+  gboolean last_recoverable;
   guint port;
   guint phase;
   guint32 node;
@@ -96,30 +98,70 @@ reset (NdFilePlayer *self)
   self->desktop = self->window = self->fill = self->desktop_audio = self->economy = FALSE;
 }
 
+static gboolean
+recoverable_code (const gchar *code)
+{
+  if (!code || !*code)
+    return TRUE;
+  return g_str_equal (code, "HTTP_INTERRUPTED") ||
+         g_str_equal (code, "HTTP_UNREACHABLE") ||
+         g_str_equal (code, "HTTP_PENDING") ||
+         g_str_equal (code, "HTTP_NO_DATA") ||
+         g_str_equal (code, "PLAY_TIMEOUT") ||
+         g_str_equal (code, "PLAY_FAILED") ||
+         g_str_equal (code, "PLAYBACK_FAILED") ||
+         g_str_equal (code, "DISCONNECTED") ||
+         g_str_equal (code, "TIMEOUT");
+}
+
 static void
-finish_with_result (NdFilePlayer *self, const gchar *failure, gboolean completed)
+finish_with_code (NdFilePlayer *self, const gchar *failure, const gchar *code, gboolean completed)
 {
   g_autoptr(NdFilePlayer) guard = g_object_ref (self);
   gboolean forget = self->forgetting;
+  gboolean was_confirmed = self->confirmed;
+  gboolean recoverable = failure != NULL && recoverable_code (code);
   if (self->desktop)
     drop_client (self);
   reset (self);
   self->completed = completed;
+  self->last_confirmed = was_confirmed;
+  self->last_recoverable = recoverable;
   g_signal_emit (self, state_signal, 0, failure ? "error" : forget ? "forgotten" : "ended",
                  failure ? failure : "");
   self->completed = FALSE;
+  self->last_confirmed = FALSE;
+  self->last_recoverable = FALSE;
+}
+
+static void
+finish_with_result (NdFilePlayer *self, const gchar *failure, gboolean completed)
+{
+  finish_with_code (self, failure, NULL, completed);
 }
 
 static void
 finish (NdFilePlayer *self, const gchar *failure)
 {
-  finish_with_result (self, failure, FALSE);
+  finish_with_code (self, failure, NULL, FALSE);
 }
 
 gboolean
 nd_file_player_completed (NdFilePlayer *self)
 {
   return self->completed;
+}
+
+gboolean
+nd_file_player_was_confirmed (NdFilePlayer *self)
+{
+  return self->last_confirmed;
+}
+
+gboolean
+nd_file_player_is_recoverable (NdFilePlayer *self)
+{
+  return self->last_recoverable;
 }
 
 static const gchar *error_message (NdFilePlayer *self, const gchar *code);
@@ -150,9 +192,11 @@ expired (gpointer data)
       return G_SOURCE_REMOVE;
     }
   drop_client (self);
-  finish (self, self->desktop && self->phase == 2 ?
-          error_message (self, "HTTP_PENDING") :
-          _("The media service did not respond in time."));
+  finish_with_code (self, self->desktop && self->phase == 2 ?
+                    error_message (self, "HTTP_PENDING") :
+                    _("The media service did not respond in time."),
+                    self->desktop && self->phase == 2 ? "HTTP_PENDING" : "TIMEOUT",
+                    FALSE);
   return G_SOURCE_REMOVE;
 }
 
@@ -279,7 +323,7 @@ on_closed (NdGoClient *client, const gchar *reason, NdFilePlayer *self)
 {
   drop_client (self);
   if (nd_file_player_busy (self))
-    finish (self, _("The media service disconnected."));
+    finish_with_code (self, _("The media service disconnected."), "DISCONNECTED", FALSE);
 }
 
 static const gchar *
@@ -433,9 +477,10 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
         }
       if (!json_object_get_boolean_member (obj, "ok"))
         {
+          const gchar *code = text_field (obj, "error");
           if (self->stopping || self->sequence)
             drop_client (self);
-          finish (self, error_message (self, text_field (obj, "error")));
+          finish_with_code (self, error_message (self, code), code, FALSE);
         }
       else if (self->forgetting)
         finish (self, NULL);
@@ -502,7 +547,10 @@ on_message (NdGoClient *client, const gchar *json, NdFilePlayer *self)
   else if (self->stopping)
     return;
   else if (g_str_equal (event, "error"))
-    finish (self, error_message (self, text_field (obj, "code")));
+    {
+      const gchar *code = text_field (obj, "code");
+      finish_with_code (self, error_message (self, code), code, FALSE);
+    }
   else if (self->confirmed && !self->desktop)
     {
       if (!self->controlling || self->pending)
