@@ -15,7 +15,6 @@ struct _NdAvahiPublisher
   GaClient     *client;
   gboolean      owns_client;
   GaEntryGroup *group;
-  gchar        *device_id;
   gchar        *uuid_hex;
 #endif
 };
@@ -39,6 +38,9 @@ void
 nd_avahi_publisher_publish (NdAvahiPublisher *self,
                             const gchar      *name,
                             const gchar      *iface,
+                            const gchar      *air_device,
+                            const gchar      *air_pi,
+                            const gchar      *air_key,
                             guint             http_port,
                             guint             cast_port,
                             guint             miracast_port,
@@ -85,13 +87,15 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
   /* Publish strictly over IPv4 (AVAHI_PROTO_INET) on the exact resolved LAN
    * interface so senders never receive unreachable VPN, loopback, or blocked
    * IPv6 endpoints. */
-  if (enable_airplay && http_port > 0)
+  if (enable_airplay && http_port > 0 && air_device && air_pi && air_key && *air_key)
     {
-      g_autofree gchar *dev_kv = g_strdup_printf ("deviceid=%s", self->device_id);
-      g_autofree gchar *pi_kv = g_strdup_printf ("pi=%s", self->uuid_hex);
+      g_autofree gchar *dev_kv = g_strdup_printf ("deviceid=%s", air_device);
+      g_autofree gchar *pi_kv = g_strdup_printf ("pi=%s", air_pi);
+      g_autofree gchar *pk = g_strdup_printf ("pk=%s", air_key);
       AvahiStringList *txt = avahi_string_list_new (
         dev_kv,
-        "features=0x3ABBB",
+        "features=0x3ABBB,0x30040",
+        pk,
         "flags=0x4",
         "gnomecast=1",
         "model=AppleTV2,1",
@@ -106,16 +110,18 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
 
       /* Build 12-hex MAC without colons for _raop._tcp */
       g_autoptr(GString) hex_mac = g_string_new ("");
-      for (const gchar *p = self->device_id; *p; p++)
+      for (const gchar *p = air_device; *p; p++)
         if (*p != ':')
           g_string_append_c (hex_mac, *p);
       g_autofree gchar *raop_name = g_strdup_printf ("%s@%s", hex_mac->str, svc_name);
       AvahiStringList *rtxt = avahi_string_list_new (
         "am=AppleTV2,1",
         "ch=2",
-        "cn=0,1,2,3",
+        "cn=0,1",
+        "ft=0x3ABBB,0x30040",
+        pk,
         "da=true",
-        "et=0,3,5",
+        "et=0,5",
         "gnomecast=1",
         "md=0,1,2",
         "sr=44100",
@@ -188,7 +194,6 @@ nd_avahi_publisher_finalize (GObject *object)
   if (self->owns_client && self->client)
     g_object_run_dispose (G_OBJECT (self->client));
   g_clear_object (&self->client);
-  g_free (self->device_id);
   g_free (self->uuid_hex);
 #endif
   G_OBJECT_CLASS (nd_avahi_publisher_parent_class)->finalize (object);
@@ -204,15 +209,6 @@ static void
 nd_avahi_publisher_init (NdAvahiPublisher *self)
 {
 #ifdef HAVE_AVAHI
-  guint32 r1 = g_random_int ();
-  guint32 r2 = g_random_int ();
-  self->device_id = g_strdup_printf ("%02X:%02X:%02X:%02X:%02X:%02X",
-                                     ((r1 >> 24) & 0xFE) | 0x02,
-                                     (r1 >> 16) & 0xFF,
-                                     (r1 >> 8) & 0xFF,
-                                     r1 & 0xFF,
-                                     (r2 >> 8) & 0xFF,
-                                     r2 & 0xFF);
   g_autofree gchar *u = g_uuid_string_random ();
   g_autoptr(GString) hex = g_string_new ("");
   for (const gchar *p = u; *p; p++)

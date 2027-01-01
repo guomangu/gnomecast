@@ -547,3 +547,21 @@ nd_local_player_new (void)
 {
   return g_object_new (ND_TYPE_LOCAL_PLAYER, NULL);
 }
+
+void
+nd_local_player_control (NdLocalPlayer *self, const gchar *uri, const gchar *action, double value)
+{
+  if (!self->pipeline || !uri || g_strcmp0 (self->uri, uri) != 0)
+    return;
+  if (g_str_equal (action, "play"))
+    gst_element_set_state (self->pipeline, GST_STATE_PLAYING);
+  else if (g_str_equal (action, "pause"))
+    gst_element_set_state (self->pipeline, GST_STATE_PAUSED);
+  else if (g_str_equal (action, "volume") && value >= 0 && value <= 100)
+    g_object_set (self->pipeline, "volume", value / 100.0, NULL);
+  else if (g_str_equal (action, "mute"))
+    nd_local_player_set_muted (self, value != 0);
+  else if (g_str_equal (action, "seek") && !self->live && value >= 0 && value < 1e9)
+    gst_element_seek_simple (self->pipeline, GST_FORMAT_TIME, GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT,
+                             (gint64) (value * GST_SECOND));
+}

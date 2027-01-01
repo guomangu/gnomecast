@@ -59,10 +59,10 @@ func newYouTubeLoungeSession(parent *castReceiver, appName, baseURL string) *you
 	}
 }
 
-func (y *youtubeLoungeSession) statusInfo() (running bool, screenID, loungeToken string) {
+func (y *youtubeLoungeSession) statusInfo() (running bool, screenID string) {
 	y.mu.Lock()
 	defer y.mu.Unlock()
-	return y.running, y.screenID, y.loungeToken
+	return y.running, y.screenID
 }
 
 func (y *youtubeLoungeSession) stop() {
@@ -73,6 +73,9 @@ func (y *youtubeLoungeSession) stop() {
 	y.loopStarted = false
 	y.streamID = ""
 	y.currentVid = ""
+	y.ctx = nil
+	y.sid, y.gsessionID, y.loungeToken = "", "", ""
+	y.lastAID = 0
 	y.cancel = nil
 	y.mu.Unlock()
 
@@ -109,10 +112,20 @@ func (y *youtubeLoungeSession) launch(rawPayload, senderIP string) error {
 		cleanCode := strings.ReplaceAll(pairingCode, "-", "")
 		y.parent.emitLog("dial", fmt.Sprintf("%s appairage Lounge demandé depuis %s", y.appName, senderIP))
 		if err := y.ensureScreenAndRegister(sessionCtx, cleanCode); err != nil {
-			y.parent.emitLog("dial", fmt.Sprintf("%s erreur Lounge: %v", y.appName, err))
+			y.mu.Lock()
+			if y.ctx == sessionCtx && !y.loopStarted && y.streamID == "" {
+				y.running = false
+				y.loungeToken = ""
+			}
+			y.mu.Unlock()
+			y.parent.emitLog("dial", y.appName+" : échec de l’appairage Lounge")
 			return err
 		}
 		y.mu.Lock()
+		if y.ctx != sessionCtx || sessionCtx.Err() != nil {
+			y.mu.Unlock()
+			return context.Canceled
+		}
 		startLoop := !y.loopStarted
 		if startLoop {
 			y.loopStarted = true
@@ -275,6 +288,9 @@ func (y *youtubeLoungeSession) runBindLoop(ctx context.Context) {
 			return
 		}
 		if sid == "" || gsid == "" {
+			y.mu.Lock()
+			y.lastAID = 0
+			y.mu.Unlock()
 			if err := y.openSession(ctx, token); err != nil {
 				select {
 				case <-ctx.Done():
@@ -285,6 +301,7 @@ func (y *youtubeLoungeSession) runBindLoop(ctx context.Context) {
 			}
 		}
 
+		started := time.Now()
 		if err := y.pollChannel(ctx); err != nil {
 			// Reset SID on hard errors so next iteration re-binds cleanly.
 			y.mu.Lock()
@@ -295,6 +312,12 @@ func (y *youtubeLoungeSession) runBindLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-time.After(2 * time.Second):
+			}
+		} else if time.Since(started) < 250*time.Millisecond {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(250 * time.Millisecond):
 			}
 		}
 	}
@@ -345,7 +368,9 @@ func (y *youtubeLoungeSession) pollChannel(ctx context.Context) error {
 	q.Set("TYPE", "xmlhttp")
 	q.Set("zx", randomStreamID()[:8])
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, y.baseURL+"/api/lounge/bc/bind?"+q.Encode(), nil)
+	pollCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pollCtx, http.MethodGet, y.baseURL+"/api/lounge/bc/bind?"+q.Encode(), nil)
 	if err != nil {
 		return err
 	}
@@ -412,9 +437,11 @@ func (y *youtubeLoungeSession) handleBCJSON(raw []byte) {
 		var aid int64
 		if err := json.Unmarshal(entry[0], &aid); err == nil && aid > 0 {
 			y.mu.Lock()
-			if aid > y.lastAID {
-				y.lastAID = aid
+			if aid <= y.lastAID {
+				y.mu.Unlock()
+				continue
 			}
+			y.lastAID = aid
 			y.mu.Unlock()
 		}
 		var evt []json.RawMessage
@@ -465,10 +492,10 @@ func (y *youtubeLoungeSession) handleBCJSON(raw []byte) {
 				}
 			}
 		case "play":
-			y.parent.emitControl("play", nil)
+			y.parent.controlStream(y.activeID(), "play", nil)
 			y.sendLoungeState(1)
 		case "pause":
-			y.parent.emitControl("pause", nil)
+			y.parent.controlStream(y.activeID(), "pause", nil)
 			y.sendLoungeState(2)
 		case "seekTo":
 			if len(evt) >= 2 {
@@ -476,10 +503,10 @@ func (y *youtubeLoungeSession) handleBCJSON(raw []byte) {
 				if json.Unmarshal(evt[1], &args) == nil {
 					if ns, ok := args["newTime"].(string); ok {
 						if sec, err := strconv.ParseFloat(ns, 64); err == nil {
-							y.parent.emitControl("seek", sec)
+							y.parent.controlStream(y.activeID(), "seek", sec)
 						}
 					} else if nf, ok := args["newTime"].(float64); ok {
-						y.parent.emitControl("seek", nf)
+						y.parent.controlStream(y.activeID(), "seek", nf)
 					}
 				}
 			}
@@ -499,10 +526,10 @@ func (y *youtubeLoungeSession) handleBCJSON(raw []byte) {
 				if json.Unmarshal(evt[1], &args) == nil {
 					if vs, ok := args["volume"].(string); ok {
 						if v, err := strconv.Atoi(vs); err == nil {
-							y.parent.emitControl("volume", v)
+							y.parent.controlStream(y.activeID(), "volume", v)
 						}
 					} else if vf, ok := args["volume"].(float64); ok {
-						y.parent.emitControl("volume", int(vf))
+						y.parent.controlStream(y.activeID(), "volume", int(vf))
 					}
 				}
 			}
@@ -533,6 +560,15 @@ func (y *youtubeLoungeSession) activateVideo(videoID, senderIP string) {
 	}
 
 	y.mu.Lock()
+	if !y.running || y.ctx == nil || y.ctx.Err() != nil {
+		y.mu.Unlock()
+		return
+	}
+	if y.currentVid == videoID && y.streamID != "" {
+		y.mu.Unlock()
+		y.sendNowPlaying()
+		return
+	}
 	prevID := y.streamID
 	y.streamID = stream.ID
 	y.currentVid = videoID
@@ -544,6 +580,10 @@ func (y *youtubeLoungeSession) activateVideo(videoID, senderIP string) {
 	}
 	y.parent.emitLog("dial", fmt.Sprintf("%s vidéo reçue: %s", y.appName, videoID))
 	y.parent.setIncomingStream(stream)
+	if y.activeID() != stream.ID {
+		y.parent.clearIncomingStream(stream.ID, "replaced")
+		return
+	}
 	y.sendNowPlaying()
 	y.sendLoungeState(1)
 }
@@ -604,3 +644,5 @@ func (y *youtubeLoungeSession) sendLoungeState(state int) {
 		"state":       strconv.Itoa(state),
 	})
 }
+
+func (y *youtubeLoungeSession) activeID() string { y.mu.Lock(); defer y.mu.Unlock(); return y.streamID }

@@ -62,4 +62,7 @@ void            nd_cast_receiver_stop_stream       (NdCastReceiver         *self
 void            nd_cast_receiver_send_pin          (NdCastReceiver         *self,
                                                     const gchar            *pin);
 
+const gchar *nd_cast_receiver_get_air_device (NdCastReceiver *self);
+const gchar *nd_cast_receiver_get_air_pi (NdCastReceiver *self);
+const gchar *nd_cast_receiver_get_air_key (NdCastReceiver *self);
 G_END_DECLS

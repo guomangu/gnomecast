@@ -330,7 +330,7 @@ func (d *dlnaReceiver) handleDIALApp(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		sess := d.getOrCreateLounge(appName)
-		running, screenID, loungeToken := sess.statusInfo()
+		running, screenID := sess.statusInfo()
 		state := "stopped"
 		linkTag := ""
 		extraTag := ""
@@ -340,9 +340,6 @@ func (d *dlnaReceiver) handleDIALApp(w http.ResponseWriter, r *http.Request) {
 		}
 		if screenID != "" {
 			extraTag = fmt.Sprintf("  <additionalData>\n    <screenId>%s</screenId>\n", html.EscapeString(screenID))
-			if loungeToken != "" {
-				extraTag += fmt.Sprintf("    <loungeToken>%s</loungeToken>\n", html.EscapeString(loungeToken))
-			}
 			extraTag += "  </additionalData>\n"
 		}
 		xmlResp := fmt.Sprintf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"+
@@ -359,13 +356,17 @@ func (d *dlnaReceiver) handleDIALApp(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 16*1024))
 		payload := strings.TrimSpace(string(raw))
 		sess := d.getOrCreateLounge(appName)
-		_ = sess.launch(payload, senderHost(r))
+		if err := sess.launch(payload, senderHost(r)); err != nil {
+			http.Error(w, "Lounge unavailable", http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Location", fmt.Sprintf("http://%s/apps/%s/run", host, appName))
 		w.WriteHeader(http.StatusCreated)
 
 	case http.MethodDelete:
 		d.loungeMu.Lock()
 		sess := d.loungeApps[appName]
+		delete(d.loungeApps, appName)
 		d.loungeMu.Unlock()
 		if sess != nil {
 			sess.stop()
@@ -637,9 +638,7 @@ func (d *dlnaReceiver) sendGENANotify(sub *genaSub) {
 	if sub == nil || sub.callback == "" {
 		return
 	}
-	d.parent.mu.Lock()
-	state := d.parent.playbackState
-	d.parent.mu.Unlock()
+	state, _, _ := d.parent.streamState(d.activeID())
 	if state == "" {
 		state = "STOPPED"
 	}
@@ -776,13 +775,13 @@ func (d *dlnaReceiver) handleAVTransportControl(w http.ResponseWriter, r *http.R
 			d.parent.emitLog("dlna", fmt.Sprintf("Lecture DLNA: %s (%s)", title, ctype))
 			d.parent.setIncomingStream(stream)
 		} else {
-			d.parent.emitControl("play", nil)
+			d.parent.controlStream(d.activeID(), "play", nil)
 		}
 		d.notifyAllGENA()
 		writeSOAPResponse(w, svc, action, "")
 
 	case "Pause":
-		d.parent.emitControl("pause", nil)
+		d.parent.controlStream(d.activeID(), "pause", nil)
 		d.notifyAllGENA()
 		writeSOAPResponse(w, svc, action, "")
 
@@ -794,8 +793,6 @@ func (d *dlnaReceiver) handleAVTransportControl(w http.ResponseWriter, r *http.R
 		d.mu.Unlock()
 		if sid != "" {
 			d.parent.clearIncomingStream(sid, "sender_stopped")
-		} else {
-			d.parent.clearIncomingStream("", "sender_stopped")
 		}
 		d.notifyAllGENA()
 		writeSOAPResponse(w, svc, action, "")
@@ -803,7 +800,7 @@ func (d *dlnaReceiver) handleAVTransportControl(w http.ResponseWriter, r *http.R
 	case "Seek":
 		target := xmlTagValue(body, "Target")
 		if sec, ok := parseHMS(target); ok {
-			d.parent.emitControl("seek", sec)
+			d.parent.controlStream(d.activeID(), "seek", sec)
 		}
 		writeSOAPResponse(w, svc, action, "")
 
@@ -811,9 +808,7 @@ func (d *dlnaReceiver) handleAVTransportControl(w http.ResponseWriter, r *http.R
 		d.mu.Lock()
 		hasDLNA := d.streamID != ""
 		d.mu.Unlock()
-		d.parent.mu.Lock()
-		state := d.parent.playbackState
-		d.parent.mu.Unlock()
+		state, _, _ := d.parent.streamState(d.activeID())
 		if !hasDLNA || state == "" {
 			state = "STOPPED"
 		}
@@ -826,9 +821,7 @@ func (d *dlnaReceiver) handleAVTransportControl(w http.ResponseWriter, r *http.R
 		uri := d.currentURI
 		meta := d.currentMeta
 		d.mu.Unlock()
-		d.parent.mu.Lock()
-		pos, dur := d.parent.positionSec, d.parent.durationSec
-		d.parent.mu.Unlock()
+		_, pos, dur := d.parent.streamState(d.activeID())
 		writeSOAPResponse(w, svc, action, fmt.Sprintf(
 			"<Track>1</Track><TrackDuration>%s</TrackDuration><TrackMetaData>%s</TrackMetaData><TrackURI>%s</TrackURI><RelTime>%s</RelTime><AbsTime>%s</AbsTime><RelCount>0</RelCount><AbsCount>0</AbsCount>",
 			formatHMS(dur), html.EscapeString(meta), html.EscapeString(uri), formatHMS(pos), formatHMS(pos)))
@@ -868,7 +861,7 @@ func (d *dlnaReceiver) handleRenderingControl(w http.ResponseWriter, r *http.Req
 
 	case "SetVolume":
 		if v, err := strconv.Atoi(xmlTagValue(body, "DesiredVolume")); err == nil && v >= 0 && v <= 100 {
-			d.parent.emitControl("volume", v)
+			d.parent.controlStream(d.activeID(), "volume", v)
 		}
 		writeSOAPResponse(w, svc, action, "")
 
@@ -884,7 +877,7 @@ func (d *dlnaReceiver) handleRenderingControl(w http.ResponseWriter, r *http.Req
 
 	case "SetMute":
 		v := xmlTagValue(body, "DesiredMute")
-		d.parent.emitControl("mute", v == "1" || strings.EqualFold(v, "true"))
+		d.parent.controlStream(d.activeID(), "mute", v == "1" || strings.EqualFold(v, "true"))
 		writeSOAPResponse(w, svc, action, "")
 
 	default:
@@ -960,3 +953,5 @@ func formatHMS(sec float64) string {
 	total := int(sec)
 	return fmt.Sprintf("%02d:%02d:%02d", total/3600, (total%3600)/60, total%60)
 }
+
+func (d *dlnaReceiver) activeID() string { d.mu.Lock(); defer d.mu.Unlock(); return d.streamID }

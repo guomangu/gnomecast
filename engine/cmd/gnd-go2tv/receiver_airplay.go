@@ -19,15 +19,14 @@ import (
 	"howett.net/plist"
 )
 
-// airplayOpenFeatures advertises VideoV1 (0), Photo (1), VideoVolumeControl (3),
-// HLS (4), Slideshow (5), Screen (7), ScreenRotate (8), Audio (9),
-// AudioRedundant (11), PhotoCaching (13), Metadata (15-17) without FairPlay
-// DRM/Auth (2,12,14) or AirPlay 2 CoreUtilsPairing (38,48).
-const airplayOpenFeatures uint64 = 0x0003ABBB
-const airplayOpenFeaturesHex = "0x3ABBB"
+// Retain legacy URL playback. Add unified control, HAP and video queue.
+// Do not advertise FairPlay, PTP, buffered audio or mandatory pairing.
+const airplayOpenFeatures uint64 = 0x0003ABBB | 1<<38 | 1<<48 | 1<<49
+const airplayOpenFeaturesHex = "0x3ABBB,0x30040"
 
 type airplayReceiver struct {
 	parent *castReceiver
+	hap    *hapServer
 
 	mu        sync.Mutex
 	streamID  string
@@ -37,7 +36,7 @@ type airplayReceiver struct {
 }
 
 func newAirPlayReceiver(parent *castReceiver) *airplayReceiver {
-	return &airplayReceiver{parent: parent}
+	return &airplayReceiver{parent: parent, hap: newHAPServer(parent)}
 }
 
 func (a *airplayReceiver) registerRoutes(mux *http.ServeMux) {
@@ -144,6 +143,7 @@ func (a *airplayReceiver) handleInfo(w http.ResponseWriter, r *http.Request) {
 	echoAirPlayHeaders(w, r)
 	info := map[string]any{
 		"deviceID":      a.parent.deviceID,
+		"pk":            a.hap.publicKey(),
 		"macAddress":    a.parent.deviceID,
 		"model":         "AppleTV2,1",
 		"name":          a.parent.cfg.Name,
@@ -222,7 +222,7 @@ func (a *airplayReceiver) handlePlay(w http.ResponseWriter, r *http.Request) {
 	a.parent.emitLog("airplay", fmt.Sprintf("Lecture AirPlay depuis %s: %s", senderHost(r), title))
 	a.parent.setIncomingStream(stream)
 	if startPos > 0 {
-		a.parent.emitControl("seek", startPos)
+		a.parent.controlStream(a.activeID(), "seek", startPos)
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -355,9 +355,7 @@ func (a *airplayReceiver) handlePhoto(w http.ResponseWriter, r *http.Request) {
 func (a *airplayReceiver) handleScrub(w http.ResponseWriter, r *http.Request) {
 	echoAirPlayHeaders(w, r)
 	if r.Method == http.MethodGet {
-		a.parent.mu.Lock()
-		dur := a.parent.durationSec
-		a.parent.mu.Unlock()
+		_, _, dur := a.parent.streamState(a.activeID())
 		pos := a.currentPosition()
 		if dur < pos {
 			dur = pos
@@ -373,7 +371,7 @@ func (a *airplayReceiver) handleScrub(w http.ResponseWriter, r *http.Request) {
 			a.pausePos = pos
 			a.startedAt = time.Now()
 			a.mu.Unlock()
-			a.parent.emitControl("seek", pos)
+			a.parent.controlStream(a.activeID(), "seek", pos)
 		}
 	}
 	w.WriteHeader(http.StatusOK)
@@ -390,7 +388,7 @@ func (a *airplayReceiver) handleRate(w http.ResponseWriter, r *http.Request) {
 				a.paused = true
 			}
 			a.mu.Unlock()
-			a.parent.emitControl("pause", nil)
+			a.parent.controlStream(a.activeID(), "pause", nil)
 		} else {
 			a.mu.Lock()
 			if a.paused {
@@ -398,7 +396,7 @@ func (a *airplayReceiver) handleRate(w http.ResponseWriter, r *http.Request) {
 				a.paused = false
 			}
 			a.mu.Unlock()
-			a.parent.emitControl("play", nil)
+			a.parent.controlStream(a.activeID(), "play", nil)
 		}
 	}
 	w.WriteHeader(http.StatusOK)
@@ -414,8 +412,6 @@ func (a *airplayReceiver) handleStop(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	if sid != "" {
 		a.parent.clearIncomingStream(sid, "sender_stopped")
-	} else {
-		a.parent.clearIncomingStream("", "sender_stopped")
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -427,9 +423,7 @@ func (a *airplayReceiver) handlePlaybackInfo(w http.ResponseWriter, r *http.Requ
 	paused := a.paused
 	a.mu.Unlock()
 
-	a.parent.mu.Lock()
-	dur := a.parent.durationSec
-	a.parent.mu.Unlock()
+	_, _, dur := a.parent.streamState(a.activeID())
 
 	pos := a.currentPosition()
 	if hasStream && dur < pos {
@@ -685,3 +679,5 @@ func guessMediaContentType(rawURL, fallback string) string {
 		return fallback
 	}
 }
+
+func (a *airplayReceiver) activeID() string { a.mu.Lock(); defer a.mu.Unlock(); return a.streamID }

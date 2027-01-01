@@ -1474,3 +1474,7 @@ msgstr "Pistes à relayer vers cet appareil"
 
 msgid "Relay tracks for this device. Automatic uses the receiver setting."
 msgstr "Pistes à relayer vers cet appareil. Le mode automatique reprend le réglage du récepteur."
+
+#, c-format
+msgid "AirPlay PIN (2 min) · %s"
+msgstr "Code AirPlay (2 min) · %s"

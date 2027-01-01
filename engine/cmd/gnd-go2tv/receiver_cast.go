@@ -414,7 +414,7 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 		if connStreamID == "" || c.parent.streams[connStreamID] == nil {
 			return "IDLE"
 		}
-		switch c.parent.playbackState {
+		switch c.parent.streams[connStreamID].playbackState {
 		case "PLAYING":
 			return "PLAYING"
 		case "PAUSED_PLAYBACK":
@@ -505,7 +505,10 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 
 	mediaStatus := func(reqID int, playerState string) map[string]any {
 		c.parent.mu.Lock()
-		pos := c.parent.positionSec
+		pos := 0.0
+		if st := c.parent.streams[connStreamID]; st != nil {
+			pos = st.positionSec
+		}
 		vol := float64(c.parent.volume) / 100.0
 		muted := c.parent.muted
 		c.parent.mu.Unlock()
@@ -625,10 +628,10 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 			case "SET_VOLUME":
 				if volObj, ok := payload["volume"].(map[string]any); ok {
 					if lvl, ok := volObj["level"].(float64); ok {
-						c.parent.emitControl("volume", int(lvl*100))
+						c.parent.controlStream(connStreamID, "volume", int(lvl*100))
 					}
 					if m, ok := volObj["muted"].(bool); ok {
-						c.parent.emitControl("mute", m)
+						c.parent.controlStream(connStreamID, "mute", m)
 					}
 				}
 				replyJSON("receiver-0", msg.SourceID, msg.Namespace, receiverStatus(reqID))
@@ -679,12 +682,9 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 							}
 						}
 						lastLoad = key
-						if dur, ok := media["duration"].(float64); ok && dur > 0 {
-							c.parent.mu.Lock()
-							c.parent.durationSec = dur
-							c.parent.mu.Unlock()
-						}
+						dur, _ := media["duration"].(float64)
 						stream := &incomingStream{
+							durationSec: max(0, dur),
 							ID:          randomStreamID(),
 							Protocol:    "cast",
 							Kind:        "url",
@@ -713,11 +713,11 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
 
 			case "PLAY":
-				c.parent.emitControl("play", nil)
+				c.parent.controlStream(connStreamID, "play", nil)
 				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
 
 			case "PAUSE":
-				c.parent.emitControl("pause", nil)
+				c.parent.controlStream(connStreamID, "pause", nil)
 				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PAUSED"))
 
 			case "STOP":
@@ -730,7 +730,7 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 
 			case "SEEK":
 				if cur, ok := payload["currentTime"].(float64); ok {
-					c.parent.emitControl("seek", cur)
+					c.parent.controlStream(connStreamID, "seek", cur)
 				}
 				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
 

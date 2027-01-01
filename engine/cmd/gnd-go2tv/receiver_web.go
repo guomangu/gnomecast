@@ -259,7 +259,12 @@ func (r *castReceiver) handleAPIStatus(w http.ResponseWriter, req *http.Request)
 		"streams":       streams,
 		"relays":        relays,
 		"relay_target":  strings.Join(relaySummary, ", "),
-		"relay_state":   func() string { if len(relays) > 0 { return "relaying" }; return "idle" }(),
+		"relay_state": func() string {
+			if len(relays) > 0 {
+				return "relaying"
+			}
+			return "idle"
+		}(),
 	}
 	if latest != nil {
 		resp["stream_id"] = latest.ID
@@ -371,14 +376,20 @@ func (r *castReceiver) handleAPIStop(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	r.clearIncomingStream("", "sender_stopped")
+	var latest *incomingStream
+	for _, st := range r.listStreams() {
+		if st.Protocol == "web" && st.Sender == senderHost(req) && (latest == nil || st.CreatedAt.After(latest.CreatedAt)) {
+			latest = st
+		}
+	}
+	if latest != nil {
+		r.clearIncomingStream(latest.ID, "sender_stopped")
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
-var liveWSUpgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
+var liveWSUpgrader = websocket.Upgrader{}
 
 func (r *castReceiver) handleAPILiveWS(w http.ResponseWriter, req *http.Request) {
 	conn, err := liveWSUpgrader.Upgrade(w, req, nil)
@@ -391,6 +402,7 @@ func (r *castReceiver) handleAPILiveWS(w http.ResponseWriter, req *http.Request)
 	if title == "" {
 		title = "Web Live"
 	}
+	conn.SetReadLimit(16 << 20)
 	hub := newLiveBroadcaster()
 	stream := &incomingStream{
 		ID:          randomStreamID(),
@@ -402,6 +414,7 @@ func (r *castReceiver) handleAPILiveWS(w http.ResponseWriter, req *http.Request)
 		Live:        true,
 		CreatedAt:   time.Now(),
 		liveHub:     hub,
+		cleanup:     func() { conn.Close() },
 	}
 	r.emitLog("web", fmt.Sprintf("Direct Web démarré depuis %s: %s", senderHost(req), title))
 	r.setIncomingStream(stream)

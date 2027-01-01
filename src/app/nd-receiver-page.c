@@ -114,6 +114,8 @@ struct _NdReceiverPage
   /* Live protocol diagnostics log (collapsible) */
   GPtrArray        *log_lines;
   GtkLabel         *log_label;
+  GtkLabel         *air_pin;
+  guint             pin_timeout;
 };
 
 G_DEFINE_TYPE (NdReceiverPage, nd_receiver_page, GTK_TYPE_BOX)
@@ -490,6 +492,9 @@ on_receiver_ready (NdCastReceiver *receiver,
   nd_avahi_publisher_publish (self->avahi_pub,
                               name ? name : "Gnomecast",
                               pub_iface,
+                              nd_cast_receiver_get_air_device (receiver),
+                              nd_cast_receiver_get_air_pi (receiver),
+                              nd_cast_receiver_get_air_key (receiver),
                               port,
                               cast_port,
                               miracast_port,
@@ -560,6 +565,34 @@ on_stream_received (NdCastReceiver *receiver,
 
   if (gtk_switch_get_active (self->auto_relay_switch))
     g_signal_emit (self, signals[SIG_AUTO_RELAY_REQUESTED], 0, s->id);
+}
+
+static gboolean
+hide_air_pin (NdReceiverPage *self)
+{
+  self->pin_timeout = 0;
+  gtk_label_set_text (self->air_pin, "");
+  gtk_widget_set_visible (GTK_WIDGET (self->air_pin), FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_air_pin (NdCastReceiver *receiver, const gchar *pin, NdReceiverPage *self)
+{
+  g_clear_handle_id (&self->pin_timeout, g_source_remove);
+  g_autofree gchar *text = g_strdup_printf (_("AirPlay PIN (2 min) · %s"), pin);
+  gtk_label_set_text (self->air_pin, text);
+  gtk_widget_set_visible (GTK_WIDGET (self->air_pin), TRUE);
+  self->pin_timeout = g_timeout_add_seconds (120, G_SOURCE_FUNC (hide_air_pin), self);
+}
+
+static void
+on_control (NdCastReceiver *receiver, const gchar *id, const gchar *action,
+            double value, NdReceiverPage *self)
+{
+  IncomingStreamItem *stream = find_stream (self, id);
+  if (stream && g_strcmp0 (stream->id, id) == 0)
+    nd_local_player_control (self->local_player, stream->media_url, action, value);
 }
 
 static void
@@ -651,6 +684,8 @@ on_receiver_stopped (NdCastReceiver *receiver,
                      const gchar    *reason,
                      NdReceiverPage *self)
 {
+  g_clear_handle_id (&self->pin_timeout, g_source_remove);
+  hide_air_pin (self);
   nd_avahi_publisher_unpublish (self->avahi_pub);
   nd_local_player_stop (self->local_player);
   g_signal_emit (self, signals[SIG_RELAY_NATIVE_STOP], 0, "");
@@ -797,6 +832,7 @@ static void
 nd_receiver_page_finalize (GObject *object)
 {
   NdReceiverPage *self = ND_RECEIVER_PAGE (object);
+  g_clear_handle_id (&self->pin_timeout, g_source_remove);
   if (self->avahi_pub)
     nd_avahi_publisher_unpublish (self->avahi_pub);
   if (self->receiver)
@@ -844,6 +880,8 @@ nd_receiver_page_init (NdReceiverPage *self)
   self->log_lines = g_ptr_array_new_with_free_func (g_free);
 
   self->receiver = nd_cast_receiver_new (NULL);
+  g_signal_connect_object (self->receiver, "stream-control", G_CALLBACK (on_control), self, 0);
+  g_signal_connect_object (self->receiver, "airplay-pin", G_CALLBACK (on_air_pin), self, 0);
   g_signal_connect_object (self->receiver, "ready", G_CALLBACK (on_receiver_ready), self, 0);
   g_signal_connect_object (self->receiver, "stream-received", G_CALLBACK (on_stream_received), self, 0);
   g_signal_connect_object (self->receiver, "stream-stopped", G_CALLBACK (on_stream_stopped), self, 0);
@@ -888,6 +926,10 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_drawing_area_set_content_width (GTK_DRAWING_AREA (self->qr_widget), 176);
   gtk_drawing_area_set_content_height (GTK_DRAWING_AREA (self->qr_widget), 176);
   gtk_widget_set_halign (GTK_WIDGET (self->qr_widget), GTK_ALIGN_CENTER);
+  self->air_pin = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (self->air_pin), "title-2");
+  gtk_widget_set_visible (GTK_WIDGET (self->air_pin), FALSE);
+  gtk_box_append (GTK_BOX (self->connection_box), GTK_WIDGET (self->air_pin));
   gtk_box_append (GTK_BOX (self->connection_box), GTK_WIDGET (self->qr_widget));
 
   GtkWidget *ep_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);

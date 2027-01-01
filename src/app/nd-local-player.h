@@ -23,4 +23,6 @@ void       nd_local_player_set_muted (NdLocalPlayer *self,
 gboolean   nd_local_player_get_muted (NdLocalPlayer *self);
 void       nd_local_player_stop      (NdLocalPlayer *self);
 
+void nd_local_player_control (NdLocalPlayer *self, const gchar *uri,
+                              const gchar *action, double value);
 G_END_DECLS

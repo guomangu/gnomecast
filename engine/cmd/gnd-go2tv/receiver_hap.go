@@ -252,7 +252,9 @@ func (h *hapServer) setup(x *hapExchange, seq byte, f hapFields, transient bool)
 				return nil, nil
 			}
 			pin = fmt.Sprintf("%04d", n.Int64())
-			h.parent.emitLog("airplay", "Code AirPlay à usage unique (2 min) : "+pin)
+			if h.parent.emit != nil {
+				h.parent.emit(message{"v": 1, "event": "airplay_pin", "pin": pin})
+			}
 		}
 		x.srp = newHAPChallenge(pin, transient)
 		return hapReply(2, hapField(hapSalt, x.srp.salt), hapField(hapPublic, hapPad(x.srp.public))), nil

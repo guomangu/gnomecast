@@ -7,6 +7,8 @@ enum {
   SIG_READY,
   SIG_STREAM_RECEIVED,
   SIG_STREAM_STOPPED,
+  SIG_CONTROL,
+  SIG_AIR_PIN,
   SIG_RELAY_STATE,
   SIG_PAIRING_REQUIRED,
   SIG_LOG,
@@ -42,6 +44,9 @@ struct _NdCastReceiver
 
   /* Runtime network endpoints */
   gchar      *ip;
+  gchar      *air_device;
+  gchar      *air_pi;
+  gchar      *air_key;
   gchar      *iface;
   guint       port;
   guint       cast_port;
@@ -111,6 +116,9 @@ clear_runtime_state (NdCastReceiver *self)
 {
   self->running = FALSE;
   g_clear_pointer (&self->ip, g_free);
+  g_clear_pointer (&self->air_device, g_free);
+  g_clear_pointer (&self->air_pi, g_free);
+  g_clear_pointer (&self->air_key, g_free);
   g_clear_pointer (&self->iface, g_free);
   self->port = 0;
   self->cast_port = 0;
@@ -238,6 +246,12 @@ client_message_cb (NdGoClient *client, const gchar *json, gpointer data)
     {
       g_free (self->ip);
       self->ip = g_strdup (obj_string (obj, "ip"));
+      g_free (self->air_device);
+      self->air_device = g_strdup (obj_string (obj, "air_device"));
+      g_free (self->air_pi);
+      self->air_pi = g_strdup (obj_string (obj, "air_pi"));
+      g_free (self->air_key);
+      self->air_key = g_strdup (obj_string (obj, "air_key"));
       g_free (self->iface);
       self->iface = g_strdup (obj_string (obj, "interface"));
       self->port = obj_uint (obj, "port");
@@ -277,11 +291,30 @@ client_message_cb (NdGoClient *client, const gchar *json, gpointer data)
                      ctype ? ctype : "video/mp4",
                      self->stream_live);
     }
+  else if (g_strcmp0 (event, "airplay_pin") == 0)
+    {
+      const gchar *pin = obj_string (obj, "pin");
+      if (pin && strlen (pin) == 4 && strspn (pin, "0123456789") == 4)
+        g_signal_emit (self, signals[SIG_AIR_PIN], 0, pin);
+    }
+  else if (g_strcmp0 (event, "incoming_control") == 0)
+    {
+      const gchar *id = obj_string (obj, "stream_id");
+      const gchar *action = obj_string (obj, "action");
+      JsonNode *v = json_object_get_member (obj, "value");
+      double value = 0;
+      if (v && JSON_NODE_HOLDS_VALUE (v))
+        value = json_node_get_value_type (v) == G_TYPE_BOOLEAN ?
+                json_node_get_boolean (v) : json_node_get_double (v);
+      if (id && *id && action)
+        g_signal_emit (self, signals[SIG_CONTROL], 0, id, action, value);
+    }
   else if (g_strcmp0 (event, "incoming_stopped") == 0)
     {
       g_autofree gchar *sid = g_strdup (obj_string (obj, "stream_id"));
       const gchar *reason = obj_string (obj, "reason");
-      clear_stream_state (self);
+      if (g_strcmp0 (sid, self->stream_id) == 0)
+        clear_stream_state (self);
       g_signal_emit (self, signals[SIG_STREAM_STOPPED], 0,
                      sid ? sid : "", reason ? reason : "stopped");
     }
@@ -560,6 +593,11 @@ nd_cast_receiver_class_init (NdCastReceiverClass *klass)
                                                0, NULL, NULL, NULL, G_TYPE_NONE, 8,
                                                G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
                                                G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
+  signals[SIG_CONTROL] = g_signal_new ("stream-control", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
+                                         0, NULL, NULL, NULL, G_TYPE_NONE, 3,
+                                         G_TYPE_STRING, G_TYPE_STRING, G_TYPE_DOUBLE);
+  signals[SIG_AIR_PIN] = g_signal_new ("airplay-pin", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
+                                         0, NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_STRING);
   signals[SIG_STREAM_STOPPED] = g_signal_new ("stream-stopped", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
                                               0, NULL, NULL, NULL, G_TYPE_NONE, 2,
                                               G_TYPE_STRING, G_TYPE_STRING);
@@ -596,3 +634,9 @@ nd_cast_receiver_new (const gchar *helper_path)
   self->helper_path = g_strdup (helper_path);
   return self;
 }
+
+const gchar *nd_cast_receiver_get_air_device (NdCastReceiver *self) { return self->air_device; }
+
+const gchar *nd_cast_receiver_get_air_pi (NdCastReceiver *self) { return self->air_pi; }
+
+const gchar *nd_cast_receiver_get_air_key (NdCastReceiver *self) { return self->air_key; }

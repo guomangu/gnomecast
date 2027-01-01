@@ -64,16 +64,18 @@ type receiverConfig struct {
 // incomingStream represents a normalized media stream received from any cast
 // technology (AirPlay, DLNA, Google Cast, Miracast, or Web Companion).
 type incomingStream struct {
-	ID          string
-	Protocol    string // "airplay", "dlna", "cast", "miracast", "web"
-	Kind        string // "url", "file", "photo", "live"
-	Title       string
-	Sender      string
-	SourceURL   string // Remote URL if Kind == "url"
-	FilePath    string // Local temp file if Kind == "file" or "photo"
-	ContentType string
-	Live        bool
-	CreatedAt   time.Time
+	ID                       string
+	Protocol                 string // "airplay", "dlna", "cast", "miracast", "web"
+	Kind                     string // "url", "file", "photo", "live"
+	Title                    string
+	Sender                   string
+	SourceURL                string // Remote URL if Kind == "url"
+	FilePath                 string // Local temp file if Kind == "file" or "photo"
+	ContentType              string
+	Live                     bool
+	CreatedAt                time.Time
+	playbackState            string
+	positionSec, durationSec float64
 
 	vlc                       *vlcSource
 	resolveMu                 sync.Mutex
@@ -218,20 +220,17 @@ type castReceiver struct {
 	dlnaSrv      *dlnaReceiver
 	airplaySrv   *airplayReceiver
 
-	mu            sync.Mutex
-	streams       map[string]*incomingStream
-	latestStream  string
-	relays        map[string]*activeRelay
-	relayHLSDirs  map[string]string
-	relayTSHubs   map[string]*liveBroadcaster
-	relaySeq      atomic.Uint64
-	pairKeys      *pairCache
-	pendingPIN    chan string
-	volume        int
-	muted         bool
-	playbackState string // "STOPPED", "PLAYING", "PAUSED_PLAYBACK"
-	positionSec   float64
-	durationSec   float64
+	mu           sync.Mutex
+	streams      map[string]*incomingStream
+	latestStream string
+	relays       map[string]*activeRelay
+	relayHLSDirs map[string]string
+	relayTSHubs  map[string]*liveBroadcaster
+	relaySeq     atomic.Uint64
+	pairKeys     *pairCache
+	pendingPIN   chan string
+	volume       int
+	muted        bool
 }
 
 func resolveReceiverInterface(name string) (*net.Interface, net.IP, error) {
@@ -341,21 +340,20 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 	}
 	ctx, cancel := context.WithCancel(parent)
 	r := &castReceiver{
-		cfg:           cfg,
-		uuid:          uuid.NewString(),
-		deviceID:      randomMACString(),
-		iface:         ifi,
-		ip:            ip.String(),
-		emit:          emit,
-		ctx:           ctx,
-		cancel:        cancel,
-		streams:       make(map[string]*incomingStream),
-		relays:        make(map[string]*activeRelay),
-		relayHLSDirs:  make(map[string]string),
-		relayTSHubs:   make(map[string]*liveBroadcaster),
-		pairKeys:      &pairCache{},
-		volume:        100,
-		playbackState: "STOPPED",
+		cfg:          cfg,
+		uuid:         uuid.NewString(),
+		deviceID:     randomMACString(),
+		iface:        ifi,
+		ip:           ip.String(),
+		emit:         emit,
+		ctx:          ctx,
+		cancel:       cancel,
+		streams:      make(map[string]*incomingStream),
+		relays:       make(map[string]*activeRelay),
+		relayHLSDirs: make(map[string]string),
+		relayTSHubs:  make(map[string]*liveBroadcaster),
+		pairKeys:     &pairCache{},
+		volume:       100,
 	}
 
 	// Bind unified HTTP listener on 0.0.0.0 (or loopback in loopback tests) so
@@ -396,6 +394,15 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
+	}
+	if a := r.airplaySrv; a != nil {
+		r.httpServer.ConnContext = a.bind
+		r.httpServer.Handler = a.serve(mux)
+		r.httpServer.ConnState = func(conn net.Conn, state http.ConnState) {
+			if c, ok := conn.(*rtspHTTPConn); ok && state == http.StateClosed && c.session != nil {
+				c.session.close()
+			}
+		}
 	}
 	r.wg.Add(1)
 	go func() {
@@ -469,6 +476,7 @@ func (r *castReceiver) startMDNS(ip net.IP) {
 		publish(r.cfg.Name, "_airplay._tcp", r.httpPort, []string{
 			"deviceid=" + r.deviceID,
 			"features=" + airplayOpenFeaturesHex,
+			"pk=" + r.airKey(),
 			"flags=0x4",
 			"gnomecast=1",
 			"model=AppleTV2,1",
@@ -480,9 +488,11 @@ func (r *castReceiver) startMDNS(ip net.IP) {
 		publish(macHex+"@"+r.cfg.Name, "_raop._tcp", r.httpPort, []string{
 			"am=AppleTV2,1",
 			"ch=2",
-			"cn=0,1,2,3",
+			"cn=0,1",
+			"pk=" + r.airKey(),
+			"ft=" + airplayOpenFeaturesHex,
 			"da=true",
-			"et=0,3,5",
+			"et=0,5",
 			"gnomecast=1",
 			"md=0,1,2",
 			"sr=44100",
@@ -597,8 +607,7 @@ func (r *castReceiver) setIncomingStream(stream *incomingStream) {
 	r.mu.Lock()
 	r.streams[stream.ID] = stream
 	r.latestStream = stream.ID
-	r.playbackState = "PLAYING"
-	r.positionSec = 0
+	stream.playbackState = "PLAYING"
 	r.mu.Unlock()
 
 	r.emit(message{
@@ -619,7 +628,8 @@ func (r *castReceiver) setIncomingStream(stream *incomingStream) {
 func (r *castReceiver) clearIncomingStream(streamID, reason string) {
 	r.mu.Lock()
 	if streamID == "" {
-		streamID = r.latestStream
+		r.mu.Unlock()
+		return
 	}
 	prev, ok := r.streams[streamID]
 	if !ok {
@@ -634,9 +644,7 @@ func (r *castReceiver) clearIncomingStream(streamID, reason string) {
 			break
 		}
 	}
-	if len(r.streams) == 0 {
-		r.playbackState = "STOPPED"
-	}
+
 	r.mu.Unlock()
 
 	if prev.liveHub != nil {
@@ -655,17 +663,30 @@ func (r *castReceiver) clearIncomingStream(streamID, reason string) {
 	})
 }
 
-func (r *castReceiver) emitControl(action string, value any) {
+func (r *castReceiver) streamState(id string) (string, float64, float64) {
 	r.mu.Lock()
-	sid := r.latestStream
+	defer r.mu.Unlock()
+	if s := r.streams[id]; s != nil {
+		return s.playbackState, s.positionSec, s.durationSec
+	}
+	return "STOPPED", 0, 0
+}
+
+func (r *castReceiver) controlStream(sid, action string, value any) {
+	r.mu.Lock()
+	stream := r.streams[sid]
+	if stream == nil && action != "volume" && action != "mute" {
+		r.mu.Unlock()
+		return
+	}
 	switch action {
 	case "pause":
-		r.playbackState = "PAUSED_PLAYBACK"
+		stream.playbackState = "PAUSED_PLAYBACK"
 	case "play":
-		r.playbackState = "PLAYING"
+		stream.playbackState = "PLAYING"
 	case "seek":
 		if pos, ok := value.(float64); ok {
-			r.positionSec = pos
+			stream.positionSec = pos
 		}
 	case "volume":
 		if vol, ok := value.(int); ok {
@@ -883,8 +904,9 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					"protocols":     srv.protocolsList(),
 				})
 				send(message{
-					"v":             1,
-					"event":         "receiver_ready",
+					"v":       1,
+					"event":   "receiver_ready",
+					"air_key": srv.airKey(), "air_device": srv.deviceID, "air_pi": srv.uuid,
 					"name":          srv.cfg.Name,
 					"interface":     ifaceName,
 					"ip":            srv.ip,
@@ -959,7 +981,9 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 
 			case "stream_stop":
 				if active != nil {
-					active.clearIncomingStream(req.StreamID, "user_stopped")
+					if st := active.getStreamByID(req.StreamID); st != nil {
+						active.clearIncomingStream(st.ID, "user_stopped")
+					}
 				}
 				send(message{"v": 1, "reply": req.ID, "ok": true})
 
@@ -975,4 +999,11 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 			}
 		}
 	}
+}
+
+func (r *castReceiver) airKey() string {
+	if r.airplaySrv == nil {
+		return ""
+	}
+	return hex.EncodeToString(r.airplaySrv.hap.publicKey())
 }

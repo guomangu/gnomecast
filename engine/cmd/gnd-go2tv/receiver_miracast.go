@@ -346,7 +346,7 @@ func (m *miracastReceiver) runWFDSinkClient(senderIP string, rtspPort int, sende
 		m.parent.emitLog("miracast", fmt.Sprintf("Flux Miracast WFD actif depuis %s (UDP :%d)", senderName, rtpPort))
 		m.parent.setIncomingStream(stream)
 		udpStop = make(chan struct{})
-		go readMiracastUDP(udpConn, hub, udpStop)
+		go readMiracastUDP(udpConn, hub, udpStop, net.ParseIP(senderIP))
 	}
 
 	for {
@@ -460,9 +460,13 @@ func (m *miracastReceiver) runWFDSinkClient(senderIP string, rtspPort int, sende
 			case "TEARDOWN":
 				return
 			case "PAUSE":
-				m.parent.emitControl("pause", nil)
+				if stream != nil {
+					m.parent.controlStream(stream.ID, "pause", nil)
+				}
 			case "PLAY":
-				m.parent.emitControl("play", nil)
+				if stream != nil {
+					m.parent.controlStream(stream.ID, "play", nil)
+				}
 			}
 
 		case "TEARDOWN":
@@ -631,12 +635,14 @@ func (m *miracastReceiver) serveRTSP(conn net.Conn) {
 				m.parent.emitLog("miracast", fmt.Sprintf("Flux RTSP/Miracast actif depuis %s", senderIP))
 				m.parent.setIncomingStream(stream)
 				udpStop = make(chan struct{})
-				go readMiracastUDP(udpConn, hub, udpStop)
+				go readMiracastUDP(udpConn, hub, udpStop, net.ParseIP(senderIP))
 			}
 			_ = writeResp(cseq, fmt.Sprintf("Session: %s\r\n", sessionID), "")
 
 		case "PAUSE":
-			m.parent.emitControl("pause", nil)
+			if stream != nil {
+				m.parent.controlStream(stream.ID, "pause", nil)
+			}
 			_ = writeResp(cseq, fmt.Sprintf("Session: %s\r\n", sessionID), "")
 
 		case "TEARDOWN":
@@ -652,11 +658,11 @@ func (m *miracastReceiver) serveRTSP(conn net.Conn) {
 
 // readMiracastUDP reads incoming UDP MPEG-TS packets (either raw MPEG-TS or
 // RTP-encapsulated MPEG-TS) and forwards clean MPEG-TS payload into hub.
-func readMiracastUDP(conn *net.UDPConn, hub *liveBroadcaster, stop <-chan struct{}) {
+func readMiracastUDP(conn *net.UDPConn, hub *liveBroadcaster, stop <-chan struct{}, peer net.IP) {
 	buf := make([]byte, 65536)
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
-		n, _, err := conn.ReadFromUDP(buf)
+		n, from, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			select {
 			case <-stop:
@@ -668,7 +674,7 @@ func readMiracastUDP(conn *net.UDPConn, hub *liveBroadcaster, stop <-chan struct
 				return
 			}
 		}
-		if n == 0 {
+		if n == 0 || !from.IP.Equal(peer) {
 			continue
 		}
 		payload := stripRTPHeaderIfPresent(buf[:n])
@@ -684,19 +690,35 @@ func stripRTPHeaderIfPresent(pkt []byte) []byte {
 	if len(pkt) == 0 {
 		return nil
 	}
-	if pkt[0] == 0x47 && (len(pkt)%188 == 0 || (len(pkt) > 188 && pkt[188] == 0x47)) {
-		return pkt
-	}
-	if len(pkt) >= 12 && (pkt[0]>>6) == 2 {
-		csrcCount := int(pkt[0] & 0x0F)
-		hasExt := (pkt[0] & 0x10) != 0
-		off := 12 + 4*csrcCount
-		if hasExt && off+4 <= len(pkt) {
-			extLen := int(pkt[off+2])<<8 | int(pkt[off+3])
-			off += 4 + 4*extLen
+	if pkt[0] != 0x47 {
+		if len(pkt) < 12 || pkt[0]>>6 != 2 {
+			return nil
 		}
-		if off < len(pkt) {
-			return pkt[off:]
+		off := 12 + 4*int(pkt[0]&15)
+		if pkt[0]&16 != 0 {
+			if off+4 > len(pkt) {
+				return nil
+			}
+			off += 4 + 4*int(binary.BigEndian.Uint16(pkt[off+2:]))
+		}
+		if off >= len(pkt) {
+			return nil
+		}
+		if pkt[0]&32 != 0 {
+			padding := int(pkt[len(pkt)-1])
+			if padding == 0 || padding >= len(pkt)-off {
+				return nil
+			}
+			pkt = pkt[:len(pkt)-padding]
+		}
+		pkt = pkt[off:]
+	}
+	if len(pkt)%188 != 0 {
+		return nil
+	}
+	for i := 0; i < len(pkt); i += 188 {
+		if pkt[i] != 0x47 {
+			return nil
 		}
 	}
 	return pkt

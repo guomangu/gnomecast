@@ -34,7 +34,10 @@ func (l *rtspHTTPListener) Accept() (net.Conn, error) {
 
 type rtspHTTPConn struct {
 	net.Conn
-	br *bufio.Reader
+	br        *bufio.Reader
+	output    net.Conn
+	switching pendingSwitch
+	session   *airControlSession
 
 	// Read side state: buffers translated request bytes for net/http.
 	readBuf bytes.Buffer
@@ -58,8 +61,8 @@ type rtspReqMeta struct {
 
 func newRTSPHTTPConn(c net.Conn) *rtspHTTPConn {
 	return &rtspHTTPConn{
-		Conn: c,
-		br:   bufio.NewReaderSize(c, 8192),
+		Conn: c, output: c,
+		br: bufio.NewReaderSize(c, 8192),
 	}
 }
 
@@ -79,11 +82,15 @@ func (c *rtspHTTPConn) Read(p []byte) (int, error) {
 		return n, err
 	}
 
+	if err := c.switching.wait(); err != nil {
+		return 0, err
+	}
 	// Read next request line.
-	line, err := c.br.ReadString('\n')
+	lineBytes, err := c.br.ReadSlice('\n')
 	if err != nil {
 		return 0, err
 	}
+	line := string(lineBytes)
 	trimmed := strings.TrimRight(line, "\r\n")
 	parts := strings.SplitN(trimmed, " ", 3)
 	isRTSP := len(parts) == 3 && strings.HasPrefix(strings.ToUpper(parts[2]), "RTSP/")
@@ -95,7 +102,11 @@ func (c *rtspHTTPConn) Read(p []byte) (int, error) {
 	isUpgrade := false
 	isChunked := false
 	for {
-		hl, herr := c.br.ReadString('\n')
+		rawHeader, herr := c.br.ReadSlice('\n')
+		hl := string(rawHeader)
+		if len(hdrLines) >= 128 {
+			return 0, io.ErrUnexpectedEOF
+		}
 		if herr != nil {
 			// Pass through whatever we already read so net/http handles EOF cleanly.
 			c.readBuf.WriteString(line)
@@ -130,11 +141,17 @@ func (c *rtspHTTPConn) Read(p []byte) (int, error) {
 		}
 	}
 
+	if c.session != nil && len(parts) == 3 && (parts[1] == "/pair-setup" || parts[1] == "/pair-verify") {
+		if isUpgrade || isChunked || contentLen < 0 || contentLen > 16384 {
+			return 0, io.ErrUnexpectedEOF
+		}
+		c.switching.begin()
+	}
 	c.mu.Lock()
 	c.respQueue = append(c.respQueue, rtspReqMeta{isRTSP: isRTSP, cseq: cseq})
 	c.mu.Unlock()
 
-	if isRTSP {
+	if isRTSP || (len(parts) == 3 && (parts[1] == "/command" || parts[1] == "/pair-pin-start" || parts[1] == "/pair-setup" || parts[1] == "/pair-verify")) {
 		method := parts[0]
 		target := parts[1]
 		// Normalize RTSP target ("*" or "rtsp://host/path") into a valid HTTP request-target.
@@ -201,12 +218,12 @@ func (c *rtspHTTPConn) Write(p []byte) (int, error) {
 			}
 		} else {
 			c.mu.Unlock()
-			return c.Conn.Write(p)
+			return c.output.Write(p)
 		}
 	}
 	if !c.inRespHdr {
 		c.mu.Unlock()
-		return c.Conn.Write(p)
+		return c.output.Write(p)
 	}
 	meta := c.curMeta
 	c.mu.Unlock()
@@ -224,7 +241,7 @@ func (c *rtspHTTPConn) Write(p []byte) (int, error) {
 			c.inRespHdr = false
 			c.hasMeta = false
 			c.mu.Unlock()
-			_, err := c.Conn.Write(raw)
+			_, err := c.output.Write(raw)
 			if err != nil {
 				return 0, err
 			}
@@ -265,7 +282,7 @@ func (c *rtspHTTPConn) Write(p []byte) (int, error) {
 	out.WriteString("\r\n")
 	out.Write(bodyPart)
 
-	if _, err := c.Conn.Write(out.Bytes()); err != nil {
+	if _, err := c.output.Write(out.Bytes()); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -279,6 +296,9 @@ func parseNonNegInt64(s string) (int64, error) {
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
 		if ch < '0' || ch > '9' {
+			return 0, io.ErrUnexpectedEOF
+		}
+		if n > (1<<63-1-int64(ch-'0'))/10 {
 			return 0, io.ErrUnexpectedEOF
 		}
 		n = n*10 + int64(ch-'0')
