@@ -873,3 +873,6 @@ msgstr "La demande de média (GET) a été acceptée, mais aucune donnée n’a 
 
 msgid "The receiver fetched only the playlist. Check HLS support or try another protocol."
 msgstr "Le récepteur a uniquement téléchargé la liste de lecture. Vérifiez la prise en charge de HLS ou essayez un autre protocole."
+
+msgid "The playback command timed out. If available, select the same receiver via DLNA."
+msgstr "Le délai de réponse à la commande de lecture a expiré. Sélectionnez le même récepteur en DLNA si cette option est disponible."
