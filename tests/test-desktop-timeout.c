@@ -20,7 +20,7 @@ static const struct {
 typedef struct {
   const char *expected;
   guint phases;
-  gboolean pairing, playing, failed, ended, legacy;
+  gboolean pairing, playing, failed, ended, legacy, suggest_dlna;
 } Probe;
 
 static void
@@ -50,6 +50,7 @@ state (NdFilePlayer *player, const char *name, const char *detail, Probe *p)
     }
   if (g_str_equal (name, "error"))
     {
+      g_assert_cmpint (strstr (detail, "DLNA") != NULL, ==, p->suggest_dlna);
       if (p->legacy)
         g_assert_nonnull (strstr (detail, "requires authentication"));
       else if (p->expected)
@@ -84,10 +85,17 @@ run (gconstpointer data)
   NdRoute route = { "airplay", (char *) data, "test0", "127.0.0.1:7000", "Test", FALSE };
   g_autoptr(NdFilePlayer) player = nd_file_player_new ();
   Probe probe = { .legacy = g_str_equal (route.device, "legacy-auth") };
+  if (g_str_equal (route.device, "PLAY_TIMEOUT-cast"))
+    route.protocol = "cast";
+  if (g_str_equal (route.device, "PLAY_TIMEOUT-dlna"))
+    route.protocol = "dlna";
+  probe.suggest_dlna = g_str_has_prefix (route.device, "PLAY_TIMEOUT") &&
+                       g_str_equal (route.protocol, "airplay");
   for (guint i = 0; i < G_N_ELEMENTS (failures); i++)
-    if (g_str_equal (route.device, failures[i].code))
+    if (g_str_has_prefix (route.device, failures[i].code))
       probe.expected = failures[i].prefix;
-  route.airplay1 = route.airplay1_hls = probe.legacy;
+  route.airplay1 = probe.legacy || g_str_equal (route.device, "PLAY_TIMEOUT-airplay1");
+  route.airplay1_hls = probe.legacy;
   int pair[2];
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), ==, 0);
   g_assert_cmpint (write (pair[0], "X", 1), ==, 1);
@@ -191,6 +199,9 @@ main (int argc, char **argv)
   g_test_add_data_func ("/desktop/encoder-redacted", "success-invalid", run);
   g_test_add_data_func ("/desktop/legacy-auth", "legacy-auth", run);
   g_test_add_func ("/desktop/cancel-retry", cancel_and_retry);
+  g_test_add_data_func ("/desktop/timeout/airplay1", "PLAY_TIMEOUT-airplay1", run);
+  g_test_add_data_func ("/desktop/timeout/cast", "PLAY_TIMEOUT-cast", run);
+  g_test_add_data_func ("/desktop/timeout/dlna", "PLAY_TIMEOUT-dlna", run);
   for (guint i = 0; i < G_N_ELEMENTS (failures); i++)
     {
       g_autofree char *name = g_strconcat ("/desktop/listening/", failures[i].code, NULL);
