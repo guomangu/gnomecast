@@ -53,4 +53,4 @@ Depuis la racine extraite, avec la même chaîne Go, les en-têtes PipeWire et l
 
 La recommandation google-noto-sans-arabic-vf-fonts fournit les glyphes arabes pour les sous-titres. Vérifier la couverture installée avec `fc-list :lang=ar family`.
 
-Pour tester la preview14, privilégier Fedora 44 x86_64 et vérifier la mise à jour depuis les preview8, preview10, preview11, preview12 et preview13 dans une image isolée. Contrôler le moteur extrait via les scénarios PipeWire, les commandes de lecture et les sous-titres avant livraison.
+Pour tester la preview15, privilégier Fedora 44 x86_64 et vérifier la mise à jour depuis les preview8, preview10, preview11, preview12, preview13 et preview14 dans une image isolée. Contrôler le moteur extrait via les scénarios PipeWire, les commandes de lecture et les sous-titres avant livraison.
