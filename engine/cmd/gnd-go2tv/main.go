@@ -218,7 +218,7 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 	}
 	control, rendering, err := controlURL(startup, r.Route.Location, peer, local)
 	if err != nil {
-		return err
+		return playCommandError(ctx, r, err)
 	}
 	tv := soapcalls.TVPayload{
 		ControlURL: control, PinnedIP: peer,
@@ -226,7 +226,10 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 		MediaType: mediaType, Seekable: r.Source.Kind != "desktop", LogOutput: io.Discard,
 	}
 	receiverStopped, replaced := false, false
-	if tv.SetAVTransportURIContext(startup) != nil {
+	if err := tv.SetAVTransportURIContext(startup); err != nil {
+		if r.Source.Kind == "desktop" {
+			return playCommandError(ctx, r, err)
+		}
 		return errors.New("SetAVTransportURI failed")
 	}
 	defer func() {
@@ -249,9 +252,13 @@ func playDLNA(ctx context.Context, r request, peer, local, mediaURL, mediaType s
 			result = errors.Join(result, errors.New("Stop failed"))
 		}
 	}()
-	if tv.PlayPauseStopSoapCallContext(startup, "Play") != nil {
+	if err := tv.PlayPauseStopSoapCallContext(startup, "Play"); err != nil {
+		if r.Source.Kind == "desktop" {
+			return playCommandError(ctx, r, err)
+		}
 		return errors.New("Play failed")
 	}
+	markLiveAccepted(ctx)
 	if playing != nil {
 		for {
 			state, err := tv.GetTransportInfoContext(startup)
