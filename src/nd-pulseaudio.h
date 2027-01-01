@@ -16,9 +16,22 @@ typedef struct
   gchar   *description; /* Human-readable device name */
   gboolean is_monitor;  /* TRUE for output sink monitor, FALSE for input/mic */
   gboolean is_bluetooth;
+  gboolean is_default;  /* TRUE if this sink is the current system default output */
 } NdAudioDevice;
 
 void nd_audio_device_free (NdAudioDevice *dev);
+
+/* Multi-output local audio router (PipeWire/PulseAudio).
+ * Safely routes audio to 0, 1, or multiple local sinks (via module-combine-sink)
+ * and restores the original default sink, mute state, and sink-inputs on stop. */
+typedef struct _NdAudioRouter NdAudioRouter;
+
+NdAudioRouter *nd_audio_router_new     (void);
+void           nd_audio_router_free    (NdAudioRouter      *router);
+gchar         *nd_audio_router_apply   (NdAudioRouter      *router,
+                                        const gchar *const *local_sinks,
+                                        gboolean            mute_local_if_empty);
+void           nd_audio_router_restore (NdAudioRouter      *router);
 
 /* Asynchronously enumerates available PipeWire/PulseAudio outputs (monitors)
  * and inputs (microphones, Bluetooth devices, etc.). Returns a GPtrArray of

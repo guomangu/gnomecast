@@ -166,8 +166,15 @@ struct _NdWindow
   GtkToggleButton *desktop_source;
   GtkCheckButton  *system_audio;
   GtkWidget       *audio_source_box;
+  GtkListBox      *audio_outputs_list;
   GtkDropDown     *audio_source_choice;
   GtkButton       *refresh_audio_sources;
+  GtkButton       *audio_outputs_button;
+  AdwDialog       *audio_outputs_dialog;
+  NdAudioRouter   *audio_router;
+  gboolean         audio_to_receiver;
+  GHashTable      *selected_local_sinks;
+  gboolean         local_sinks_initialized;
   GPtrArray       *audio_devices;
   GCancellable    *audio_list_cancellable;
   gchar           *primary_audio_device;
@@ -453,14 +460,15 @@ format_audio_device_label (const NdAudioDevice *dev)
   return g_strdup_printf ("%s %s (%s)", icon, dev->description, role);
 }
 
+/* Per-receiver dropdown (used in target config & add-receiver dialogs). */
 static GtkStringList *
 build_audio_dropdown_model (NdWindow *self, const gchar *current_id, guint *selected_out)
 {
   GtkStringList *list = gtk_string_list_new (NULL);
   guint selected = 0;
 
-  gtk_string_list_append (list, _("🔊 Default system output"));
-  gtk_string_list_append (list, _("🔇 No audio (video only)"));
+  gtk_string_list_append (list, _("📺 Receiver audio (system apps)"));
+  gtk_string_list_append (list, _("🔇 No audio on this receiver (video only)"));
   if (g_strcmp0 (current_id, "none") == 0)
     selected = 1;
 
@@ -495,6 +503,53 @@ audio_id_for_dropdown_index (NdWindow *self, guint index)
   return "default";
 }
 
+/* Main setup input dropdown: System apps or a microphone (never lists speakers
+ * as an "input", avoiding confusion with local audio outputs). */
+static GtkStringList *
+build_audio_input_dropdown_model (NdWindow *self, const gchar *current_id, guint *selected_out)
+{
+  GtkStringList *list = gtk_string_list_new (NULL);
+  guint selected = 0;
+  guint idx = 1;
+
+  gtk_string_list_append (list, _("🎵 Capture: System audio (applications)"));
+  if (self->audio_devices)
+    {
+      for (guint i = 0; i < self->audio_devices->len; i++)
+        {
+          const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+          if (dev->is_monitor)
+            continue;
+          g_autofree gchar *label = g_strdup_printf (_("🎙️ Capture: %s"), dev->description);
+          if (current_id && g_str_equal (dev->id, current_id))
+            selected = idx;
+          gtk_string_list_append (list, label);
+          idx++;
+        }
+    }
+  if (selected_out)
+    *selected_out = selected;
+  return list;
+}
+
+static const gchar *
+audio_input_id_for_index (NdWindow *self, guint index)
+{
+  if (index == 0 || !self->audio_devices)
+    return "default";
+  guint cur = 1;
+  for (guint i = 0; i < self->audio_devices->len; i++)
+    {
+      const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+      if (dev->is_monitor)
+        continue;
+      if (cur == index)
+        return dev->id;
+      cur++;
+    }
+  return "default";
+}
+
 static gchar *
 audio_label_for_id (NdWindow *self, const gchar *id)
 {
@@ -502,6 +557,8 @@ audio_label_for_id (NdWindow *self, const gchar *id)
     return g_strdup (_("Default audio"));
   if (g_str_equal (id, "none"))
     return g_strdup (_("Muted"));
+  if (g_str_has_prefix (id, "sink:gnomecast_multi_audio"))
+    return g_strdup (_("Multi-output audio"));
   if (self->audio_devices)
     {
       for (guint i = 0; i < self->audio_devices->len; i++)
@@ -514,17 +571,184 @@ audio_label_for_id (NdWindow *self, const gchar *id)
   return g_strdup (id);
 }
 
-static const gchar *
-selected_primary_audio_device (NdWindow *self)
+static gchar *
+apply_local_audio_routing (NdWindow *self)
+{
+  if (!self->audio_router || !self->audio_devices || self->audio_devices->len == 0)
+    return NULL;
+  if (!self->system_audio || !gtk_check_button_get_active (self->system_audio))
+    return NULL;
+
+  g_autoptr(GPtrArray) sinks = g_ptr_array_new ();
+  for (guint i = 0; i < self->audio_devices->len; i++)
+    {
+      const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+      if (!dev->is_monitor || !g_str_has_prefix (dev->id, "sink:"))
+        continue;
+      const gchar *sname = dev->id + 5;
+      if (self->selected_local_sinks && g_hash_table_contains (self->selected_local_sinks, sname))
+        g_ptr_array_add (sinks, (gpointer) sname);
+    }
+  g_ptr_array_add (sinks, NULL);
+  return nd_audio_router_apply (self->audio_router,
+                                (const gchar *const *) sinks->pdata,
+                                self->audio_to_receiver);
+}
+
+static gchar *
+selected_primary_audio_device (NdWindow *self, const gchar *routed_sink)
 {
   if (!self->system_audio || !gtk_check_button_get_active (self->system_audio))
-    return "none";
-  if (!self->audio_source_choice)
-    return "default";
-  guint idx = gtk_drop_down_get_selected (self->audio_source_choice);
-  if (idx == GTK_INVALID_LIST_POSITION)
-    return "default";
-  return audio_id_for_dropdown_index (self, idx);
+    return g_strdup ("none");
+  if (!self->audio_to_receiver)
+    return g_strdup ("none");
+  if (self->audio_source_choice)
+    {
+      guint idx = gtk_drop_down_get_selected (self->audio_source_choice);
+      if (idx != GTK_INVALID_LIST_POSITION && idx > 0)
+        return g_strdup (audio_input_id_for_index (self, idx));
+    }
+  if (routed_sink && *routed_sink)
+    return g_strdup_printf ("sink:%s", routed_sink);
+  return g_strdup ("default");
+}
+
+static void render_audio_outputs_list (NdWindow *self, GtkListBox *list, gboolean include_receiver, gboolean live_apply);
+
+static void
+receiver_audio_toggled (GtkCheckButton *check, NdWindow *self)
+{
+  self->audio_to_receiver = gtk_check_button_get_active (check);
+  if (self->audio_source_choice)
+    gtk_widget_set_visible (GTK_WIDGET (self->audio_source_choice), self->audio_to_receiver);
+}
+
+static void
+local_audio_output_toggled (GtkCheckButton *check, NdWindow *self)
+{
+  const gchar *sname = g_object_get_data (G_OBJECT (check), "sink-name");
+  gboolean live = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (check), "live-apply"));
+  if (!sname || !self->selected_local_sinks)
+    return;
+  if (gtk_check_button_get_active (check))
+    g_hash_table_add (self->selected_local_sinks, g_strdup (sname));
+  else
+    g_hash_table_remove (self->selected_local_sinks, sname);
+  if (live)
+    {
+      g_autofree gchar *routed = apply_local_audio_routing (self);
+      (void) routed;
+      if (self->audio_outputs_list)
+        render_audio_outputs_list (self, self->audio_outputs_list, TRUE, FALSE);
+    }
+}
+
+static void
+render_audio_outputs_list (NdWindow *self, GtkListBox *list, gboolean include_receiver, gboolean live_apply)
+{
+  if (!list)
+    return;
+  GtkListBoxRow *old;
+  while ((old = gtk_list_box_get_row_at_index (list, 0)))
+    gtk_list_box_remove (list, GTK_WIDGET (old));
+
+  if (include_receiver)
+    {
+      GtkWidget *row = adw_action_row_new ();
+      adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row),
+                                     _("📺 Video receiver (TV, Xbox, AirPlay, Miracast)"));
+      adw_action_row_set_subtitle (ADW_ACTION_ROW (row),
+                                   _("Send audio to the remote screen (uncheck for video only)"));
+      GtkWidget *cb = gtk_check_button_new ();
+      gtk_widget_set_valign (cb, GTK_ALIGN_CENTER);
+      gtk_check_button_set_active (GTK_CHECK_BUTTON (cb), self->audio_to_receiver);
+      g_signal_connect_object (cb, "toggled", G_CALLBACK (receiver_audio_toggled), self, 0);
+      adw_action_row_add_prefix (ADW_ACTION_ROW (row), cb);
+      adw_action_row_set_activatable_widget (ADW_ACTION_ROW (row), cb);
+      gtk_list_box_append (list, row);
+    }
+
+  if (self->audio_devices)
+    {
+      for (guint i = 0; i < self->audio_devices->len; i++)
+        {
+          const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+          if (!dev->is_monitor || !g_str_has_prefix (dev->id, "sink:"))
+            continue;
+          const gchar *sname = dev->id + 5;
+          GtkWidget *row = adw_action_row_new ();
+          adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+          g_autofree gchar *title = g_strdup_printf ("%s %s",
+                                                     dev->is_bluetooth ? "🎧" : "🔊",
+                                                     dev->description);
+          adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
+          adw_action_row_set_subtitle (ADW_ACTION_ROW (row),
+                                       dev->is_bluetooth ? _("Bluetooth audio output") :
+                                       _("Local PC audio output"));
+          GtkWidget *cb = gtk_check_button_new ();
+          gtk_widget_set_valign (cb, GTK_ALIGN_CENTER);
+          gtk_check_button_set_active (GTK_CHECK_BUTTON (cb),
+                                       self->selected_local_sinks &&
+                                       g_hash_table_contains (self->selected_local_sinks, sname));
+          g_object_set_data_full (G_OBJECT (cb), "sink-name", g_strdup (sname), g_free);
+          g_object_set_data (G_OBJECT (cb), "live-apply", GINT_TO_POINTER (live_apply));
+          g_signal_connect_object (cb, "toggled", G_CALLBACK (local_audio_output_toggled), self, 0);
+          adw_action_row_add_prefix (ADW_ACTION_ROW (row), cb);
+          adw_action_row_set_activatable_widget (ADW_ACTION_ROW (row), cb);
+          gtk_list_box_append (list, row);
+        }
+    }
+}
+
+static void
+audio_outputs_dialog_closed (AdwDialog *dialog, NdWindow *self)
+{
+  if (self->audio_outputs_dialog == dialog)
+    self->audio_outputs_dialog = NULL;
+}
+
+static void
+show_audio_outputs_dialog (NdWindow *self)
+{
+  if (self->audio_outputs_dialog)
+    return;
+  AdwDialog *dialog = adw_dialog_new ();
+  adw_dialog_set_title (dialog, _("Local audio outputs"));
+  adw_dialog_set_content_width (dialog, 400);
+  adw_dialog_set_content_height (dialog, 360);
+  self->audio_outputs_dialog = dialog;
+  g_signal_connect_object (dialog, "closed", G_CALLBACK (audio_outputs_dialog_closed), self, 0);
+
+  GtkWidget *toolbar = adw_toolbar_view_new ();
+  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), adw_header_bar_new ());
+
+  GtkWidget *outer = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_set_margin_top (outer, 12);
+  gtk_widget_set_margin_bottom (outer, 12);
+  gtk_widget_set_margin_start (outer, 12);
+  gtk_widget_set_margin_end (outer, 12);
+
+  GtkWidget *desc = gtk_label_new (
+    _("Select one or more local outputs (PC speakers, Bluetooth…) to play audio simultaneously. Uncheck all to keep the PC silent."));
+  gtk_label_set_wrap (GTK_LABEL (desc), TRUE);
+  gtk_label_set_xalign (GTK_LABEL (desc), 0);
+  gtk_widget_add_css_class (desc, "dim-label");
+  gtk_box_append (GTK_BOX (outer), desc);
+
+  GtkWidget *list = gtk_list_box_new ();
+  gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
+  gtk_widget_add_css_class (list, "boxed-list");
+  render_audio_outputs_list (self, GTK_LIST_BOX (list), FALSE, TRUE);
+  gtk_box_append (GTK_BOX (outer), list);
+
+  GtkWidget *scroll = gtk_scrolled_window_new ();
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll),
+                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), outer);
+  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), scroll);
+  adw_dialog_set_child (dialog, toolbar);
+  adw_dialog_present (dialog, GTK_WIDGET (self));
 }
 
 static void
@@ -540,15 +764,29 @@ audio_devices_listed_cb (GObject *source, GAsyncResult *res, gpointer data)
     return;
 
   g_autofree gchar *previous = g_strdup (self->audio_source_choice ?
-    audio_id_for_dropdown_index (self, gtk_drop_down_get_selected (self->audio_source_choice)) :
+    audio_input_id_for_index (self, gtk_drop_down_get_selected (self->audio_source_choice)) :
     "default");
   g_clear_pointer (&self->audio_devices, g_ptr_array_unref);
   self->audio_devices = g_steal_pointer (&devices);
 
+  if (!self->local_sinks_initialized && self->selected_local_sinks)
+    {
+      for (guint i = 0; i < self->audio_devices->len; i++)
+        {
+          const NdAudioDevice *dev = g_ptr_array_index (self->audio_devices, i);
+          if (dev->is_monitor && dev->is_default && g_str_has_prefix (dev->id, "sink:"))
+            g_hash_table_add (self->selected_local_sinks, g_strdup (dev->id + 5));
+        }
+      self->local_sinks_initialized = TRUE;
+    }
+
+  render_audio_outputs_list (self, self->audio_outputs_list, TRUE, FALSE);
+
   guint selected = 0;
-  g_autoptr(GtkStringList) model = build_audio_dropdown_model (self, previous, &selected);
+  g_autoptr(GtkStringList) model = build_audio_input_dropdown_model (self, previous, &selected);
   gtk_drop_down_set_model (self->audio_source_choice, G_LIST_MODEL (model));
   gtk_drop_down_set_selected (self->audio_source_choice, selected);
+  gtk_widget_set_visible (GTK_WIDGET (self->audio_source_choice), self->audio_to_receiver);
 }
 
 static void
@@ -753,6 +991,9 @@ static void
 stop_cast (NdWindow *self)
 {
   release_cast_power (self);
+  if (self->audio_outputs_dialog)
+    adw_dialog_force_close (g_steal_pointer (&self->audio_outputs_dialog));
+  nd_audio_router_restore (self->audio_router);
   g_clear_handle_id (&self->reconnect_timer, g_source_remove);
   self->reconnect_attempts = 0;
   self->primary_was_streaming = FALSE;
@@ -2005,8 +2246,9 @@ portal_created (GObject *object, GAsyncResult *result, gpointer data)
 static void
 request_portal (NdWindow *self, guint64 generation)
 {
+  g_autofree gchar *routed_sink = apply_local_audio_routing (self);
   g_free (self->primary_audio_device);
-  self->primary_audio_device = g_strdup (selected_primary_audio_device (self));
+  self->primary_audio_device = selected_primary_audio_device (self, routed_sink);
   self->share_audio = g_strcmp0 (self->primary_audio_device, "none") != 0;
   g_autoptr(GError) error = NULL;
   gtk_label_set_text (self->connect_state_label, _("Starting to stream"));
@@ -3082,6 +3324,10 @@ render_multi_targets (NdWindow *self)
                      (self->session != NULL || self->file_route != NULL ||
                       self->file_stream != NULL || (self->media != NULL && has_extra) || has_extra);
   gtk_widget_set_visible (GTK_WIDGET (self->add_target_button), can_add);
+  gboolean can_audio_out = !self->test_pattern && !self->test_file &&
+                           self->session != NULL &&
+                           self->audio_devices && self->audio_devices->len > 0;
+  gtk_widget_set_visible (GTK_WIDGET (self->audio_outputs_button), can_audio_out);
 }
 
 typedef enum
@@ -4238,6 +4484,8 @@ gnome_nd_window_dispose (GObject *obj)
   disconnect_discovery (self);
   g_clear_handle_id (&self->update_routes, g_source_remove);
   g_clear_pointer (&self->probe_states, g_hash_table_unref);
+  g_clear_pointer (&self->selected_local_sinks, g_hash_table_unref);
+  g_clear_pointer (&self->audio_router, nd_audio_router_free);
   g_clear_object (&self->routes);
   g_clear_object (&self->find_sink_list_model);
   if (self->cast)
@@ -4271,6 +4519,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, desktop_source);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, system_audio);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_source_box);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_outputs_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_source_choice);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, refresh_audio_sources);
   gtk_widget_class_bind_template_child_full (widget_class, "software", FALSE,
@@ -4298,6 +4547,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_box);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, add_target_button);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_outputs_button);
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
@@ -4362,6 +4612,9 @@ gnome_nd_window_init (NdWindow *self)
   self->meta_provider = nd_meta_provider_new ();
   gtk_stack_set_visible_child_name (self->has_providers_stack, "has-providers");
   self->routes = nd_route_store_new ();
+  self->audio_router = nd_audio_router_new ();
+  self->audio_to_receiver = TRUE;
+  self->selected_local_sinks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->selected_routes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
                                                  (GDestroyNotify) nd_route_free);
   self->airplay_credentials = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
@@ -4373,6 +4626,8 @@ gnome_nd_window_init (NdWindow *self)
                            G_CALLBACK (multi_cast_clear_clicked), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->add_target_button, "clicked",
                            G_CALLBACK (show_add_target_dialog), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->audio_outputs_button, "clicked",
+                           G_CALLBACK (show_audio_outputs_dialog), self, G_CONNECT_SWAPPED);
   self->probe_states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   g_signal_connect_object (self->network_diagnostics, "clicked",
                            G_CALLBACK (show_network_diagnostics), self, G_CONNECT_SWAPPED);
@@ -4454,9 +4709,11 @@ gnome_nd_window_init (NdWindow *self)
                                G_CALLBACK (refresh_audio_devices), self, G_CONNECT_SWAPPED);
       {
         guint sel = 0;
-        g_autoptr(GtkStringList) initial_audio = build_audio_dropdown_model (self, "default", &sel);
+        render_audio_outputs_list (self, self->audio_outputs_list, TRUE, FALSE);
+        g_autoptr(GtkStringList) initial_audio = build_audio_input_dropdown_model (self, "default", &sel);
         gtk_drop_down_set_model (self->audio_source_choice, G_LIST_MODEL (initial_audio));
         gtk_drop_down_set_selected (self->audio_source_choice, sel);
+        gtk_widget_set_visible (GTK_WIDGET (self->audio_source_choice), self->audio_to_receiver);
       }
       g_signal_connect_object (self->choose_file, "clicked",
                                G_CALLBACK (choose_media), self, G_CONNECT_SWAPPED);

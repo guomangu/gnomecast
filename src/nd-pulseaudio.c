@@ -618,15 +618,32 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
   return g_steal_pointer (&src);
 }
 
+#define ND_COMBINE_SINK "gnomecast_multi_audio"
+
 typedef struct
 {
   pa_threaded_mainloop *loop;
   GPtrArray            *devices;
+  gchar                *default_sink;
   gboolean              ready;
   gboolean              failed;
+  gboolean              server_done;
   gboolean              sinks_done;
   gboolean              sources_done;
 } AudioListCtx;
+
+static void
+list_server_cb (pa_context *c, const pa_server_info *i, void *userdata)
+{
+  AudioListCtx *ctx = userdata;
+  if (i && i->default_sink_name && *i->default_sink_name)
+    {
+      g_free (ctx->default_sink);
+      ctx->default_sink = g_strdup (i->default_sink_name);
+    }
+  ctx->server_done = TRUE;
+  pa_threaded_mainloop_signal (ctx->loop, 0);
+}
 
 static gboolean
 pa_props_is_bluetooth (const char *name, const pa_proplist *props)
@@ -689,7 +706,9 @@ list_sink_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
       pa_threaded_mainloop_signal (ctx->loop, 0);
       return;
     }
-  if (!i || !i->name || !*i->name || g_str_has_prefix (i->name, ND_PA_SINK))
+  if (!i || !i->name || !*i->name ||
+      g_str_has_prefix (i->name, ND_PA_SINK) ||
+      g_str_has_prefix (i->name, ND_COMBINE_SINK))
     return;
   if (!pa_sink_is_available (i))
     return;
@@ -698,6 +717,7 @@ list_sink_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
   dev->description = g_strdup (i->description && *i->description ? i->description : i->name);
   dev->is_monitor = TRUE;
   dev->is_bluetooth = pa_props_is_bluetooth (i->name, i->proplist);
+  dev->is_default = ctx->default_sink && g_str_equal (i->name, ctx->default_sink);
   g_ptr_array_add (ctx->devices, dev);
 }
 
@@ -771,6 +791,21 @@ list_devices_thread (GTask *task, gpointer source_object, gpointer task_data, GC
             }
           if (ctx.ready && !g_cancellable_is_cancelled (cancellable))
             {
+              pa_operation *op0 = pa_context_get_server_info (pa, list_server_cb, &ctx);
+              deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
+              while (!ctx.server_done && !ctx.failed &&
+                     g_get_monotonic_time () < deadline && !g_cancellable_is_cancelled (cancellable))
+                {
+                  pa_threaded_mainloop_unlock (ctx.loop);
+                  g_usleep (10 * G_TIME_SPAN_MILLISECOND);
+                  pa_threaded_mainloop_lock (ctx.loop);
+                }
+              if (op0)
+                {
+                  pa_operation_cancel (op0);
+                  pa_operation_unref (op0);
+                }
+
               pa_operation *op1 = pa_context_get_sink_info_list (pa, list_sink_cb, &ctx);
               pa_operation *op2 = pa_context_get_source_info_list (pa, list_source_cb, &ctx);
               deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
@@ -800,6 +835,7 @@ list_devices_thread (GTask *task, gpointer source_object, gpointer task_data, GC
   pa_threaded_mainloop_unlock (ctx.loop);
   pa_threaded_mainloop_stop (ctx.loop);
   pa_threaded_mainloop_free (ctx.loop);
+  g_free (ctx.default_sink);
 
   g_task_return_pointer (task, g_steal_pointer (&devices), (GDestroyNotify) g_ptr_array_unref);
 }
@@ -818,4 +854,350 @@ nd_pulseaudio_list_devices_finish (GAsyncResult *result,
                                    GError      **error)
 {
   return g_task_propagate_pointer (G_TASK (result), error);
+}
+
+/* --- Multi-output local audio router --- */
+
+struct _NdAudioRouter
+{
+  gboolean  saved;
+  gchar    *orig_default_sink;
+  gboolean  orig_muted;
+  gboolean  did_mute;
+  uint32_t  combine_module_idx;
+};
+
+typedef struct
+{
+  pa_threaded_mainloop *loop;
+  gboolean              ready;
+  gboolean              failed;
+  gchar                *default_sink;
+  gboolean              sink_muted;
+  uint32_t              loaded_idx;
+  GArray               *sink_inputs;
+} RouterPaCtx;
+
+static void
+router_state_cb (pa_context *c, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  pa_context_state_t st = pa_context_get_state (c);
+  if (st == PA_CONTEXT_READY)
+    {
+      ctx->ready = TRUE;
+      pa_threaded_mainloop_signal (ctx->loop, 0);
+    }
+  else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED)
+    {
+      ctx->failed = TRUE;
+      pa_threaded_mainloop_signal (ctx->loop, 0);
+    }
+}
+
+static void
+router_wait_op (RouterPaCtx *ctx, pa_operation *op)
+{
+  if (!op)
+    return;
+  gint64 deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
+  while (pa_operation_get_state (op) == PA_OPERATION_RUNNING && !ctx->failed &&
+         g_get_monotonic_time () < deadline)
+    {
+      pa_threaded_mainloop_unlock (ctx->loop);
+      g_usleep (5 * G_TIME_SPAN_MILLISECOND);
+      pa_threaded_mainloop_lock (ctx->loop);
+    }
+  pa_operation_cancel (op);
+  pa_operation_unref (op);
+}
+
+static void
+router_server_cb (pa_context *c, const pa_server_info *i, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  if (i && i->default_sink_name && *i->default_sink_name)
+    {
+      g_free (ctx->default_sink);
+      ctx->default_sink = g_strdup (i->default_sink_name);
+    }
+  pa_threaded_mainloop_signal (ctx->loop, 0);
+}
+
+static void
+router_sink_info_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  if (!eol && i)
+    ctx->sink_muted = i->mute != 0;
+  pa_threaded_mainloop_signal (ctx->loop, 0);
+}
+
+static void
+router_sink_input_cb (pa_context *c, const pa_sink_input_info *i, int eol, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  if (!eol && i && ctx->sink_inputs)
+    g_array_append_val (ctx->sink_inputs, i->index);
+  if (eol)
+    pa_threaded_mainloop_signal (ctx->loop, 0);
+}
+
+static void
+router_load_cb (pa_context *c, uint32_t idx, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  ctx->loaded_idx = idx;
+  pa_threaded_mainloop_signal (ctx->loop, 0);
+}
+
+static void
+router_success_cb (pa_context *c, int success, void *userdata)
+{
+  RouterPaCtx *ctx = userdata;
+  pa_threaded_mainloop_signal (ctx->loop, 0);
+}
+
+static gboolean
+router_pa_connect (RouterPaCtx *ctx, pa_context **pa_out)
+{
+  ctx->loop = pa_threaded_mainloop_new ();
+  if (!ctx->loop || pa_threaded_mainloop_start (ctx->loop) < 0)
+    {
+      g_clear_pointer (&ctx->loop, pa_threaded_mainloop_free);
+      return FALSE;
+    }
+  pa_threaded_mainloop_lock (ctx->loop);
+  pa_context *pa = pa_context_new (pa_threaded_mainloop_get_api (ctx->loop), "Gnomecast Audio Router");
+  if (!pa)
+    {
+      pa_threaded_mainloop_unlock (ctx->loop);
+      pa_threaded_mainloop_stop (ctx->loop);
+      g_clear_pointer (&ctx->loop, pa_threaded_mainloop_free);
+      return FALSE;
+    }
+  pa_context_set_state_callback (pa, router_state_cb, ctx);
+  if (pa_context_connect (pa, NULL, PA_CONTEXT_NOFLAGS, NULL) < 0)
+    {
+      pa_context_set_state_callback (pa, NULL, NULL);
+      pa_context_unref (pa);
+      pa_threaded_mainloop_unlock (ctx->loop);
+      pa_threaded_mainloop_stop (ctx->loop);
+      g_clear_pointer (&ctx->loop, pa_threaded_mainloop_free);
+      return FALSE;
+    }
+  gint64 deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
+  while (!ctx->ready && !ctx->failed && g_get_monotonic_time () < deadline)
+    {
+      pa_threaded_mainloop_unlock (ctx->loop);
+      g_usleep (5 * G_TIME_SPAN_MILLISECOND);
+      pa_threaded_mainloop_lock (ctx->loop);
+    }
+  if (!ctx->ready)
+    {
+      pa_context_set_state_callback (pa, NULL, NULL);
+      pa_context_disconnect (pa);
+      pa_context_unref (pa);
+      pa_threaded_mainloop_unlock (ctx->loop);
+      pa_threaded_mainloop_stop (ctx->loop);
+      g_clear_pointer (&ctx->loop, pa_threaded_mainloop_free);
+      return FALSE;
+    }
+  *pa_out = pa;
+  return TRUE;
+}
+
+static void
+router_pa_disconnect (RouterPaCtx *ctx, pa_context *pa)
+{
+  if (pa)
+    {
+      pa_context_set_state_callback (pa, NULL, NULL);
+      pa_context_disconnect (pa);
+      pa_context_unref (pa);
+    }
+  if (ctx->loop)
+    {
+      pa_threaded_mainloop_unlock (ctx->loop);
+      pa_threaded_mainloop_stop (ctx->loop);
+      pa_threaded_mainloop_free (ctx->loop);
+      ctx->loop = NULL;
+    }
+  g_clear_pointer (&ctx->default_sink, g_free);
+  g_clear_pointer (&ctx->sink_inputs, g_array_unref);
+}
+
+static void
+router_move_all_inputs (RouterPaCtx *ctx, pa_context *pa, const gchar *target_sink)
+{
+  if (!target_sink || !*target_sink)
+    return;
+  g_clear_pointer (&ctx->sink_inputs, g_array_unref);
+  ctx->sink_inputs = g_array_new (FALSE, FALSE, sizeof (uint32_t));
+  router_wait_op (ctx, pa_context_get_sink_input_info_list (pa, router_sink_input_cb, ctx));
+  for (guint i = 0; i < ctx->sink_inputs->len; i++)
+    {
+      uint32_t idx = g_array_index (ctx->sink_inputs, uint32_t, i);
+      router_wait_op (ctx, pa_context_move_sink_input_by_name (pa, idx, target_sink, router_success_cb, ctx));
+    }
+}
+
+NdAudioRouter *
+nd_audio_router_new (void)
+{
+  NdAudioRouter *router = g_new0 (NdAudioRouter, 1);
+  router->combine_module_idx = PA_INVALID_INDEX;
+  return router;
+}
+
+void
+nd_audio_router_free (NdAudioRouter *router)
+{
+  if (!router)
+    return;
+  nd_audio_router_restore (router);
+  g_free (router->orig_default_sink);
+  g_free (router);
+}
+
+gchar *
+nd_audio_router_apply (NdAudioRouter      *router,
+                       const gchar *const *local_sinks,
+                       gboolean            mute_local_if_empty)
+{
+  if (!router)
+    return NULL;
+
+  guint n_sinks = local_sinks ? g_strv_length ((gchar **) local_sinks) : 0;
+  RouterPaCtx ctx = { .loaded_idx = PA_INVALID_INDEX };
+  pa_context *pa = NULL;
+  if (!router_pa_connect (&ctx, &pa))
+    return NULL;
+
+  /* Snapshot original state once before making any changes. */
+  if (!router->saved)
+    {
+      router_wait_op (&ctx, pa_context_get_server_info (pa, router_server_cb, &ctx));
+      if (ctx.default_sink && !g_str_has_prefix (ctx.default_sink, ND_COMBINE_SINK))
+        {
+          g_free (router->orig_default_sink);
+          router->orig_default_sink = g_strdup (ctx.default_sink);
+          router_wait_op (&ctx, pa_context_get_sink_info_by_name (pa, router->orig_default_sink,
+                                                                  router_sink_info_cb, &ctx));
+          router->orig_muted = ctx.sink_muted;
+        }
+      router->saved = TRUE;
+    }
+
+  /* Tear down any previous combine sink or mute we applied earlier. */
+  if (router->did_mute && router->orig_default_sink)
+    {
+      router_wait_op (&ctx, pa_context_set_sink_mute_by_name (pa, router->orig_default_sink,
+                                                              router->orig_muted ? 1 : 0,
+                                                              router_success_cb, &ctx));
+      router->did_mute = FALSE;
+    }
+  if (router->combine_module_idx != PA_INVALID_INDEX)
+    {
+      if (router->orig_default_sink)
+        {
+          router_wait_op (&ctx, pa_context_set_default_sink (pa, router->orig_default_sink,
+                                                             router_success_cb, &ctx));
+          router_move_all_inputs (&ctx, pa, router->orig_default_sink);
+        }
+      router_wait_op (&ctx, pa_context_unload_module (pa, router->combine_module_idx,
+                                                      router_success_cb, &ctx));
+      router->combine_module_idx = PA_INVALID_INDEX;
+    }
+
+  gchar *capture_sink = NULL;
+
+  if (n_sinks == 0)
+    {
+      if (mute_local_if_empty && router->orig_default_sink && !router->orig_muted)
+        {
+          router_wait_op (&ctx, pa_context_set_sink_mute_by_name (pa, router->orig_default_sink,
+                                                                  1, router_success_cb, &ctx));
+          router->did_mute = TRUE;
+        }
+    }
+  else if (n_sinks == 1)
+    {
+      const gchar *target = local_sinks[0];
+      if (target && *target)
+        {
+          router_wait_op (&ctx, pa_context_set_default_sink (pa, target, router_success_cb, &ctx));
+          router_move_all_inputs (&ctx, pa, target);
+          capture_sink = g_strdup (target);
+        }
+    }
+  else
+    {
+      g_autoptr(GString) slaves = g_string_new (NULL);
+      for (guint i = 0; i < n_sinks; i++)
+        {
+          const gchar *s = local_sinks[i];
+          if (!s || !*s || strpbrk (s, " \t\n\r,\"'=") != NULL)
+            continue;
+          if (slaves->len > 0)
+            g_string_append_c (slaves, ',');
+          g_string_append (slaves, s);
+        }
+      if (slaves->len > 0)
+        {
+          g_autofree gchar *args = g_strdup_printf (
+            "sink_name=%s slaves=%s sink_properties=device.description=Gnomecast-Multi-Audio",
+            ND_COMBINE_SINK, slaves->str);
+          ctx.loaded_idx = PA_INVALID_INDEX;
+          router_wait_op (&ctx, pa_context_load_module (pa, "module-combine-sink", args,
+                                                        router_load_cb, &ctx));
+          if (ctx.loaded_idx != PA_INVALID_INDEX)
+            {
+              router->combine_module_idx = ctx.loaded_idx;
+              router_wait_op (&ctx, pa_context_set_default_sink (pa, ND_COMBINE_SINK,
+                                                                 router_success_cb, &ctx));
+              router_move_all_inputs (&ctx, pa, ND_COMBINE_SINK);
+              capture_sink = g_strdup (ND_COMBINE_SINK);
+            }
+        }
+    }
+
+  router_pa_disconnect (&ctx, pa);
+  return capture_sink;
+}
+
+void
+nd_audio_router_restore (NdAudioRouter *router)
+{
+  if (!router || !router->saved)
+    return;
+
+  RouterPaCtx ctx = { .loaded_idx = PA_INVALID_INDEX };
+  pa_context *pa = NULL;
+  if (router_pa_connect (&ctx, &pa))
+    {
+      if (router->orig_default_sink)
+        {
+          router_wait_op (&ctx, pa_context_set_default_sink (pa, router->orig_default_sink,
+                                                             router_success_cb, &ctx));
+          router_move_all_inputs (&ctx, pa, router->orig_default_sink);
+          if (router->did_mute)
+            {
+              router_wait_op (&ctx, pa_context_set_sink_mute_by_name (pa, router->orig_default_sink,
+                                                                      router->orig_muted ? 1 : 0,
+                                                                      router_success_cb, &ctx));
+            }
+        }
+      if (router->combine_module_idx != PA_INVALID_INDEX)
+        {
+          router_wait_op (&ctx, pa_context_unload_module (pa, router->combine_module_idx,
+                                                          router_success_cb, &ctx));
+        }
+      router_pa_disconnect (&ctx, pa);
+    }
+
+  router->did_mute = FALSE;
+  router->combine_module_idx = PA_INVALID_INDEX;
+  g_clear_pointer (&router->orig_default_sink, g_free);
+  router->saved = FALSE;
 }

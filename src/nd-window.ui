@@ -121,17 +121,44 @@
                                                 </child>
                                                 <child>
                                                   <object class="GtkBox" id="audio_source_box">
+                                                    <property name="orientation">vertical</property>
                                                     <property name="spacing">6</property>
                                                     <child>
-                                                      <object class="GtkDropDown" id="audio_source_choice">
-                                                        <property name="hexpand">True</property>
-                                                        <property name="tooltip-text" translatable="yes">Audio source (system, Bluetooth, microphone…)</property>
+                                                      <object class="GtkBox">
+                                                        <property name="spacing">6</property>
+                                                        <child>
+                                                          <object class="GtkLabel">
+                                                            <property name="label" translatable="yes">Audio outputs</property>
+                                                            <property name="xalign">0</property>
+                                                            <property name="hexpand">True</property>
+                                                            <style>
+                                                              <class name="heading"/>
+                                                            </style>
+                                                          </object>
+                                                        </child>
+                                                        <child>
+                                                          <object class="GtkButton" id="refresh_audio_sources">
+                                                            <property name="icon-name">view-refresh-symbolic</property>
+                                                            <property name="tooltip-text" translatable="yes">Refresh audio devices</property>
+                                                            <style>
+                                                              <class name="flat"/>
+                                                            </style>
+                                                          </object>
+                                                        </child>
                                                       </object>
                                                     </child>
                                                     <child>
-                                                      <object class="GtkButton" id="refresh_audio_sources">
-                                                        <property name="icon-name">view-refresh-symbolic</property>
-                                                        <property name="tooltip-text" translatable="yes">Refresh audio sources</property>
+                                                      <object class="GtkListBox" id="audio_outputs_list">
+                                                        <property name="selection-mode">none</property>
+                                                        <style>
+                                                          <class name="boxed-list"/>
+                                                        </style>
+                                                      </object>
+                                                    </child>
+                                                    <child>
+                                                      <object class="GtkDropDown" id="audio_source_choice">
+                                                        <property name="hexpand">True</property>
+                                                        <property name="tooltip-text" translatable="yes">Audio input to capture (system apps or microphone)</property>
                                                       </object>
                                                     </child>
                                                   </object>
@@ -508,6 +535,13 @@
                                         <property name="visible">False</property>
                                         <property name="label" translatable="yes">Add device…</property>
                                         <property name="tooltip-text" translatable="yes">Cast to another receiver simultaneously</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkButton" id="audio_outputs_button">
+                                        <property name="visible">False</property>
+                                        <property name="label" translatable="yes">Audio outputs…</property>
+                                        <property name="tooltip-text" translatable="yes">Choose local audio outputs (speakers, Bluetooth…)</property>
                                       </object>
                                     </child>
                                     <child>

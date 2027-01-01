@@ -1057,3 +1057,51 @@ msgstr "Récepteur"
 
 msgid "Virtual display"
 msgstr "Écran virtuel"
+
+msgid "Audio outputs"
+msgstr "Sorties audio"
+
+msgid "Refresh audio devices"
+msgstr "Actualiser les appareils audio"
+
+msgid "Audio input to capture (system apps or microphone)"
+msgstr "Entrée audio à capturer (applications système ou micro)"
+
+msgid "Audio outputs…"
+msgstr "Sorties audio…"
+
+msgid "Choose local audio outputs (speakers, Bluetooth…)"
+msgstr "Choisir les sorties audio locales (haut-parleurs, Bluetooth…)"
+
+msgid "📺 Receiver audio (system apps)"
+msgstr "📺 Son sur ce récepteur (audio système)"
+
+msgid "🔇 No audio on this receiver (video only)"
+msgstr "🔇 Aucun son sur ce récepteur (vidéo seule)"
+
+msgid "🎵 Capture: System audio (applications)"
+msgstr "🎵 Capture : Audio système (applications)"
+
+msgid "🎙️ Capture: %s"
+msgstr "🎙️ Capture : %s"
+
+msgid "Multi-output audio"
+msgstr "Audio multi-sorties"
+
+msgid "📺 Video receiver (TV, Xbox, AirPlay, Miracast)"
+msgstr "📺 Récepteur vidéo (TV, Xbox, AirPlay, Miracast)"
+
+msgid "Send audio to the remote screen (uncheck for video only)"
+msgstr "Diffuser le son sur l’écran distant (décocher = vidéo seule)"
+
+msgid "Bluetooth audio output"
+msgstr "Sortie audio Bluetooth"
+
+msgid "Local PC audio output"
+msgstr "Sortie audio locale du PC"
+
+msgid "Local audio outputs"
+msgstr "Sorties audio locales"
+
+msgid "Select one or more local outputs (PC speakers, Bluetooth…) to play audio simultaneously. Uncheck all to keep the PC silent."
+msgstr "Sélectionnez une ou plusieurs sorties locales (haut-parleurs du PC, Bluetooth…) pour jouer le son simultanément. Décochez tout pour garder le PC silencieux."
