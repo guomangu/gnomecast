@@ -1,0 +1,14 @@
+{
+  "uuid": "gnomecast-keepalive@gnomecast.local",
+  "name": "Gnomecast Window Keep-Alive",
+  "description": "Keeps cast windows rendering smoothly at 60 Hz across GNOME Wayland workspaces without virtual monitors.",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "version": 1
+}

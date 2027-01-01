@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name: gnomecast
 Version: 0.1.0
-Release: 0.25.preview30%{?dist}
+Release: 0.26.preview31%{?dist}
 Summary: Gnomecast local network display and media sender (preview)
 License: GPL-3.0-or-later AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0 AND Apache-2.0
 Source0: gnomecast.tar
@@ -52,6 +52,10 @@ for mo in build/po/*/LC_MESSAGES/*.mo; do
   locale=$(basename "$(dirname "$(dirname "$mo")")")
   install -Dm644 "$mo" "%{buildroot}%{_datadir}/locale/$locale/LC_MESSAGES/gnomecast.mo"
 done
+install -Dm644 data/gnome-shell-extension/gnomecast-keepalive@gnomecast.local/metadata.json \
+  %{buildroot}%{_datadir}/gnome-shell/extensions/gnomecast-keepalive@gnomecast.local/metadata.json
+install -Dm644 data/gnome-shell-extension/gnomecast-keepalive@gnomecast.local/extension.js \
+  %{buildroot}%{_datadir}/gnome-shell/extensions/gnomecast-keepalive@gnomecast.local/extension.js
 
 %files
 %license COPYING go-licenses
@@ -61,3 +65,4 @@ done
 %{_datadir}/applications/org.gnomecast.Preview.desktop
 %{_datadir}/icons/hicolor/*/apps/org.gnomecast.Preview*.svg
 %{_datadir}/locale/*/LC_MESSAGES/gnomecast.mo
+%{_datadir}/gnome-shell/extensions/gnomecast-keepalive@gnomecast.local/

@@ -1080,9 +1080,26 @@ release_cast_power (NdWindow *self)
 }
 
 static void
+notify_shell_keepalive (gboolean enable)
+{
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  if (!bus)
+    return;
+  g_dbus_connection_call (bus,
+                          "org.gnome.NetworkDisplays.KeepAlive",
+                          "/org/gnome/NetworkDisplays/KeepAlive",
+                          "org.gnome.NetworkDisplays.KeepAlive",
+                          enable ? "StartKeepAlive" : "StopKeepAlive",
+                          NULL, NULL,
+                          G_DBUS_CALL_FLAGS_NO_AUTO_START,
+                          500, NULL, NULL, NULL);
+}
+
+static void
 stop_cast (NdWindow *self)
 {
   release_cast_power (self);
+  notify_shell_keepalive (FALSE);
   if (self->audio_outputs_dialog)
     adw_dialog_force_close (g_steal_pointer (&self->audio_outputs_dialog));
   nd_audio_router_restore (self->audio_router);
@@ -2200,6 +2217,8 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   self->portal_node = node;
   self->portal_source_type = type;
   acquire_cast_power (self);
+  if (type == ND_SCREEN_CAST_SOURCE_TYPE_WINDOW)
+    notify_shell_keepalive (TRUE);
   self->diagnostic_phase = _("Connecting to receiver");
   update_diagnostics (self);
   if (!self->desktop_route)
@@ -2295,7 +2314,7 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
   update_diagnostics (self);
   self->framing_dialog = adw_alert_dialog_new (
     _("Window framing"),
-    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nTip for smooth playback on other workspaces (Wayland): in Firefox set widget.wayland.vsync.enabled = false in about:config; in Chrome/Chromium disable #calculate-native-window-occlusion in chrome://flags."));
+    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nFor smooth 60 Hz playback on other workspaces (pure Wayland): enable the Gnomecast Keep-Alive extension, and in Firefox set widget.wayland.vsync.enabled = false and media.suspend-bkgnd-video.enabled = false (about:config); in Chrome/Chromium disable #calculate-native-window-occlusion (chrome://flags)."));
   AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->framing_dialog);
   adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"),
                                   "fit", _("Show entire window"),
