@@ -197,6 +197,8 @@ type castReceiver struct {
 	streams       map[string]*incomingStream
 	latestStream  string
 	relays        map[string]*activeRelay
+	relayHLSDirs  map[string]string
+	relayTSPipes  map[string]io.Reader
 	relaySeq      atomic.Uint64
 	pairKeys      *pairCache
 	pendingPIN    chan string
@@ -324,6 +326,8 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		cancel:        cancel,
 		streams:       make(map[string]*incomingStream),
 		relays:        make(map[string]*activeRelay),
+		relayHLSDirs:  make(map[string]string),
+		relayTSPipes:  make(map[string]io.Reader),
 		pairKeys:      &pairCache{},
 		volume:        100,
 		playbackState: "STOPPED",
