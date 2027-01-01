@@ -1348,3 +1348,27 @@ msgstr "Rediriger vers les cibles (sélection multiple)"
 
 msgid "Auto-relay incoming streams to all checked targets"
 msgstr "Relayer automatiquement les flux entrants vers toutes les cibles cochées"
+
+msgid "Universal Cast Receiver"
+msgstr "Récepteur universel"
+
+msgid "Click or check devices below to relay incoming streams."
+msgstr "Cliquez ou cochez des appareils ci-dessous pour relayer les flux entrants."
+
+msgid "No incoming stream yet — cast from a phone or scan the QR code first."
+msgstr "Aucun flux entrant — diffusez d’abord depuis un téléphone ou scannez le QR code."
+
+msgid "Auto-relay incoming streams to checked devices below"
+msgstr "Relayer automatiquement les flux entrants vers les appareils cochés ci-dessous"
+
+msgid "Relay to 1 device"
+msgstr "Relayer vers 1 appareil"
+
+msgid "Relay to %u devices"
+msgstr "Relayer vers %u appareils"
+
+msgid "Relay target"
+msgstr "Cible de relais"
+
+msgid "Relay target (audio)"
+msgstr "Cible de relais (audio)"

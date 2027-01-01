@@ -20,6 +20,7 @@ typedef struct
   gboolean     enable_cast;
   gboolean     enable_dlna;
   gboolean     enable_miracast;
+  gboolean     disable_mdns;
 } NdReceiverConfig;
 
 NdCastReceiver *nd_cast_receiver_new               (const gchar            *helper_path);

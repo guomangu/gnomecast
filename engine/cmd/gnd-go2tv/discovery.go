@@ -174,6 +174,9 @@ func ssdp(packet []byte, source net.IP, iface string) []announcement {
 	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("ST"), renderer) {
 		return nil
 	}
+	if strings.Contains(resp.Header.Get("Server"), "Gnomecast/") {
+		return nil
+	}
 	id, _, _ := strings.Cut(resp.Header.Get("USN"), "::")
 	if !strings.HasPrefix(id, "uuid:") || len(id) <= 5 || !safeText(id) {
 		return nil
@@ -309,6 +312,9 @@ func (cache fragments) merge(packet []byte, source net.IP, iface string, now tim
 				f.conflict = true
 			}
 			fields[k] = v
+		}
+		if fields["gnomecast"] == "1" || strings.EqualFold(fields["md"], "Gnomecast") {
+			continue
 		}
 		r := route{Interface: iface, Location: net.JoinHostPort(source.String(), strconv.Itoa(int(srv.Port)))}
 		switch {

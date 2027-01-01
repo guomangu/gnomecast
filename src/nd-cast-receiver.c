@@ -36,6 +36,7 @@ struct _NdCastReceiver
   gboolean    cfg_cast;
   gboolean    cfg_dlna;
   gboolean    cfg_miracast;
+  gboolean    cfg_disable_mdns;
 
   /* Runtime network endpoints */
   gchar      *ip;
@@ -179,6 +180,11 @@ client_ready_cb (NdGoClient *client, gpointer data)
   json_builder_add_boolean_value (b, self->cfg_dlna);
   json_builder_set_member_name (b, "miracast");
   json_builder_add_boolean_value (b, self->cfg_miracast);
+  if (self->cfg_disable_mdns)
+    {
+      json_builder_set_member_name (b, "disable_mdns");
+      json_builder_add_boolean_value (b, TRUE);
+    }
   json_builder_end_object (b);
 
   if (!send_builder (self, b))
@@ -318,6 +324,7 @@ nd_cast_receiver_start (NdCastReceiver *self, const NdReceiverConfig *config)
   self->cfg_cast = config->enable_cast;
   self->cfg_dlna = config->enable_dlna;
   self->cfg_miracast = config->enable_miracast;
+  self->cfg_disable_mdns = config->disable_mdns;
   self->stopping = FALSE;
 
   self->client = nd_go_client_new_receiver (self->helper_path);

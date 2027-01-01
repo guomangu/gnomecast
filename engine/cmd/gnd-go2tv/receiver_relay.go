@@ -20,6 +20,9 @@ func (r *castReceiver) registerRelayRoutes(mux *http.ServeMux) {
 
 func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Request) {
 	id := strings.TrimPrefix(req.URL.Path, "/relay/stream/")
+	if dot := strings.IndexByte(id, '.'); dot > 0 {
+		id = id[:dot]
+	}
 	stream := r.getStreamByID(id)
 	if stream == nil || stream.ID != id {
 		http.NotFound(w, req)
@@ -231,6 +234,67 @@ func (r *castReceiver) askRelayPIN(ctx context.Context) (string, error) {
 	}
 }
 
+// isWebVideoPage detects URLs that are HTML video pages (e.g. YouTube DIAL)
+// rather than direct media files/streams.
+func isWebVideoPage(rawURL string) bool {
+	low := strings.ToLower(rawURL)
+	return strings.Contains(low, "youtube.com/watch") ||
+		strings.Contains(low, "music.youtube.com/watch") ||
+		strings.Contains(low, "youtu.be/") ||
+		strings.Contains(low, "youtube.com/shorts/")
+}
+
+// resolvePlayableURL resolves HTML video page URLs (such as YouTube DIAL) into
+// a direct playable media URL using yt-dlp if available on the host.
+func (r *castReceiver) resolvePlayableURL(ctx context.Context, stream *incomingStream) (string, string, error) {
+	r.mu.Lock()
+	src := stream.SourceURL
+	ctype := stream.ContentType
+	r.mu.Unlock()
+
+	if src == "" {
+		return "", "", errors.New("flux sans URL média directe (pour YouTube, lancez une vidéo avec AirPlay, DLNA ou le QR code)")
+	}
+	if !isWebVideoPage(src) {
+		return src, ctype, nil
+	}
+	ytdlp, err := exec.LookPath("yt-dlp")
+	if err != nil {
+		return "", "", errors.New("yt-dlp requis pour relayer une URL YouTube DIAL (installez yt-dlp ou utilisez AirPlay/DLNA/QR)")
+	}
+	resCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(resCtx, ytdlp, "--no-playlist", "-g",
+		"-f", "best[ext=mp4][acodec!=none][vcodec!=none]/best[ext=mp4]/best", src)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", errors.New("impossible d'extraire le flux YouTube via yt-dlp")
+	}
+	direct := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	if !strings.HasPrefix(direct, "http://") && !strings.HasPrefix(direct, "https://") {
+		return "", "", errors.New("URL directe YouTube invalide")
+	}
+	directType := guessMediaContentType(direct, "video/mp4")
+	r.mu.Lock()
+	stream.SourceURL = direct
+	stream.ContentType = directType
+	r.mu.Unlock()
+	return direct, directType, nil
+}
+
+func needsLiveTranscode(targetProto, contentType string, live bool) bool {
+	ct := strings.ToLower(contentType)
+	if live {
+		return true
+	}
+	if targetProto == "dlna" {
+		// Most DLNA TVs cannot play HLS (.m3u8) or WebM directly.
+		return strings.Contains(ct, "mpegurl") || strings.Contains(ct, "webm") || strings.Contains(ct, "h264")
+	}
+	// Google Cast & AirPlay cannot play raw MPEG-TS or raw H.264 directly.
+	return strings.Contains(ct, "mp2t") || strings.Contains(ct, "h264")
+}
+
 func (r *castReceiver) startRelay(relayID string, target route, streamID string, economy, software bool) (string, error) {
 	stream := r.getStreamByID(streamID)
 	if stream == nil {
@@ -300,7 +364,16 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID string,
 			relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), economy, playing)
 
 		default:
-			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s", local, r.httpPort, stream.ID)
+			_, resolvedType, resErr := r.resolvePlayableURL(relayCtx, stream)
+			if resErr != nil {
+				relayErr = resErr
+				break
+			}
+			if needsLiveTranscode(target.Protocol, resolvedType, stream.Live) {
+				relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), economy, playing)
+				break
+			}
+			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s%s", local, r.httpPort, stream.ID, streamExtension(stream))
 			req := request{
 				Route: target,
 				Source: sourceSpec{
@@ -308,11 +381,11 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID string,
 				},
 			}
 			if target.Protocol == "dlna" {
-				relayErr = playDLNA(relayCtx, req, dst.Addr().String(), local, proxyURL, stream.ContentType, playing, nil, func() {})
+				relayErr = playDLNA(relayCtx, req, dst.Addr().String(), local, proxyURL, resolvedType, playing, nil, func() {})
 			} else if target.AirPlay1 {
 				relayErr = playAirPlay1(relayCtx, req, proxyURL, playing, time.Second)
 			} else {
-				relayErr = playRemote(relayCtx, req, proxyURL, stream.ContentType, playing, r.askRelayPIN, r.pairKeys)
+				relayErr = playRemote(relayCtx, req, proxyURL, resolvedType, playing, r.askRelayPIN, r.pairKeys)
 			}
 		}
 

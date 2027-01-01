@@ -8,14 +8,7 @@
     <property name="content">
       <object class="AdwToolbarView">
         <child type="top">
-          <object class="AdwHeaderBar">
-            <child type="start">
-              <object class="GtkToggleButton" id="receiver_toggle">
-                <property name="label" translatable="yes">Receiver</property>
-                <property name="tooltip-text" translatable="yes">Universal Cast Receiver &amp; Relay (AirPlay, Google Cast, DLNA, Miracast)</property>
-              </object>
-            </child>
-          </object>
+          <object class="AdwHeaderBar"/>
         </child>
         <property name="content">
           <object class="GtkStack" id="step_stack">
@@ -109,6 +102,18 @@
                                                         <property name="label" translatable="yes">Files &amp; folders…</property>
                                                       </object>
                                                     </child>
+                                                    <child>
+                                                      <object class="GtkToggleButton" id="receiver_source">
+                                                        <property name="label" translatable="yes">Receiver</property>
+                                                        <property name="tooltip-text" translatable="yes">Universal Cast Receiver &amp; Relay (AirPlay, Google Cast, DLNA, Miracast)</property>
+                                                      </object>
+                                                    </child>
+                                                  </object>
+                                                </child>
+                                                <child>
+                                                  <object class="GtkBox" id="receiver_container">
+                                                    <property name="visible">False</property>
+                                                    <property name="orientation">vertical</property>
                                                   </object>
                                                 </child>
                                                 <child>
@@ -764,31 +769,6 @@ Clicking will start the installation process.</property>
                                     </property>
                                   </object>
                                 </child>
-                              </object>
-                            </property>
-                          </object>
-                        </property>
-                      </object>
-                    </property>
-                  </object>
-                </property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkStackPage">
-                <property name="name">receiver</property>
-                <property name="child">
-                  <object class="GtkScrolledWindow">
-                    <property name="hscrollbar-policy">never</property>
-                    <property name="child">
-                      <object class="GtkViewport">
-                        <property name="child">
-                          <object class="AdwClamp">
-                            <property name="child">
-                              <object class="GtkBox" id="receiver_container">
-                                <property name="orientation">vertical</property>
-                                <property name="valign">start</property>
-                                <property name="hexpand">True</property>
                               </object>
                             </property>
                           </object>

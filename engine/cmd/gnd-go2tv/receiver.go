@@ -36,6 +36,7 @@ type receiverRequest struct {
 	EnableCast     *bool  `json:"cast,omitempty"`
 	EnableDLNA     *bool  `json:"dlna,omitempty"`
 	EnableMiracast *bool  `json:"miracast,omitempty"`
+	DisableMDNS    bool   `json:"disable_mdns,omitempty"`
 	StreamID       string `json:"stream_id,omitempty"`
 	RelayID        string `json:"relay_id,omitempty"`
 	Route          route  `json:"route,omitempty"`
@@ -54,6 +55,7 @@ type receiverConfig struct {
 	EnableCast     bool
 	EnableDLNA     bool
 	EnableMiracast bool
+	DisableMDNS    bool
 }
 
 // incomingStream represents a normalized media stream received from any cast
@@ -326,12 +328,18 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		playbackState: "STOPPED",
 	}
 
-	// Bind unified HTTP listener (AirPlay + DLNA + Web Companion + Relay Hub).
-	listenAddr := net.JoinHostPort(r.ip, fmt.Sprintf("%d", cfg.Port))
+	// Bind unified HTTP listener on 0.0.0.0 (or loopback in loopback tests) so
+	// outbound targets on any local interface (Wi-Fi, Ethernet, Miracast P2P)
+	// can always fetch /relay/stream/<id>.<ext>.
+	bindIP := "0.0.0.0"
+	if ip.IsLoopback() {
+		bindIP = r.ip
+	}
+	listenAddr := net.JoinHostPort(bindIP, fmt.Sprintf("%d", cfg.Port))
 	ln, err := net.Listen("tcp4", listenAddr)
 	if err != nil && cfg.Port != 0 {
 		// If requested port is busy, fall back to an ephemeral port automatically.
-		ln, err = net.Listen("tcp4", net.JoinHostPort(r.ip, "0"))
+		ln, err = net.Listen("tcp4", net.JoinHostPort(bindIP, "0"))
 	}
 	if err != nil {
 		cancel()
@@ -388,8 +396,8 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		r.dlnaSrv.startSSDP()
 	}
 
-	// Publish mDNS advertisements (best-effort; non-fatal if loopback or multicast restricted).
-	if !ip.IsLoopback() {
+	// Publish mDNS advertisements only when Avahi is not handling mDNS natively.
+	if !ip.IsLoopback() && !cfg.DisableMDNS {
 		r.startMDNS(ip)
 	}
 
@@ -431,6 +439,7 @@ func (r *castReceiver) startMDNS(ip net.IP) {
 			"deviceid=" + r.deviceID,
 			"features=0x5A7FFFF7,0x1E",
 			"flags=0x4",
+			"gnomecast=1",
 			"model=AppleTV3,2",
 			"pi=" + r.uuid,
 			"srcvers=220.68",
@@ -492,11 +501,42 @@ func (r *castReceiver) protocolsList() []string {
 	return list
 }
 
+func streamExtension(stream *incomingStream) string {
+	if stream == nil {
+		return ".mp4"
+	}
+	ct := strings.ToLower(stream.ContentType)
+	switch {
+	case strings.Contains(ct, "mpegurl"):
+		return ".m3u8"
+	case strings.Contains(ct, "mp2t"):
+		return ".ts"
+	case strings.Contains(ct, "webm"):
+		return ".webm"
+	case strings.Contains(ct, "matroska"):
+		return ".mkv"
+	case strings.Contains(ct, "audio/mpeg"):
+		return ".mp3"
+	case strings.Contains(ct, "audio/flac"):
+		return ".flac"
+	case strings.Contains(ct, "audio/mp4"):
+		return ".m4a"
+	case strings.Contains(ct, "image/jpeg"):
+		return ".jpg"
+	case strings.Contains(ct, "image/png"):
+		return ".png"
+	case strings.Contains(ct, "h264"):
+		return ".h264"
+	default:
+		return ".mp4"
+	}
+}
+
 func (r *castReceiver) localRelayURL(stream *incomingStream) string {
 	if stream == nil {
 		return ""
 	}
-	return fmt.Sprintf("http://%s:%d/relay/stream/%s", r.ip, r.httpPort, stream.ID)
+	return fmt.Sprintf("http://%s:%d/relay/stream/%s%s", r.ip, r.httpPort, stream.ID, streamExtension(stream))
 }
 
 func (r *castReceiver) setIncomingStream(stream *incomingStream) {
@@ -761,6 +801,7 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					EnableCast:     boolDefault(req.EnableCast, true),
 					EnableDLNA:     boolDefault(req.EnableDLNA, true),
 					EnableMiracast: boolDefault(req.EnableMiracast, true),
+					DisableMDNS:    req.DisableMDNS,
 				}
 				srv, err := newCastReceiver(ctx, cfg, send)
 				if err != nil {

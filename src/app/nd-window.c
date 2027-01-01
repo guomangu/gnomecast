@@ -228,8 +228,8 @@ struct _NdWindow
   GtkButton       *add_target_button;
   AdwDialog       *add_target_dialog;
 
-  /* Universal Cast Receiver & Relay */
-  GtkToggleButton *receiver_toggle;
+  /* Universal Cast Receiver & Relay (inline in main page) */
+  GtkToggleButton *receiver_source;
   GtkBox          *receiver_container;
   NdReceiverPage  *receiver_page;
   GHashTable      *native_relays; /* gchar *relay_id -> NativeRelayEntry * */
@@ -2404,29 +2404,42 @@ selected_network (NdWindow *self)
 static void queue_routes (NdWindow *self);
 
 static gboolean
+receiver_mode (NdWindow *self)
+{
+  return !self->test_file && !self->test_pattern &&
+         self->receiver_source && gtk_toggle_button_get_active (self->receiver_source);
+}
+
+static gboolean
 file_mode (NdWindow *self)
 {
-  return self->test_file || (!self->test_pattern && !gtk_toggle_button_get_active (self->desktop_source));
+  return self->test_file ||
+         (!self->test_pattern && !receiver_mode (self) &&
+          !gtk_toggle_button_get_active (self->desktop_source));
 }
 
 static void
 source_changed (NdWindow *self)
 {
+  gboolean recv = receiver_mode (self);
   gboolean file = file_mode (self);
+  gboolean desktop = !recv && !file;
   g_autofree gchar *basename = file && self->media ?
     g_file_get_basename (nd_source_spec_get_file (self->media)) : NULL;
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
-  gtk_widget_set_visible (GTK_WIDGET (self->system_audio), !file);
+  gtk_widget_set_visible (GTK_WIDGET (self->receiver_container), recv);
+  gtk_widget_set_visible (GTK_WIDGET (self->system_audio), desktop);
   gtk_widget_set_visible (self->audio_source_box,
-                          !file && gtk_check_button_get_active (self->system_audio));
-  gtk_widget_set_visible (GTK_WIDGET (self->economy_button), !file);
-  gtk_widget_set_visible (GTK_WIDGET (self->virtual_display_button), !file);
-  gtk_widget_set_visible (GTK_WIDGET (self->software_button), !file);
+                          desktop && gtk_check_button_get_active (self->system_audio));
+  gtk_widget_set_visible (GTK_WIDGET (self->economy_button), desktop || recv);
+  gtk_widget_set_visible (GTK_WIDGET (self->virtual_display_button), desktop);
+  gtk_widget_set_visible (GTK_WIDGET (self->software_button), desktop || recv);
   gtk_widget_set_visible (GTK_WIDGET (self->media_name), file);
   gtk_label_set_text (self->media_name, display ? display : _("Choose a local file before selecting a receiver."));
-  gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), TRUE);
+  gtk_widget_set_visible (GTK_WIDGET (self->forget_pairing), !recv);
   gtk_widget_set_visible (GTK_WIDGET (self->conversion_note), file);
   gtk_widget_set_visible (self->photo_options, file);
+  update_multi_cast_bar (self);
   queue_routes (self);
 }
 
@@ -2455,6 +2468,8 @@ choose_media (NdWindow *self)
   if (nd_file_player_busy (self->player) || nd_cast_session_get_source (self->cast))
     return;
   gtk_toggle_button_set_active (self->desktop_source, FALSE);
+  if (self->receiver_source)
+    gtk_toggle_button_set_active (self->receiver_source, FALSE);
   nd_queue_dialog_show (GTK_WINDOW (self), self->queue, FALSE);
 }
 
@@ -2697,7 +2712,13 @@ show_go_route (NdWindow *self, NdRoute *route)
 static void
 go_route_clicked (GtkButton *button, NdWindow *self)
 {
-  show_go_route (self, g_object_get_data (G_OBJECT (button), "go-route"));
+  NdRoute *route = g_object_get_data (G_OBJECT (button), "go-route");
+  if (receiver_mode (self) && self->receiver_page && route)
+    {
+      nd_receiver_page_relay_to_route (self->receiver_page, NULL, route);
+      return;
+    }
+  show_go_route (self, route);
 }
 
 static gboolean
@@ -3800,9 +3821,15 @@ update_multi_cast_bar (NdWindow *self)
   gtk_widget_set_visible (self->multi_cast_bar, count > 0);
   if (count > 0)
     {
-      g_autofree gchar *label = count == 1 ?
-        g_strdup (_("Cast to 1 device")) :
-        g_strdup_printf (_("Cast to %u devices"), count);
+      g_autofree gchar *label = NULL;
+      if (receiver_mode (self))
+        label = count == 1 ?
+          g_strdup (_("Relay to 1 device")) :
+          g_strdup_printf (_("Relay to %u devices"), count);
+      else
+        label = count == 1 ?
+          g_strdup (_("Cast to 1 device")) :
+          g_strdup_printf (_("Cast to %u devices"), count);
       gtk_button_set_label (self->multi_cast_start, label);
     }
 }
@@ -3847,8 +3874,36 @@ multi_cast_clear_clicked (NdWindow *self)
 }
 
 static void
+relay_to_checked_targets (NdWindow *self, const gchar *stream_id)
+{
+  if (!self->receiver_page)
+    return;
+  if (self->selected_native_sink)
+    {
+      g_autofree gchar *name = NULL;
+      g_object_get (self->selected_native_sink, "display-name", &name, NULL);
+      nd_receiver_page_relay_to_sink (self->receiver_page, stream_id,
+                                      self->selected_native_sink, name);
+    }
+  GHashTableIter iter;
+  gpointer val;
+  g_hash_table_iter_init (&iter, self->selected_routes);
+  while (g_hash_table_iter_next (&iter, NULL, &val))
+    {
+      const NdRoute *r = val;
+      nd_receiver_page_relay_to_route (self->receiver_page, stream_id, r);
+    }
+}
+
+static void
 multi_cast_start_clicked (NdWindow *self)
 {
+  if (receiver_mode (self))
+    {
+      relay_to_checked_targets (self, NULL);
+      return;
+    }
+
   if (self->update_routes || nd_file_player_busy (self->player) ||
       nd_cast_session_get_source (self->cast))
     return;
@@ -3920,6 +3975,24 @@ multi_cast_start_clicked (NdWindow *self)
 }
 
 static gboolean
+is_self_receiver_sink (NdWindow *self, NdSink *sink)
+{
+  if (!self->receiver_page || !nd_receiver_page_is_running (self->receiver_page))
+    return FALSE;
+  const gchar *rname = nd_receiver_page_get_receiver_name (self->receiver_page);
+  if (!rname || !*rname)
+    return FALSE;
+  g_autofree gchar *dname = NULL;
+  g_object_get (sink, "display-name", &dname, NULL);
+  if (!dname)
+    return FALSE;
+  if (g_ascii_strcasecmp (dname, rname) == 0)
+    return TRUE;
+  g_autofree gchar *prefix = g_strdup_printf ("%s #", rname);
+  return g_str_has_prefix (dname, prefix);
+}
+
+static gboolean
 render_routes (gpointer data)
 {
   NdWindow *self = data;
@@ -3936,6 +4009,8 @@ render_routes (gpointer data)
   for (guint i = 0; i < g_list_model_get_n_items (model); i++)
     {
       g_autoptr(NdSink) sink = g_list_model_get_item (model, i);
+      if (is_self_receiver_sink (self, sink))
+        continue;
       if (*network && !nd_route_sink_on_interface (sink, network))
         continue;
       NdSink *target = ND_IS_META_SINK (sink) ? nd_meta_sink_get_sink (ND_META_SINK (sink)) : sink;
@@ -4020,7 +4095,9 @@ render_routes (gpointer data)
       adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
       adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), route->name);
       const gchar *capability = _("Live desktop");
-      if (route->audio_only)
+      if (receiver_mode (self))
+        capability = route->audio_only ? _("Relay target (audio)") : _("Relay target");
+      else if (route->audio_only)
         capability = _("Audio only");
       else if (file_mode (self))
         capability = _("File");
@@ -4030,7 +4107,7 @@ render_routes (gpointer data)
         capability = _("Live desktop may lag by several seconds");
       else if (g_str_equal (route->protocol, "dlna"))
         capability = _("Desktop requires support for live streams");
-      gboolean selectable = nd_route_supports_desktop (route) || file_mode (self);
+      gboolean selectable = nd_route_supports_desktop (route) || file_mode (self) || receiver_mode (self);
       gtk_widget_set_sensitive (row, selectable);
       g_autofree gchar *subtitle = g_strdup_printf ("%s · %s · Go2TV · %s",
         route->airplay1 && !route->audio_only ? _("AirPlay 1 video") : route->protocol,
@@ -4202,25 +4279,45 @@ on_receiver_relay_native_stop (NdReceiverPage *page, const gchar *relay_id, NdWi
 }
 
 static void
-on_receiver_running_changed (NdReceiverPage *page, gboolean running, NdWindow *self)
+on_receiver_auto_relay_requested (NdReceiverPage *page, const gchar *stream_id, NdWindow *self)
 {
-  if (!self->receiver_toggle)
-    return;
-  gtk_button_set_label (GTK_BUTTON (self->receiver_toggle),
-                        running ? _("Receiver ●") : _("Receiver"));
+  relay_to_checked_targets (self, stream_id);
 }
 
 static void
-receiver_toggle_toggled (GtkToggleButton *btn, NdWindow *self)
+on_receiver_running_changed (NdReceiverPage *page, gboolean running, NdWindow *self)
+{
+  if (self->receiver_source)
+    gtk_button_set_label (GTK_BUTTON (self->receiver_source),
+                          running ? _("Receiver ●") : _("Receiver"));
+  queue_routes (self);
+}
+
+static void
+desktop_source_toggled (GtkToggleButton *btn, NdWindow *self);
+
+static void
+receiver_source_toggled (GtkToggleButton *btn, NdWindow *self)
 {
   if (gtk_toggle_button_get_active (btn))
     {
-      gtk_stack_set_visible_child_name (self->step_stack, "receiver");
+      g_signal_handlers_block_by_func (self->desktop_source, desktop_source_toggled, self);
+      gtk_toggle_button_set_active (self->desktop_source, FALSE);
+      g_signal_handlers_unblock_by_func (self->desktop_source, desktop_source_toggled, self);
     }
-  else if (g_strcmp0 (gtk_stack_get_visible_child_name (self->step_stack), "receiver") == 0)
+  source_changed (self);
+}
+
+static void
+desktop_source_toggled (GtkToggleButton *btn, NdWindow *self)
+{
+  if (gtk_toggle_button_get_active (btn) && self->receiver_source)
     {
-      gtk_stack_set_visible_child_name (self->step_stack, "find");
+      g_signal_handlers_block_by_func (self->receiver_source, receiver_source_toggled, self);
+      gtk_toggle_button_set_active (self->receiver_source, FALSE);
+      g_signal_handlers_unblock_by_func (self->receiver_source, receiver_source_toggled, self);
     }
+  source_changed (self);
 }
 
 static void
@@ -4228,50 +4325,8 @@ sync_receiver_targets (NdWindow *self)
 {
   if (!self->receiver_page)
     return;
-
-  const gchar *network = selected_network (self);
-  nd_receiver_page_set_interface (self->receiver_page, network);
+  nd_receiver_page_set_interface (self->receiver_page, selected_network (self));
   nd_receiver_page_set_options (self->receiver_page, self->economy, self->software);
-
-  g_autoptr(GPtrArray) list = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_relay_target_free);
-
-  /* Add all discovered Go2TV routes (Google Cast, DLNA, AirPlay) */
-  if (self->routes)
-    {
-      GPtrArray *routes = nd_route_store_list (self->routes);
-      for (guint i = 0; i < routes->len; i++)
-        {
-          NdRoute *route = g_ptr_array_index (routes, i);
-          if (*network && g_strcmp0 (network, route->interface) != 0)
-            continue;
-          g_autofree gchar *proto = g_ascii_strup (route->protocol ? route->protocol : "cast", -1);
-          g_autofree gchar *label = g_strdup_printf ("%s · %s",
-                                                     route->name ? route->name : route->device,
-                                                     proto);
-          g_ptr_array_add (list, nd_relay_target_new_route (label, route));
-        }
-    }
-
-  /* Add all discovered native sinks (Miracast WFD P2P/MICE, native Cast) */
-  if (self->find_sink_list_model)
-    {
-      GListModel *model = G_LIST_MODEL (self->find_sink_list_model);
-      for (guint i = 0; i < g_list_model_get_n_items (model); i++)
-        {
-          g_autoptr(NdSink) sink = g_list_model_get_item (model, i);
-          if (*network && !nd_route_sink_on_interface (sink, network))
-            continue;
-          g_autofree gchar *name = NULL;
-          g_object_get (sink, "display-name", &name, NULL);
-          const gchar *proto = native_protocol (sink);
-          g_autofree gchar *label = g_strdup_printf ("%s · %s (GND)",
-                                                     name ? name : _("Display"),
-                                                     proto);
-          g_ptr_array_add (list, nd_relay_target_new_sink (label, proto, sink));
-        }
-    }
-
-  nd_receiver_page_set_targets (self->receiver_page, list);
 }
 
 static void
@@ -4662,9 +4717,27 @@ start_native_file (NdWindow *self, NdSink *target, const gchar *cidr)
 static void
 find_sink_list_row_activated_cb (NdWindow *self, GtkListBoxRow *row, GtkListBox *sink_list)
 {
-  if (self->update_routes || nd_file_player_busy (self->player))
+  if (self->update_routes)
     return;
   NdRoute *route = g_object_get_data (G_OBJECT (row), "go-route");
+  if (receiver_mode (self) && self->receiver_page)
+    {
+      if (route)
+        {
+          nd_receiver_page_relay_to_route (self->receiver_page, NULL, route);
+          return;
+        }
+      NdSink *target = nd_sink_row_get_sink (ND_SINK_ROW (row));
+      if (target)
+        {
+          g_autofree gchar *name = NULL;
+          g_object_get (target, "display-name", &name, NULL);
+          nd_receiver_page_relay_to_sink (self->receiver_page, NULL, target, name);
+        }
+      return;
+    }
+  if (nd_file_player_busy (self->player))
+    return;
   if (route)
     {
       show_go_route (self, route);
@@ -4885,7 +4958,7 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, add_target_button);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_outputs_button);
-  gtk_widget_class_bind_template_child (widget_class, NdWindow, receiver_toggle);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, receiver_source);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, receiver_container);
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
@@ -4978,10 +5051,10 @@ gnome_nd_window_init (NdWindow *self)
 #endif
   ));
   gtk_box_append (self->receiver_container, GTK_WIDGET (self->receiver_page));
-  g_signal_connect_object (self->receiver_toggle, "toggled",
-                           G_CALLBACK (receiver_toggle_toggled), self, 0);
-  g_signal_connect_object (self->receiver_page, "refresh-targets",
-                           G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->receiver_source, "toggled",
+                           G_CALLBACK (receiver_source_toggled), self, 0);
+  g_signal_connect_object (self->receiver_page, "auto-relay-requested",
+                           G_CALLBACK (on_receiver_auto_relay_requested), self, 0);
   g_signal_connect_object (self->receiver_page, "relay-native-start",
                            G_CALLBACK (on_receiver_relay_native_start), self, 0);
   g_signal_connect_object (self->receiver_page, "relay-native-stop",
@@ -5062,7 +5135,7 @@ gnome_nd_window_init (NdWindow *self)
       gtk_accessible_update_property (GTK_ACCESSIBLE (self->desktop_source),
                                       GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, help, -1);
       g_signal_connect_object (self->desktop_source, "toggled",
-                               G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
+                               G_CALLBACK (desktop_source_toggled), self, 0);
       g_signal_connect_object (self->system_audio, "toggled",
                                G_CALLBACK (source_changed), self, G_CONNECT_SWAPPED);
       g_signal_connect_object (self->refresh_audio_sources, "clicked",
