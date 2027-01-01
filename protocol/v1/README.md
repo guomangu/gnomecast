@@ -58,7 +58,7 @@ L’exemple suppose un portail simulé et une cible locale. Le processus n’acc
 {"v":1,"event":"transport","session":"demo","generation":1,"seq":2,"port":45678,"phase":"listening"}
 ```
 
-Le moteur émet au plus trois transitions ordonnées pour un même port HTTP de 1 à 65535. `listening` indique l’ouverture locale, `requested` le premier GET autorisé avec réponse 200 ou 206, `sending` une première écriture réussie de données média suivie d’un vidage du tampon HTTP. HEAD et les accès refusés ne font pas avancer le diagnostic. En HLS, la playlist peut déclencher requested mais seul un segment peut déclencher sending. Ces événements partagent la séquence de la session. Pour le bureau, le moteur émet playing après confirmation du lecteur et premier envoi de média. Sans média transmis dans les 15 secondes suivant l’écoute, il signale HTTP_UNREACHABLE, puis ended. Sans confirmation malgré les données, il signale PLAYBACK_FAILED. La saisie du PIN suspend ce délai. Aucun de ces signaux ne prouve que l’écran du récepteur affiche la vidéo.
+Le moteur émet au plus trois transitions ordonnées pour un même port HTTP de 1 à 65535. `listening` indique l’ouverture locale, `requested` le premier GET autorisé avec réponse 200 ou 206, `sending` une première écriture réussie de données média suivie d’un vidage du tampon HTTP. HEAD et les accès refusés ne font pas avancer le diagnostic. En HLS, la playlist peut déclencher requested mais seul un segment peut déclencher sending. Ces événements partagent la séquence de la session. Pour le bureau, le moteur émet playing après confirmation du lecteur et premier envoi de média. Le délai du moteur est de 15 secondes à partir de l’écoute. Le code d’erreur tient compte de la réponse du récepteur et des requêtes du seul pair attendu. La saisie du PIN suspend ce délai. Aucun de ces signaux ne prouve que l’écran du récepteur affiche la vidéo.
 
 Pour AirPlay vidéo classique, `route.airplay1` et `route.airplay1_hls` sont des booléens optionnels, faux par défaut. GTK recopie ces capacités de découverte dans start, après validation de la route courante. Le second exige le premier, incompatible avec audio_only et les autres protocoles. Le partage du bureau exige les deux. AIRPLAY_AUTH_REQUIRED termine la session sans nouvel essai sur une autre famille de récepteur.
 
@@ -102,3 +102,19 @@ Sur un fichier, ajouter `"mixer":true` à la racine de `start` pour demander une
 Chaque commande modifie un seul champ. Le niveau est un nombre entre 0 et 1 inclus, la sourdine un booléen. Une mesure de volume inconnue vaut −1. Vérifier séparément `can_volume` et `can_mute`, sans déduire une capacité du niveau. Si aucune opération n’est disponible, le code est `MIXER_UNAVAILABLE`.
 
 Les réponses négatives comprennent `INVALID_VOLUME`, `INVALID_MUTE`, `UNAVAILABLE`, `BUSY`, `INVALID_STATE` et `STALE_SESSION`. Après acceptation, attendre `mixer_changed` avec la mesure relue, ou `control_failed`. Une nouvelle mesure `mixer` peut ensuite désactiver la commande refusée. L’arrêt interrompt toute attente.
+
+## Échec du direct
+
+Les codes de l’événement `error` précèdent `ended`. L’ouverture locale du port ne prouve pas que le récepteur a accepté la commande. Les événements ne contiennent aucune adresse, URL, réponse brute ni clé.
+
+| Code | Observation |
+|---|---|
+| PLAY_REJECTED | Le récepteur AirPlay 1 a refusé /play. Une authentification demandée explicitement garde son code dédié. |
+| PLAY_FAILED | Échec de la commande de lecture. |
+| PLAY_TIMEOUT | Le lecteur n’a pas répondu ou confirmé la lecture à temps. |
+| HTTP_UNREACHABLE | Aucune demande du pair n’a été observée après acceptation de la commande. |
+| HTTP_HEAD_ONLY | Le lecteur a seulement vérifié les en-têtes. |
+| HTTP_REJECTED | Une demande du pair a été refusée. |
+| HTTP_PLAYLIST_ONLY | Le lecteur a demandé la liste HLS sans recevoir de segment média. |
+| HTTP_NO_DATA | Une demande de média a été acceptée sans envoi confirmé d’octets. |
+| HTTP_INTERRUPTED | Un premier envoi a réussi avant l’interruption du transfert. |

@@ -47,6 +47,8 @@ Pour le Bureau ou les Fichiers, activez le réglage avancé IPv4 avant de sélec
 
 Choisissez le mode automatique dans le dialogue pour laisser NetworkManager attribuer l’adresse. Le réglage manuel ne crée aucune passerelle, aucun DNS et aucune route par défaut. Le système choisit le nom de l’interface. Le profil est temporaire.
 
+**Direct avec une application de réception.** Si le lecteur refuse la commande ou ne répond pas, vérifiez que son mode de réception vidéo est actif. Un test HEAD ou le téléchargement de la seule liste HLS indique que le lecteur a bien contacté le PC. Essayez alors un autre protocole compatible avec le direct. Si une demande de média est acceptée sans envoi, vérifiez l’encodeur. Une absence de requête ne suffit pas pour conclure à un blocage du pare-feu.
+
 **Freebox Révolution.** Allumez le Player et vérifiez les fonctions de réception activées. Cherchez une cible vidéo DLNA ou AirPlay. Une Freebox proposant un partage de fichiers ou une sortie audio seule ne démontre pas la réception vidéo. Si un fichier court fonctionne et que le bureau reste noir, le lecteur peut refuser le direct MPEG-TS ou HLS. Relevez la dernière étape affichée avant de changer de protocole.
 
 **Google Cast.** Sur une ligne regroupée, le clic sur la ligne choisit le moteur GND. Le bouton **Go2TV** choisit HLS, avec un retard possible de plusieurs secondes. Pour changer de moteur, terminez la tentative, puis faites un nouveau choix. Le serveur natif de la préversion 14 requiert une interface IPv4 locale identifiable. Actualisez la liste si votre réseau a changé.

@@ -150,8 +150,8 @@ expired (gpointer data)
       return G_SOURCE_REMOVE;
     }
   drop_client (self);
-  finish (self, self->desktop && self->phase && self->phase < 3 ?
-          error_message (self, self->phase == 1 ? "HTTP_UNREACHABLE" : "HTTP_PENDING") :
+  finish (self, self->desktop && self->phase == 2 ?
+          error_message (self, "HTTP_PENDING") :
           _("The media service did not respond in time."));
   return G_SOURCE_REMOVE;
 }
