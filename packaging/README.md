@@ -1,5 +1,7 @@
 # Préversion Fedora x86_64
 
+Pour preview41, utiliser la [qualification Fedora 44](../docs/progress.md#preview41). Les inventaires de dépendances et de licences utilisent go list -buildvcs=false sur le module préparé hors dépôt. La révision provient de git archive.
+
 Choisir le RPM correspondant à la version affichée par `rpm -E %fedora`. Vérifier la provenance du paquet local et son empreinte SHA-256 avant toute installation. Remplacer le nom d’exemple par le nom du fichier reçu.
 
 ```sh

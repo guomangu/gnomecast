@@ -1,5 +1,7 @@
 # Vérifications locales
 
+build-go2tv.py vérifie la copie du moteur et le raccordement au portail. Sur le module préparé sans métadonnées Git, go list et go build désactivent le marquage VCS. Voir la [qualification](../docs/progress.md#preview41).
+
 Après construction de [l’image Fedora](../build-aux/README.md), exécuter depuis la racine du dépôt dans un conteneur neuf.
 
 ```sh

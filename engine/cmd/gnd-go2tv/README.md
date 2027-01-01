@@ -1,5 +1,7 @@
 # Moteur Go2TV privé
 
+Le récepteur Cast traite les LOAD dans receiver_cast.go. receiver_vlc.go partage le Matroska, receiver_relay.go adapte les sorties. Dans le module préparé, lancer `go test -mod=vendor -race ./cmd/gnd-go2tv -run "TestReceiver(CastVLC|VLC|FFmpeg|Matroska)"` avec FFmpeg et FFprobe. Vérifier les six sorties sans test ignoré.
+
 ## Essai de lecture DLNA
 
 Dans la copie préparée de Go2TV v3.0.0, lancer `go build ./cmd/gnd-go2tv`, puis `./gnd-go2tv --device http://127.0.0.1:9000/description.xml --file /chemin/film.mp4` avec un récepteur simulé sur le port indiqué. Vérifier avec `go list -deps ./cmd/gnd-go2tv` l’absence de Fyne et de refyne.

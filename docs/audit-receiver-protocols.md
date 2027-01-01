@@ -52,3 +52,22 @@ Cet audit documente les causes racines identifiées sur chaque technologie de ca
 - **Aperçu local Fedora 44** (`src/app/nd-local-player.c`) : `sync=FALSE` sur `appsink` pour les flux en direct, affichage clair d'un état audio/mise en tampon (`GtkStack`) pour les flux audio seuls (YouTube Music, MP3, FLAC), et gestion des tags/erreurs GStreamer.
 - **Relais natif GStreamer** (`src/nd-relay-stream.c`) : caps normalisées (`I420` / `S16LE 48 kHz stéréo`) et horodatage `do-timestamp=TRUE` pour compatibilité `WfdMediaFactory` et `CcMediaFactory`.
 - **Diagnostics en direct** (`src/app/nd-receiver-page.c`) : panneau repliable « Activité du récepteur et diagnostics » + affichage complet des ports TCP/UDP actifs (incluant `7250 Miracast MICE`).
+
+## 7. Qualification de preview41
+
+Les résultats de preview40 ci-dessus décrivent le code et les simulations. Les observations sur appareils restent partielles. Une série de messages « Flux reçu » avec un même titre est compatible avec des commandes LOAD répétées. Seules des trames permettraient de confirmer leur identité. Une annulation du lecteur HTTP peut produire « context canceled » même si VLC reste joignable. La ligne « Relais … » indique le début de la tentative.
+
+### Défauts reproduits et corrections
+
+- Huit LOAD VLC pour une même session produisaient des remplacements et coupaient les relais. Le test par trames échoue sur 29e8ba6. La même URL active sous /chromecast/, avec les mêmes paramètres et le même émetteur, conserve désormais le flux. Une nouvelle URL ou un STOP permet une nouvelle lecture.
+- Pour le direct Matroska de VLC, le premier GET démarre une lecture commune. HEAD reste local. Une cible tardive reçoit les données initiales et jusqu’à deux clusters (environ 1 Mio d’initialisation et 8 Mio de données au maximum). Le dernier cluster peut ne contenir aucune image clé, cas reproduit par la mire. La recherche des signatures de cluster reste heuristique. Un GOP très long peut retarder l’image. Un lecteur saturé est déconnecté pour préserver les autres. La source reste ouverte jusqu’à la fin du flux ou son arrêt, même sans lecteur.
+- L’aperçu et le relais natif cadencent le Matroska sur l’horloge GStreamer. Les fabriques connectées avec G_CONNECT_SWAPPED reçoivent le NdRelayStream avant le NdSink. Pour l’audio seul, la sortie native conserve une piste noire synthétique pour la négociation vidéo. Elle requiert videotestsrc et une cible acceptant le son.
+- Le relais HLS attendait deux fois le résultat de FFmpeg lors d’un échec précoce. Le signal de fin peut maintenant être observé plusieurs fois. Le panneau distingue le transcodage, la disponibilité HLS, la confirmation du lecteur et une erreur avec la fin de stderr. La confirmation du protocole ne garantit pas une image à l’écran.
+- Les sorties Go2TV gardent leurs paramètres de pistes. Pour une enceinte AirPlay, le lecteur PCM reçoit le chemin du proxy local. L’entrée AirPlay 2 HAP et RAOP reste à qualifier séparément. Le journal VLC fourni ne montre aucune demande d’appairage Apple.
+
+### Recette sur appareils après validation du paquet
+
+1. Activer le récepteur et « Activité du récepteur et diagnostics ». Noter le protocole, les versions, les heures et le premier symptôme. Pour capter stderr dans une session de test, lancer une seule instance avec `GST_DEBUG=2 gnomecast 2>gnomecast-reception.log`. Masquer URL signées, PIN, identifiants et noms privés avant tout partage.
+2. Depuis VLC, lire un MP4 avec son pendant une minute, puis ajouter une cible sans redémarrer le film. Comparer le nombre de démarrages, la fluidité et le décalage A/V. Désactiver puis réactiver l’aperçu. Arrêter, relancer le même média, puis en changer.
+3. Tester séparément la TV en AirPlay puis en DLNA. Cocher une cible par protocole à la fois pour la même TV. Ajouter un Chromecast et une cible native Miracast si disponibles. Le sélecteur de chaque ligne cochée prévaut sur le réglage général au prochain lancement. Tester A/V, vidéo et audio séparément, puis arrêter un seul relais. La sélection native reste limitée à une cible à la fois.
+4. Répéter avec YouTube et YouTube Music (DIAL puis résolution), BubbleUPnP (URI et lecture), AirPlay vidéo puis audio (relever la première étape refusée), Miracast MICE et QR Web (fichier puis direct). Distinguer découverte, réception locale, requête de la TV, lecture confirmée et restitution visible ou audible. Pour une panne iOS/macOS, relever modèle et requêtes /pair-setup ou /pair-verify sans leur contenu sensible.

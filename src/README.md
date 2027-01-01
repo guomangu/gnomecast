@@ -1,5 +1,7 @@
 # Cœur natif
 
+nd-relay-stream.c cadence le Matroska avant réhorodatage dans appsrc. Tester une arrivée tardive et un arrêt indépendant selon la [recette du récepteur](../docs/audit-receiver-protocols.md#7-qualification-de-preview41).
+
 Les fournisseurs annoncent des NdSink agrégés par nd-meta-provider. Le consommateur doit brancher les fabriques audio et vidéo sur le sink renvoyé par nd_sink_start_stream. Les identifiants internes ne sont pas ceux de D-Bus. nd-public-protocol.h traduit le champ protocol exposé par nd-manager.c.
 
 - [Application](app/README.md) et [démon](daemon/README.md) avec son [processus de flux](stream/README.md).

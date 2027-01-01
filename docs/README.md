@@ -1,5 +1,7 @@
 # Documentation de Gnomecast
 
+- [Récepteur et relais](audit-receiver-protocols.md) couvre les protocoles entrants, la reproduction VLC et les essais sur téléviseurs.
+
 - [Audit Fire TV](audit-fire-tv.md) distingue association Wi-Fi Direct, adressage et filtrage.
 - [Manuel français](manuel.md) explique le partage de fenêtre, les contrôles et les diagnostics.
 - [Architecture](architecture.md) décrit les processus, les sources et le cycle des sessions.

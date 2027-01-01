@@ -1,5 +1,30 @@
 # État de la qualification
 
+## Preview41
+
+Base 29e8ba6, régression Cast intégrée à 5724859, moteur et application à fa42020, préparation hors dépôt à caa81c2. [Diagnostic et recette](audit-receiver-protocols.md#7-qualification-de-preview41). Aucun RPM 41 validé.
+
+- Go 1.27.5, module hors ligne et fixtures de state. TestReceiverCastVLCRetries échoue avant correction puis passe sur net.Pipe. Exécution isolée de chaque test de premier niveau du binaire produit avec `go test -race -mod=vendor -c ./cmd/gnd-go2tv` et GND_MEDIA_FIXTURES pointant sur state/fixtures. 68 réussites, 25 refus de sockets sur 93. Aucun test ignoré. Les tests de lecture partagée et d’échec précoce FFmpeg passent. Les six conversions parallèles d’un MKV synthétique rejoint en cours de lecture donnent les pistes attendues dans FFprobe (HLS et TS, A/V, audio ou vidéo).
+- Catalogue français validé. Contrôle `cc -fsyntax-only -Wall -Werror` des quatre unités C modifiées avec en-têtes locaux GTK 4.22, configuration de l’ancien build RTSP et identifiants de préversion. Compilation Meson complète et exécution GTK non vérifiées.
+- La construction archive HEAD. Le moteur recompilé depuis le sous-ensemble des sources est identique. La suite obligatoire s’arrête sur TestAirPlay1Playback et les tests de capture du portail avec « operation not permitted ». Les tests du pipeline passent. Podman signale aussi un répertoire d’exécution en lecture seule. Aucun test du paquet installé ni essai sur appareil dans cette session.
+
+Reprendre depuis la racine du projet avec un chemin de module neuf, les dépendances locales et une session Fedora 44 permettant les sockets de test et Podman. Ne pas ignorer un échec. Le dernier contrôle utilise uniquement le conteneur de recette.
+
+```sh
+set -eu
+m=/tmp/go-mod-preview41
+python3 scripts/prepare-go2tv.py ../../state/go2tv "$m"
+cp -a ../../state/go-lot8aa/vendor "$m/"
+find "$m/vendor/go2tv.app/screencast" -name 'gnomecast_*.go' -type f -delete
+python3 scripts/bind-portal.py "$m"
+msgfmt --check -o /dev/null po/fr.po
+sdk=$(realpath ../../state/with-go-sdk)
+export GND_MEDIA_FIXTURES=$(realpath ../../state/fixtures)
+(cd "$m" && "$sdk" go test -race -mod=vendor ./cmd/gnd-go2tv go2tv.app/screencast/capture go2tv.app/screencast/internal/pipeline)
+GNOMECAST_BUILD_IMAGE=localhost/gnomecast-pack9:44 "$sdk" packaging/build-preview.sh 44 "$m" dist/preview41-fc44
+packaging/test-installed.sh 44 dist/preview41-fc44/x86_64
+```
+
 ## Bases amont
 
 Le dépôt dérive de GND 2b26c90. Le tag v3.0.0 de Go2TV est vérifié séparément. Voir [sources](upstream.md) et [écarts fonctionnels](parity.md).
