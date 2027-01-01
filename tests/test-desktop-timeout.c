@@ -50,6 +50,7 @@ state (NdFilePlayer *player, const char *name, const char *detail, Probe *p)
     }
   if (g_str_equal (name, "error"))
     {
+      g_test_message ("Simulated receiver error: %s", detail);
       g_assert_cmpint (strstr (detail, "DLNA") != NULL, ==, p->suggest_dlna);
       if (p->legacy)
         g_assert_nonnull (strstr (detail, "requires authentication"));
@@ -95,7 +96,7 @@ run (gconstpointer data)
     if (g_str_has_prefix (route.device, failures[i].code))
       probe.expected = failures[i].prefix;
   route.airplay1 = probe.legacy || g_str_equal (route.device, "PLAY_TIMEOUT-airplay1");
-  route.airplay1_hls = probe.legacy;
+  route.airplay1_hls = route.airplay1;
   int pair[2];
   g_assert_cmpint (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), ==, 0);
   g_assert_cmpint (write (pair[0], "X", 1), ==, 1);

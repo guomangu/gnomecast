@@ -40,7 +40,7 @@ elif mode.startswith(("PLAY_", "HTTP_")):
         route = start["route"]
         assert route["protocol"] == (variant if variant in ("cast", "dlna") else "airplay")
         assert route.get("airplay1", False) is (variant == "airplay1")
-        assert not route.get("airplay1_hls")
+        assert route.get("airplay1_hls", False) is (variant == "airplay1")
     emit(**identity, seq=2, event="error", code=code,
          detail="http://127.0.0.1:45678/private-test-token")
 elif mode == "no-get":
