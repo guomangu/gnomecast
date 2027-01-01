@@ -1,6 +1,6 @@
 # Roadmap — gnomecast
 
-_Dernière mise à jour : 2027-01-01T01:13:31+01:00_
+_Dernière mise à jour : 2027-01-01T13:07:23+01:00_
 
 Cette page contient uniquement les objectifs ouverts. L'historique détaillé se consulte dans Git.
 
@@ -10,3 +10,5 @@ Cette page contient uniquement les objectifs ouverts. L'historique détaillé se
   - rapport de parité, isolation des sessions, arrêt indépendant, aucun serveur facultatif actif par défaut
 - [ ] **Lot 10 — Paquets, campagnes matérielles, documentation et contrôle des licences** (`PENDING` — 2027-01-01T00:44:15+01:00)
   - Préversion 14 installée, trois supplicant-timeout avant IP. Rester sous NetworkManager standard. Qualification matérielle à poursuivre, licences et paquets finaux après intégration.
+- [ ] **Preview41 — Réception VLC et relais multi-cibles** (`IN_PROGRESS` — 2027-01-01T13:07:23+01:00)
+  - LOAD Cast validé en mémoire. Mutualiser la lecture VLC et vérifier les sorties FFmpeg.
