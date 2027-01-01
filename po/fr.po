@@ -960,3 +960,13 @@ msgstr "Remplir recadre la fenêtre au centre en 16:9 en coupant les bords. Adap
 
 msgid "Waiting for AirPlay code…"
 msgstr "En attente du code AirPlay…"
+
+msgid "Active Receivers"
+msgstr "Récepteurs actifs"
+
+msgid "Active cast · 1 receiver"
+msgstr "Diffusion active · 1 récepteur"
+
+#, c-format
+msgid "Active cast · %u receivers"
+msgstr "Diffusion active · %u récepteurs"

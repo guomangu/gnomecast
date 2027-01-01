@@ -415,6 +415,7 @@ route_identity_key (const NdRoute *route)
 }
 
 static void render_multi_targets (NdWindow *self);
+static void stop_primary_only (NdWindow *self);
 static void stop_all_extra_targets (NdWindow *self);
 static gboolean schedule_primary_reconnect (NdWindow *self, gboolean native_mode);
 static void launch_pending_extra_targets (NdWindow *self);
@@ -895,6 +896,11 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
           (self->primary_was_streaming || self->reconnect_attempts > 0) &&
           schedule_primary_reconnect (self, TRUE))
         return;
+      if (self->extra_targets && self->extra_targets->len > 0)
+        {
+          stop_primary_only (self);
+          return;
+        }
       if (p2p && !self->p2p_playing)
         record_p2p_result (self, self->p2p_expires && g_get_monotonic_time () >= self->p2p_expires ?
                            p2p_timeout_reason (self) :
@@ -2096,6 +2102,16 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
       schedule_primary_reconnect (self, FALSE))
     return;
   g_clear_pointer (&self->file_route, nd_route_free);
+  if (self->extra_targets && self->extra_targets->len > 0)
+    {
+      g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+      self->reconnect_attempts = 0;
+      self->primary_was_streaming = FALSE;
+      g_clear_pointer (&self->desktop_route, nd_route_free);
+      render_multi_targets (self);
+      gtk_stack_set_visible_child_name (self->step_stack, "stream");
+      return;
+    }
   stop_all_extra_targets (self);
   g_autofree gchar *failure = NULL;
   if (self->desktop_route)
@@ -2367,11 +2383,76 @@ multi_target_state_cb (NdFilePlayer *player, const gchar *state, const gchar *de
   render_multi_targets (self);
 }
 
+static gboolean
+primary_is_active (NdWindow *self)
+{
+  return self->desktop_route != NULL || self->file_route != NULL || self->stream_sink != NULL;
+}
+
+static void
+stop_primary_only (NdWindow *self)
+{
+  g_clear_handle_id (&self->reconnect_timer, g_source_remove);
+  self->reconnect_attempts = 0;
+  self->primary_was_streaming = FALSE;
+  g_clear_object (&self->native_reconnect_target);
+
+  if (self->desktop_route || self->file_route)
+    {
+      gboolean prev_stopping = self->user_stopping;
+      self->user_stopping = TRUE;
+      g_clear_pointer (&self->desktop_route, nd_route_free);
+      g_clear_pointer (&self->file_route, nd_route_free);
+      if (nd_file_player_busy (self->player))
+        nd_file_player_stop (self->player);
+      self->user_stopping = prev_stopping;
+    }
+  if (self->stream_sink || self->file_stream)
+    {
+      g_clear_handle_id (&self->file_drain, g_source_remove);
+      if (self->stream_sink)
+        {
+          g_clear_signal_handler (&self->phase_handler, self->stream_sink);
+          g_clear_signal_handler (&self->state_handler, self->stream_sink);
+        }
+      if (self->file_stream)
+        {
+          clear_native_position (self);
+          g_signal_handlers_disconnect_by_data (self->file_stream, self);
+          nd_file_stream_stop (self->file_stream);
+        }
+      g_ptr_array_set_size (self->sink_property_bindings, 0);
+      nd_cast_session_stop (self->cast);
+      g_clear_object (&self->file_stream);
+      g_clear_object (&self->stream_sink);
+      g_clear_object (&self->capture);
+      g_list_store_remove_all (self->stream_sink_list_model);
+    }
+
+  if (!self->extra_targets || self->extra_targets->len == 0)
+    {
+      stop_cast (self);
+      return;
+    }
+  render_multi_targets (self);
+}
+
+static void
+primary_stop_clicked (GtkButton *button, NdWindow *self)
+{
+  stop_primary_only (self);
+}
+
 static void
 multi_target_stop_clicked (GtkButton *button, MultiTarget *target)
 {
   NdWindow *self = target->window;
   g_ptr_array_remove (self->extra_targets, target);
+  if (self->extra_targets->len == 0 && !primary_is_active (self))
+    {
+      stop_cast (self);
+      return;
+    }
   render_multi_targets (self);
 }
 
@@ -2392,8 +2473,46 @@ render_multi_targets (NdWindow *self)
     gtk_list_box_remove (self->multi_targets_list, GTK_WIDGET (old));
 
   gboolean has_extra = self->extra_targets && self->extra_targets->len > 0;
+  gboolean has_primary = primary_is_active (self);
   if (has_extra)
     {
+      /* Show the initial receiver as an equal peer row with its own independent
+       * stop button so any receiver can be disconnected without stopping others. */
+      if (has_primary)
+        {
+          const NdRoute *pr = self->desktop_route ? self->desktop_route : self->file_route;
+          g_autofree gchar *title = NULL;
+          g_autofree gchar *subtitle = NULL;
+          if (pr)
+            {
+              title = g_strdup (pr->name);
+              const gchar *st = self->reconnect_timer ? _("Reconnecting…") :
+                                self->primary_was_streaming || self->file_route ? _("Streaming") :
+                                _("Connecting…");
+              subtitle = g_strdup_printf ("%s · %s · %s", pr->protocol, pr->interface, st);
+            }
+          else if (self->stream_sink)
+            {
+              g_object_get (self->stream_sink, "display-name", &title, NULL);
+              const gchar *st = self->reconnect_timer ? _("Reconnecting…") : _("Streaming");
+              subtitle = g_strdup_printf ("%s · GND · %s", native_protocol (self->stream_sink), st);
+            }
+          if (title)
+            {
+              GtkWidget *row = adw_action_row_new ();
+              adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+              adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
+              if (subtitle)
+                adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
+              GtkWidget *stop_btn = gtk_button_new_from_icon_name ("media-playback-stop-symbolic");
+              gtk_widget_set_valign (stop_btn, GTK_ALIGN_CENTER);
+              gtk_widget_set_tooltip_text (stop_btn, _("Stop this receiver"));
+              gtk_widget_add_css_class (stop_btn, "flat");
+              g_signal_connect_object (stop_btn, "clicked", G_CALLBACK (primary_stop_clicked), self, 0);
+              adw_action_row_add_suffix (ADW_ACTION_ROW (row), stop_btn);
+              gtk_list_box_append (self->multi_targets_list, row);
+            }
+        }
       for (guint i = 0; i < self->extra_targets->len; i++)
         {
           MultiTarget *target = g_ptr_array_index (self->extra_targets, i);
@@ -2445,9 +2564,18 @@ render_multi_targets (NdWindow *self)
     }
 
   gtk_widget_set_visible (self->multi_targets_box, has_extra);
-  gtk_button_set_label (self->stream_cancel, has_extra ? _("Stop All") : _("Cancel"));
+  guint total_active = (has_primary ? 1 : 0) + (self->extra_targets ? self->extra_targets->len : 0);
+  if (has_extra && !has_primary)
+    {
+      g_autofree gchar *summary = total_active == 1 ?
+        g_strdup (_("Active cast · 1 receiver")) :
+        g_strdup_printf (_("Active cast · %u receivers"), total_active);
+      gtk_label_set_text (self->stream_state_label, summary);
+    }
+  gtk_button_set_label (self->stream_cancel, total_active > 1 ? _("Stop All") : _("Cancel"));
   gboolean can_add = !self->test_pattern && !self->test_file &&
-                     (self->session != NULL || self->file_route != NULL || self->file_stream != NULL);
+                     (self->session != NULL || self->file_route != NULL ||
+                      self->file_stream != NULL || (self->media != NULL && has_extra));
   gtk_widget_set_visible (GTK_WIDGET (self->add_target_button), can_add);
 }
 
@@ -2512,7 +2640,9 @@ add_target_dialog_closed (AdwDialog *dialog, NdWindow *self)
 static void
 show_add_target_dialog (NdWindow *self)
 {
-  if (self->add_target_dialog || (!self->session && !self->file_route && !self->file_stream))
+  if (self->add_target_dialog ||
+      (!self->session && !self->file_route && !self->file_stream &&
+       !(self->media && self->extra_targets && self->extra_targets->len > 0)))
     return;
   AdwDialog *dialog = adw_dialog_new ();
   adw_dialog_set_title (dialog, _("Add receiver"));
