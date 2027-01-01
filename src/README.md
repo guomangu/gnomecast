@@ -1,5 +1,7 @@
 # Cœur natif
 
+nd-cast-receiver.c lit les événements privés du moteur. nd-avahi-publisher.c réutilise son identifiant et sa clé publique AirPlay. Vérifier la concordance avec /info puis les commandes ciblées dans [GTK](app/README.md).
+
 nd-relay-stream.c cadence le Matroska avant réhorodatage dans appsrc. Tester une arrivée tardive et un arrêt indépendant selon la [recette du récepteur](../docs/audit-receiver-protocols.md#7-qualification-de-preview41).
 
 Les fournisseurs annoncent des NdSink agrégés par nd-meta-provider. Le consommateur doit brancher les fabriques audio et vidéo sur le sink renvoyé par nd_sink_start_stream. Les identifiants internes ne sont pas ceux de D-Bus. nd-public-protocol.h traduit le champ protocol exposé par nd-manager.c.

@@ -1,5 +1,7 @@
 # Vérifications locales
 
+Depuis la racine, exécuter `../../state/with-go-sdk python3 scripts/check-hap.py /tmp/go-mod-preview42` sur le module préparé. L’overlay de tests reste temporaire et indépendant de la construction.
+
 build-go2tv.py vérifie la copie du moteur et le raccordement au portail. Sur le module préparé sans métadonnées Git, go list et go build désactivent le marquage VCS. Voir la [qualification](../docs/progress.md#preview41).
 
 Après construction de [l’image Fedora](../build-aux/README.md), exécuter depuis la racine du dépôt dans un conteneur neuf.

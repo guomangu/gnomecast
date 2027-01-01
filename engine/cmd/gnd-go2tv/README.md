@@ -1,5 +1,7 @@
 # Moteur Go2TV privé
 
+receiver_session.go associe une session au transport HTTP/RTSP. receiver_hap*.go gère les clés, receiver_aircontrol.go les commandes et événements, receiver_raop.go les paquets audio. Exécuter scripts/check-hap.py puis la suite complète, dont TestAirPlayReceiverLoopback. Aucun secret dans les logs.
+
 Le récepteur Cast traite les LOAD dans receiver_cast.go. receiver_vlc.go partage le Matroska, receiver_relay.go adapte les sorties. Dans le module préparé, lancer `go test -mod=vendor -race ./cmd/gnd-go2tv -run "TestReceiver(CastVLC|VLC|FFmpeg|Matroska)"` avec FFmpeg et FFprobe. Vérifier les six sorties sans test ignoré.
 
 ## Essai de lecture DLNA

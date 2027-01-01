@@ -1,6 +1,12 @@
 # Diffuser avec Gnomecast
 
-Ce guide décrit la préversion 15 sur GNOME. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
+Les parcours de diffusion historiques concernent la préversion 15. La réception AirPlay ci-dessous concerne le code de preview42, encore en validation. Pour installer ou retirer le RPM, voir [le guide Fedora](../packaging/README.md). Fermez la fenêtre de l’ancienne version avant la mise à jour puis relancez **Gnomecast**. Évitez Google Cast natif dans les préversions 5 et 7 en raison des [limites du serveur multimédia](progress.md).
+
+## Recevoir AirPlay sur le PC
+
+Activez le récepteur AirPlay sur un réseau de confiance. Si un code est demandé, utilisez celui affiché pendant deux minutes dans la zone de connexion de Gnomecast. Certains émetteurs utilisent le mode temporaire sans code à saisir. L’arrêt du récepteur efface les appairages en mémoire.
+
+Pour un premier essai, envoyez une URL vidéo accessible ou du son stéréo. Vérifiez l’aperçu, puis cochez les appareils de sortie. Chaque ligne permet de choisir les pistes pour le prochain relais. Le mode automatique reprend le choix général. Le panneau de diagnostic distingue les demandes de lecture et les erreurs. Les contenus protégés et certains modes de diffusion Apple restent incompatibles. Voir les [limites de la réception](audit-receiver-protocols.md).
 
 ## Partager une application, un écran ou le bureau
 

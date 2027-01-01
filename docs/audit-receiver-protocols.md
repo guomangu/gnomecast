@@ -1,4 +1,30 @@
-# Audit profond — Récepteur universel & Relais Gnomecast (`preview40`)
+# Audit profond — Récepteur universel & Relais Gnomecast (`preview40–42`)
+
+## Preview42 — profil AirPlay pris en charge
+
+Les sections 1 à 6 décrivent la base preview40 et la section 7 les corrections de preview41. La présente section remplace leurs indications sur HAP, RAOP et les capacités publiées. Les essais sur des émetteurs physiques restent ouverts. Les versions Android, iOS, macOS et les téléviseurs ne peuvent pas être déclarés compatibles sur la seule base des simulations.
+
+| Parcours | Mise en œuvre | Preuve ou limite |
+|---|---|---|
+| HAP temporaire | SRP-6a 3072 bits, SHA-512, M1 à M4 avec le code de protocole 3939 | Échange Go2TV en mémoire puis requête RTSP chiffrée. Ce mode ne contrôle pas l’identité d’une personne. |
+| Appairage par code | M1 à M6, code aléatoire à quatre chiffres, vérification X25519 et signatures Ed25519 sur une autre connexion | Test Go2TV avec identité en mémoire. L’arrêt du récepteur oublie ses clés et ses associations. |
+| Contrôle et événements | Clés séparées dérivées par HKDF-SHA512, enregistrements ChaCha20-Poly1305, bascule après la dernière réponse en clair | Tests de fragmentation, authentification et transition RTSP. Port TCP d’événements et horloge NTP à vérifier sur le LAN. |
+| Vidéo AirPlay 2 | Flux de contrôle 130, /command avec plist imbriqué, URL HTTP/HTTPS, remplacement de l’élément actif, pause, reprise, retrait, position et événements | Test des commandes en mémoire. L’état décrit l’acceptation de la commande, sans preuve de décodage à distance. Une URL doit être accessible au récepteur. |
+| RAOP historique | ANNOUNCE SDP, SETUP UDP, RECORD, PAUSE, FLUSH, TEARDOWN, paramètres de volume. L16 stéréo 44,1 ou 48 kHz et Apple Lossless stéréo 16 bits 44,1 kHz | Entrée non chiffrée. Pas de déchiffrement propriétaire RSA/AES. |
+| AirPlay 2 audio | Flux temps réel 96, ALAC stéréo 44,1 kHz, clé de session fournie dans SETUP chiffré, contrôle des paquets RTP et retransmission bornée | Comparaison des échantillons via FFmpeg pour PCM, trames ALAC littérales chiffrées et ALAC compressé. Pas de flux tamponné 103, de synchronisation multiroom PTP ou de garantie de latence. |
+| Protection des contenus | Aucun contournement de FairPlay, des DRM ou des certificats matériels | Les commandes HAP seules ne rendent pas la recopie d’écran protégée compatible. |
+
+Le moteur publie la même identité AirPlay dans /info, Avahi et son annonce Go. Les bits additionnels 38, 48 et 49 correspondent aux chemins de contrôle implémentés. Les annonces RAOP se limitent à PCM et ALAC. Les ports de données, contrôle, horloge et événements sont négociés dynamiquement sur l’IPv4 de la connexion. La réception filtre les paquets selon le pair. La fenêtre de réordonnancement couvre jusqu’à 16 paquets manquants et 60 ms. La synchronisation se limite à une sonde NTP et à l’horodatage RTP du flux local.
+
+### Fiabilité et recette
+
+Les commandes GTK sont filtrées par identifiant de flux puis par URI de l’aperçu. Le volume concerne la lecture locale. Une pause du lecteur local ne garantit pas que chaque téléviseur interrompe son propre tampon. L’arrêt DLNA ou AirPlay sans session active ne doit jamais supprimer un autre flux. Le compagnon Web arrête le dernier flux Web de la même adresse source. Plusieurs onglets partageant cette adresse ne sont pas distingués. Les doublons BrowserChannel sont filtrés et une relance DIAL après DELETE ouvre une nouvelle session sans exposer le jeton Lounge dans le XML. Miracast ignore les paquets UDP étrangers et les charges TS tronquées.
+
+1. Exécuter la [validation Fedora](progress.md#preview42). Garder le test TestAirPlayReceiverLoopback obligatoire. Il utilise le client Go2TV, un flux vidéo de contrôle et un flux audio simultanés.
+2. Sur le LAN de test, vérifier la cohérence de l’identité annoncée et des ports. Tester URL vidéo puis audio depuis iOS et macOS, d’abord séparément, ensuite avec un second émetteur. Noter le type de SETUP et le premier refus éventuel. Ne jamais enregistrer les clés, codes, jetons ou corps de SETUP.
+3. Refaire les essais VLC, DLNA, YouTube, Music, QR Web et MICE de la section 7. Confirmer l’image et le son sur les sorties physiques, l’arrêt indépendant et les reprises après perte de connexion. Aucun changement de configuration réseau de la machine n’est requis par le code.
+
+Références techniques consultées le 1er janvier 2027 : client Go2TV v3.0.0 épinglé dans upstream.lock (airplay/pairing.go, session.go, audio.go, audiopacket.go), [RFC 3550, RTP, juillet 2003](https://www.rfc-editor.org/rfc/rfc3550.html), [Shairport Sync](https://github.com/mikebrady/shairport-sync) et [RPiPlay](https://github.com/FD-/RPiPlay) comme points de comparaison. Les deux derniers projets ne sont pas intégrés.
 
 Cet audit documente les causes racines identifiées sur chaque technologie de cast lors de l'analyse complète du moteur Go (`engine/cmd/gnd-go2tv/`), de la découverte réseau (Avahi / SSDP), du lecteur local Fedora 44 (`NdLocalPlayer`), du relais natif (`NdRelayStream`) et du relais Go2TV (`receiver_relay.go`), ainsi que les correctifs profonds appliqués.
 

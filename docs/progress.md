@@ -1,5 +1,21 @@
 # État de la qualification
 
+## Preview42
+
+Base 407e515, HAP 1b34765, intégration 36f473c sur main. Qualification bloquée. Aucun RPM 42 produit. Voir le [profil et ses limites](audit-receiver-protocols.md).
+
+- Go 1.27.5, module préparé hors ligne. go vet et scripts/check-hap.py réussis. Le test d’interopérabilité utilise le client Go2TV du module avec un overlay de test, deux modes d’appairage et une lecture chiffrée de /info sur net.Pipe. Les trois répétitions passent.
+- Binaire du moteur compilé avec go test -race -c. Tests de premier niveau exécutés un par un avec les fixtures de state. 80 sur 106 réussissent, 26 rencontrent un refus de socket ou Netlink. Aucun test ignoré. TestAirPlayReceiverLoopback est bloqué avant l’ouverture du récepteur. Les tests sans réseau vérifient aussi les pistes des six sorties FFmpeg, le réordonnancement RTP, le rejet de paquets modifiés, le décodage ALAC et la séparation des commandes.
+- msgfmt --check réussi. Contrôle cc -Wall -Werror -fsyntax-only sur les six unités C du récepteur et du relais avec en-têtes GTK 4.22 disponibles localement et configuration de test de preview41. Aucune validation graphique ou matérielle.
+- La construction avec localhost/gnomecast-pack9:44 atteint la comparaison réussie du moteur reconstruit puis s’arrête pendant go test -race. TestAirPlay1Playback ne peut ouvrir de socket locale. Les tests du portail dans screencast/capture rencontrent le même refus système. screencast/internal/pipeline passe. Le répertoire d’exécution Podman est également en lecture seule. Les étapes rpmbuild et test-installed.sh n’ont pas été exécutées.
+
+Pour reprendre, utiliser la séquence de la section preview41 en remplaçant preview41 par preview42 dans les chemins. Choisir un module neuf, ne pas écraser une préparation existante. Après la définition de sdk et avant les tests complets, exécuter aussi les deux commandes suivantes.
+
+```sh
+"$sdk" python3 scripts/check-hap.py "$m"
+(cd "$m" && "$sdk" go vet -mod=vendor -buildvcs=false ./cmd/gnd-go2tv)
+```
+
 ## Preview41
 
 Le contrôle go vet passe après ajout de la libération du contexte dans la tâche de lecture IPC, en complément de l’arrêt par le contrôleur.

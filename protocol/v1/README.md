@@ -121,9 +121,12 @@ Les codes de l’événement `error` précèdent `ended`. L’ouverture locale d
 
 ## Récepteur et relais universel (`--ipc-receiver`)
 
-Le processus dédié `--ipc-receiver` transforme Gnomecast en récepteur multi-protocoles capable de relayer tout flux entrant vers n’importe quelle cible de diffusion. La réponse à `hello` annonce les capacités `["receiver","relay"]`.
+Le processus dédié `--ipc-receiver` transforme Gnomecast en récepteur multi-protocoles avec relais selon les capacités de chaque cible. La réponse à `hello` annonce les capacités `["receiver","relay"]`.
 
 - `start_receiver` démarre les services d’écoute (AirPlay HTTP/mirroring, DLNA/UPnP MediaRenderer + SSDP, Google Cast V2 TLS, Miracast WFD/RTSP et compagnon Web/QR) sur l’interface et les ports demandés, puis émet `receiver_ready` avec `ip`, `port`, `cast_port`, `miracast_port`, `web_url` et `protocols`.
+- `receiver_ready` fournit aussi `air_device`, `air_pi` et `air_key` (clé publique Ed25519 hexadécimale, vide si AirPlay est désactivé). Avahi réutilise ces valeurs.
+- `airplay_pin` contient `pin`, chaîne de quatre chiffres à afficher localement pendant deux minutes. Ne pas la journaliser ni la stocker.
+- `incoming_control` porte `stream_id`, `action` et éventuellement `value` (secondes, volume de 0 à 100 ou booléen). GTK vérifie l’identité du lecteur avant toute action.
 - `incoming_stream` signale l’arrivée d’un flux (`protocol`, `kind`, `title`, `sender`, `media_url`, `content_type`, `live`) exposé localement sur `/relay/stream/<id>` pour le relais Go2TV ou natif C (`NdRelayStream`).
 - `relay_start` et `relay_stop` pilotent la redirection vers une route Go2TV (DLNA, Google Cast, AirPlay) et émettent `relay_state` (`idle`, `connecting`, `relaying`, `error`).
 - `stop_receiver` ou EOF ferme proprement tous les sockets, annonces mDNS/SSDP et relais actifs.

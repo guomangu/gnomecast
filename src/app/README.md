@@ -1,5 +1,7 @@
 # Application GTK
 
+Vérifier que le PIN AirPlay apparaît dans la zone de connexion, disparaît après deux minutes ou à l’arrêt et reste absent des diagnostics. Tester pause et volume sur un flux pendant qu’un autre est affiché.
+
 Récepteur actif, cocher une cible dans nd-window.c et choisir ses pistes. Automatique reprend le choix de nd-receiver-page.c au lancement. Vérifier deux sorties différentes, une reconstruction de la liste et un arrêt indépendant. En audio seul sur une cible native, vérifier que la vidéo source reste invisible.
 
 nd-window.c associe le modèle nd-sink-list-model à la fenêtre et pilote le portail et PulseAudio. nd-codec-install traite les composants absents. Vérifier sur une session graphique le choix de cible, le refus du portail et l’arrêt avant une deuxième connexion. La compilation seule ne couvre pas ces interactions.

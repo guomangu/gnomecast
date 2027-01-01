@@ -1,5 +1,7 @@
 # Gnomecast
 
+La [réception AirPlay 2 et RAOP](docs/audit-receiver-protocols.md) de preview42 est expérimentale. Voir les [résultats Fedora](docs/progress.md#preview42) avant tout essai.
+
 Pour la réception VLC et la redirection vers plusieurs appareils, voir la [recette de preview41](docs/audit-receiver-protocols.md#7-qualification-de-preview41).
 
 Dérivé expérimental de GNOME Network Displays. Voir le [cahier des charges](CAHIER_DES_CHARGES.md), la [documentation](docs/README.md), la [construction Fedora](build-aux/README.md) et les [tests](scripts/README.md). Le [cœur natif](src/README.md) communique avec le [moteur Go](engine/README.md) selon le [contrat privé](protocol/README.md).

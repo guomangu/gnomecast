@@ -1,5 +1,7 @@
 # Documentation de Gnomecast
 
+La section preview42 de l’audit précise les capacités HAP, les formats audio, les tests hors réseau et la recette physique.
+
 - [Récepteur et relais](audit-receiver-protocols.md) couvre les protocoles entrants, la reproduction VLC et les essais sur téléviseurs.
 
 - [Audit Fire TV](audit-fire-tv.md) distingue association Wi-Fi Direct, adressage et filtrage.
