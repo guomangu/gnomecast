@@ -118,3 +118,12 @@ Les codes de l’événement `error` précèdent `ended`. L’ouverture locale d
 | HTTP_PLAYLIST_ONLY | Le lecteur a demandé la liste HLS sans recevoir de segment média. |
 | HTTP_NO_DATA | Une demande de média a été acceptée sans envoi confirmé d’octets. |
 | HTTP_INTERRUPTED | Un premier envoi a réussi avant l’interruption du transfert. |
+
+## Récepteur et relais universel (`--ipc-receiver`)
+
+Le processus dédié `--ipc-receiver` transforme Gnomecast en récepteur multi-protocoles capable de relayer tout flux entrant vers n’importe quelle cible de diffusion. La réponse à `hello` annonce les capacités `["receiver","relay"]`.
+
+- `start_receiver` démarre les services d’écoute (AirPlay HTTP/mirroring, DLNA/UPnP MediaRenderer + SSDP, Google Cast V2 TLS, Miracast WFD/RTSP et compagnon Web/QR) sur l’interface et les ports demandés, puis émet `receiver_ready` avec `ip`, `port`, `cast_port`, `miracast_port`, `web_url` et `protocols`.
+- `incoming_stream` signale l’arrivée d’un flux (`protocol`, `kind`, `title`, `sender`, `media_url`, `content_type`, `live`) exposé localement sur `/relay/stream/<id>` pour le relais Go2TV ou natif C (`NdRelayStream`).
+- `relay_start` et `relay_stop` pilotent la redirection vers une route Go2TV (DLNA, Google Cast, AirPlay) et émettent `relay_state` (`idle`, `connecting`, `relaying`, `error`).
+- `stop_receiver` ou EOF ferme proprement tous les sockets, annonces mDNS/SSDP et relais actifs.

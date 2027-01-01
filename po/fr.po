@@ -1156,3 +1156,135 @@ msgstr "Remplir recadre la fenêtre en 16:9 centré en coupant les bords. Adapte
 
 msgid "Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nImportant: GNOME/Wayland throttles hidden windows on other workspaces to ~1 frame every 5 seconds. For smooth 60 Hz video while doing something else on your PC, switch to a Virtual display (drag your video window onto it)."
 msgstr "Remplir recadre la fenêtre en 16:9 centré en coupant les bords. Adapter affiche toute la fenêtre avec d’éventuelles bandes noires.\n\nImportant : GNOME/Wayland limite les fenêtres cachées sur un autre bureau à ~1 image toutes les 5 secondes. Pour une vidéo fluide à 60 Hz pendant que vous faites autre chose sur le PC, passez sur un écran virtuel (glissez-y votre fenêtre vidéo)."
+
+msgid "Receiver ●"
+msgstr "Récepteur ●"
+
+msgid "Universal Cast Receiver & Relay (AirPlay, Google Cast, DLNA, Miracast)"
+msgstr "Récepteur et relais de diffusion universel (AirPlay, Google Cast, DLNA, Miracast)"
+
+msgid "Universal Cast Receiver & Relay"
+msgstr "Récepteur et relais universel"
+
+msgid "Receive AirPlay, Cast, DLNA or Miracast and redirect to any target"
+msgstr "Recevoir AirPlay, Cast, DLNA ou Miracast et rediriger vers n’importe quelle cible"
+
+msgid "Start Receiver"
+msgstr "Démarrer le récepteur"
+
+msgid "Stop Receiver"
+msgstr "Arrêter le récepteur"
+
+msgid "Starting…"
+msgstr "Démarrage…"
+
+msgid "Listening"
+msgstr "En écoute"
+
+msgid "Receiving"
+msgstr "Réception active"
+
+msgid "Relaying"
+msgstr "Relais actif"
+
+msgid "Stopped"
+msgstr "Arrêté"
+
+msgid "Copy receiver URL"
+msgstr "Copier l’adresse du récepteur"
+
+msgid "Scan the QR code or open %s from any phone or computer."
+msgstr "Scannez le QR code ou ouvrez %s depuis un téléphone ou un ordinateur."
+
+msgid "Waiting for an incoming cast…"
+msgstr "En attente d’une diffusion entrante…"
+
+msgid "AirPlay, Google Cast, DLNA, Miracast or Web QR"
+msgstr "AirPlay, Google Cast, DLNA, Miracast ou Web QR"
+
+msgid "Relay idle"
+msgstr "Relais inactif"
+
+msgid "Relay to target"
+msgstr "Relayer vers la cible"
+
+msgid "Stop relay"
+msgstr "Arrêter le relais"
+
+msgid "Redirect incoming cast to"
+msgstr "Rediriger la diffusion vers"
+
+msgid "Refresh target devices"
+msgstr "Actualiser les appareils cibles"
+
+msgid "Auto-relay when a device connects"
+msgstr "Relayer automatiquement dès qu’un appareil se connecte"
+
+msgid "No target device found — click Refresh"
+msgstr "Aucune cible détectée — cliquez sur Actualiser"
+
+msgid "Receiver Settings"
+msgstr "Paramètres du récepteur"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Port"
+msgstr "Port"
+
+msgid "Main receiver port (0 = automatic)"
+msgstr "Port principal de réception (0 = automatique)"
+
+msgid "Incoming %s: %s"
+msgstr "Flux entrant %s : %s"
+
+msgid "Live stream"
+msgstr "Flux en direct"
+
+msgid "From %s · %s"
+msgstr "Depuis %s · %s"
+
+msgid "local network"
+msgstr "réseau local"
+
+msgid "Media"
+msgstr "Média"
+
+msgid "Select a target above and click Relay, or enable Auto-relay."
+msgstr "Sélectionnez une cible ci-dessus et cliquez sur Relayer, ou activez le relais automatique."
+
+msgid "Relaying to %s…"
+msgstr "Relais vers %s…"
+
+msgid "Relaying to %s (native)…"
+msgstr "Relais vers %s (natif)…"
+
+msgid "Relaying active → %s (%s)"
+msgstr "Relais actif → %s (%s)"
+
+msgid "Connecting to %s…"
+msgstr "Connexion à %s…"
+
+msgid "Relay error: %s"
+msgstr "Erreur de relais : %s"
+
+msgid "connection failed"
+msgstr "échec de connexion"
+
+msgid "Receiver error (%s): %s"
+msgstr "Erreur du récepteur (%s) : %s"
+
+msgid "Native relay active"
+msgstr "Relais natif actif"
+
+msgid "Native relay failed"
+msgstr "Échec du relais natif"
+
+msgid "Unable to start native relay session"
+msgstr "Impossible de démarrer la session de relais natif"
+
+msgid "Unable to connect to native target"
+msgstr "Impossible de se connecter à la cible native"
+
+msgid "Native target connection failed"
+msgstr "La connexion à la cible native a échoué"

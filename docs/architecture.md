@@ -37,3 +37,11 @@ La voie fichier ne demande pas le partage du bureau. GTK analyse le média Mirac
 Le client GLib lit les réponses et draine stderr sans bloquer GTK. Les événements du lecteur sont filtrés par session, génération et séquence. Un accusé de commande confirme la prise en charge. La connexion de contrôle, la demande d’un segment et l’envoi de données sont des étapes distinctes. Seule la recette physique prouve la restitution de l’image et du son. L’arrêt ferme l’entrée de l’auxiliaire avec un délai de grâce de trois secondes avant terminaison forcée. Le nettoyage des descendants doit être validé pour chaque mode d’encodage.
 
 Les serveurs de média exposent un flux pendant la lecture. Les protocoles ne garantissent pas tous le chiffrement. Consulter les [limites des préversions](progress.md), notamment pour Google Cast natif. La [matrice de recette](validation.csv) distingue les essais locaux des huit parcours sur appareils.
+
+## Récepteur et relais universel
+
+Le mode **Récepteur / Relais** ajoute un processus auxiliaire dédié (`gnd-go2tv --ipc-receiver`, piloté par `NdCastReceiver` et affiché dans `NdReceiverPage`). Il annonce Gnomecast sur le réseau local en AirPlay (`_airplay._tcp`, `_raop._tcp`), Google Cast V2 (`_googlecast._tcp`, TLS), DLNA/UPnP MediaRenderer (SSDP + SOAP), Miracast WFD/MICE (`_display._tcp`, RTSP/UDP) et expose un portail Web compagnon accessible via IP:port et QR code natif (`NdQrWidget`).
+
+Tout flux entrant est normalisé sur un point de relais HTTP local (`/relay/stream/<id>`) puis redirigé vers la cible choisie :
+- **Chromecast / Android TV, DLNA, AirPlay** : relais direct ou remux/transcodage FFmpeg temps réel (HLS ou MPEG-TS) dans le moteur Go.
+- **Miracast (WFD P2P / MICE) et Cast natif** : pont GStreamer `NdRelayStream` branché sur `NdCastSession`.

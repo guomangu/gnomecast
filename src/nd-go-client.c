@@ -18,6 +18,7 @@ struct _NdGoClient
   gchar *path;
   gint desktop_fd;
   gboolean desktop;
+  gboolean receiver;
   GSubprocess *child;
   GCancellable *io;
   GCancellable *writes;
@@ -158,7 +159,7 @@ string_member (JsonObject *obj, const gchar *name)
 }
 
 static gboolean
-supports_desktop (JsonObject *obj)
+supports_feature (JsonObject *obj, const char *name)
 {
   JsonNode *features = json_object_get_member (obj, "features");
   if (!features || !JSON_NODE_HOLDS_ARRAY (features))
@@ -168,7 +169,7 @@ supports_desktop (JsonObject *obj)
     {
       JsonNode *feature = json_array_get_element (array, i);
       if (json_node_get_value_type (feature) == G_TYPE_STRING &&
-          g_strcmp0 (json_node_get_string (feature), "desktop") == 0)
+          g_strcmp0 (json_node_get_string (feature), name) == 0)
         return TRUE;
     }
   return FALSE;
@@ -196,7 +197,8 @@ handle_frame (NdGoClient *self)
   if (!self->ready)
     {
       if (g_strcmp0 (reply, "1") != 0 || !json_node_get_boolean (ok) ||
-          (self->desktop && !supports_desktop (obj)))
+          (self->desktop && !supports_feature (obj, "desktop")) ||
+          (self->receiver && !supports_feature (obj, "receiver")))
         {
           shutdown_client (self, "hello-rejected");
           return;
@@ -349,8 +351,13 @@ nd_go_client_start (NdGoClient *self, GCancellable *cancellable)
           g_subprocess_launcher_take_fd (launcher, self->desktop_fd, 3);
           self->desktop_fd = -1;
         }
+      const char *mode = "--ipc";
+      if (self->desktop)
+        mode = "--ipc-desktop";
+      else if (self->receiver)
+        mode = "--ipc-receiver";
       self->child = g_subprocess_launcher_spawn (launcher, NULL, self->path,
-                                                 self->desktop ? "--ipc-desktop" : "--ipc", NULL);
+                                                 mode, NULL);
     }
   if (!self->child)
     {
@@ -421,5 +428,13 @@ nd_go_client_new_desktop (const char *path, int fd)
   NdGoClient *self = nd_go_client_new (path);
   self->desktop = TRUE;
   self->desktop_fd = fd;
+  return self;
+}
+
+NdGoClient *
+nd_go_client_new_receiver (const char *path)
+{
+  NdGoClient *self = nd_go_client_new (path);
+  self->receiver = TRUE;
   return self;
 }

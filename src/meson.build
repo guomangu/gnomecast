@@ -160,6 +160,8 @@ gnome_nd_app_sources = [
   'nd-media-queue.c',
   'nd-file-info.c',
   'nd-file-stream.c',
+  'nd-relay-stream.c',
+  'nd-cast-receiver.c',
   'nd-route.c',
   'nd-go-client.c',
   'nd-source-spec.c',
@@ -167,6 +169,8 @@ gnome_nd_app_sources = [
   'nd-capture-source.c',
   'app/main.c',
   'app/nd-codec-install.c',
+  'app/nd-qr-widget.c',
+  'app/nd-receiver-page.c',
   'app/nd-sink-list-model.c',
   'app/nd-sink-row.c',
   'app/nd-window.c',
@@ -328,3 +332,19 @@ test('capture-crop', executable('test-capture-crop',
   dependencies: [dependency('gio-2.0'), dependency('gstreamer-video-1.0'), file_bridge_dep],
   build_by_default: false),
   env: ['G_DEBUG=fatal-criticals'])
+
+test('qr-code', executable('test-qr-code',
+  '../tests/test-qr-code.c', 'app/nd-qr-widget.c',
+  include_directories: include_directories('.'),
+  dependencies: [dependency('gtk4', version: '>= 4.13.0')],
+  build_by_default: false),
+  env: ['G_DEBUG=fatal-criticals'])
+
+cast_receiver_test = executable('test-cast-receiver',
+  '../tests/test-cast-receiver.c', 'nd-cast-receiver.c', 'nd-go-client.c',
+  include_directories: include_directories('.'),
+  dependencies: [dependency('gio-2.0'), dependency('json-glib-1.0'), dependency('gtk4', version: '>= 4.13.0')],
+  build_by_default: false)
+test('cast-receiver', cast_receiver_test,
+  args: [join_paths(meson.project_source_root(), 'tests', 'fake-receiver.py')],
+  env: ['G_DEBUG=fatal-criticals'], timeout: 20)

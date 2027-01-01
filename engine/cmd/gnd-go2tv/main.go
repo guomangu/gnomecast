@@ -26,6 +26,7 @@ import (
 
 func main() {
 	desktop := flag.Bool("ipc-desktop", false, "single portal-authorized desktop session on fd 3")
+	receiver := flag.Bool("ipc-receiver", false, "universal cast receiver and relay session")
 	ipc := flag.Bool("ipc", false, "JSONL session protocol")
 	device := flag.String("device", "", "loopback renderer description URL")
 	file := flag.String("file", "", "local media file")
@@ -34,6 +35,8 @@ func main() {
 	var err error
 	if *desktop {
 		err = serveDesktopIPC(ctx, os.Stdin, os.Stdout, 3)
+	} else if *receiver {
+		err = serveReceiverIPC(ctx, os.Stdin, os.Stdout)
 	} else if *ipc {
 		err = serveIPC(ctx, os.Stdin, os.Stdout)
 	} else {

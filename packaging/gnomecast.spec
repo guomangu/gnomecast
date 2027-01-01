@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name: gnomecast
 Version: 0.1.0
-Release: 0.26.preview31%{?dist}
+Release: 0.27.preview32%{?dist}
 Summary: Gnomecast local network display and media sender (preview)
 License: GPL-3.0-or-later AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0 AND Apache-2.0
 Source0: gnomecast.tar

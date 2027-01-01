@@ -6,5 +6,6 @@ src/app/main.c
 src/app/nd-codec-install.c
 src/app/nd-file-player.c
 src/app/nd-queue-dialog.c
+src/app/nd-receiver-page.c
 src/app/nd-window.c
 src/nd-window.ui

@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"strings"
+	"sync"
+	"time"
+)
+
+type castV2Receiver struct {
+	parent   *castReceiver
+	listener net.Listener
+	port     int
+	stopOnce sync.Once
+}
+
+func generateEphemeralCastCert(ip string) (tls.Certificate, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "Gnomecast"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP(ip)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+func startCastV2Receiver(parent *castReceiver, requestedPort int) (*castV2Receiver, error) {
+	cert, err := generateEphemeralCastCert(parent.ip)
+	if err != nil {
+		return nil, err
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}
+	port := requestedPort
+	if port == 0 {
+		port = 8009
+	}
+	ln, err := tls.Listen("tcp4", net.JoinHostPort(parent.ip, fmt.Sprintf("%d", port)), tlsCfg)
+	if err != nil {
+		// Fall back to ephemeral port if 8009 is occupied.
+		ln, err = tls.Listen("tcp4", net.JoinHostPort(parent.ip, "0"), tlsCfg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c := &castV2Receiver{
+		parent:   parent,
+		listener: ln,
+		port:     ln.Addr().(*net.TCPAddr).Port,
+	}
+	parent.wg.Add(1)
+	go c.acceptLoop()
+	return c, nil
+}
+
+func (c *castV2Receiver) Close() {
+	c.stopOnce.Do(func() {
+		if c.listener != nil {
+			_ = c.listener.Close()
+		}
+	})
+}
+
+func (c *castV2Receiver) acceptLoop() {
+	defer c.parent.wg.Done()
+	for {
+		conn, err := c.listener.Accept()
+		if err != nil {
+			return
+		}
+		c.parent.wg.Add(1)
+		go func(nc net.Conn) {
+			defer c.parent.wg.Done()
+			defer nc.Close()
+			c.serveConn(nc)
+		}(conn)
+	}
+}
+
+type castWireMsg struct {
+	ProtocolVersion uint64
+	SourceID        string
+	DestinationID   string
+	Namespace       string
+	PayloadType     uint64
+	PayloadUTF8     string
+}
+
+func readCastFrame(r io.Reader) (castWireMsg, error) {
+	var lenBuf [4]byte
+	if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
+		return castWireMsg{}, err
+	}
+	n := binary.BigEndian.Uint32(lenBuf[:])
+	if n == 0 || n > 256*1024 {
+		return castWireMsg{}, errors.New("invalid cast frame length")
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return castWireMsg{}, err
+	}
+	return decodeCastWireMsg(buf)
+}
+
+func writeCastFrame(w io.Writer, m castWireMsg) error {
+	payload := encodeCastWireMsg(m)
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(payload)))
+	if _, err := w.Write(lenBuf[:]); err != nil {
+		return err
+	}
+	_, err := w.Write(payload)
+	return err
+}
+
+func appendVarintField(dst []byte, fieldNum uint64, val uint64) []byte {
+	dst = binary.AppendUvarint(dst, (fieldNum<<3)|0)
+	return binary.AppendUvarint(dst, val)
+}
+
+func appendStringField(dst []byte, fieldNum uint64, s string) []byte {
+	dst = binary.AppendUvarint(dst, (fieldNum<<3)|2)
+	dst = binary.AppendUvarint(dst, uint64(len(s)))
+	return append(dst, s...)
+}
+
+func encodeCastWireMsg(m castWireMsg) []byte {
+	var out []byte
+	out = appendVarintField(out, 1, m.ProtocolVersion)
+	out = appendStringField(out, 2, m.SourceID)
+	out = appendStringField(out, 3, m.DestinationID)
+	out = appendStringField(out, 4, m.Namespace)
+	out = appendVarintField(out, 5, m.PayloadType)
+	if m.PayloadUTF8 != "" {
+		out = appendStringField(out, 6, m.PayloadUTF8)
+	}
+	return out
+}
+
+func decodeCastWireMsg(data []byte) (castWireMsg, error) {
+	var m castWireMsg
+	i := 0
+	for i < len(data) {
+		tag, n := binary.Uvarint(data[i:])
+		if n <= 0 {
+			return m, errors.New("corrupt cast tag")
+		}
+		i += n
+		field := tag >> 3
+		wire := tag & 0x7
+		switch wire {
+		case 0:
+			val, vn := binary.Uvarint(data[i:])
+			if vn <= 0 {
+				return m, errors.New("corrupt cast varint")
+			}
+			i += vn
+			if field == 1 {
+				m.ProtocolVersion = val
+			} else if field == 5 {
+				m.PayloadType = val
+			}
+		case 2:
+			l, ln := binary.Uvarint(data[i:])
+			if ln <= 0 || i+ln+int(l) > len(data) {
+				return m, errors.New("corrupt cast bytes")
+			}
+			i += ln
+			s := string(data[i : i+int(l)])
+			i += int(l)
+			switch field {
+			case 2:
+				m.SourceID = s
+			case 3:
+				m.DestinationID = s
+			case 4:
+				m.Namespace = s
+			case 6:
+				m.PayloadUTF8 = s
+			}
+		default:
+			return m, errors.New("unsupported cast wire type")
+		}
+	}
+	return m, nil
+}
+
+func (c *castV2Receiver) serveConn(conn net.Conn) {
+	senderIP, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+	transportID := "gnomecast-session-1"
+	appLaunched := false
+	mediaSessionID := 1
+	var writeMu sync.Mutex
+
+	reply := func(src, dst, ns string, payload any) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = writeCastFrame(conn, castWireMsg{
+			ProtocolVersion: 0,
+			SourceID:        src,
+			DestinationID:   dst,
+			Namespace:       ns,
+			PayloadType:     0,
+			PayloadUTF8:     string(raw),
+		})
+	}
+
+	receiverStatus := func(reqID int) map[string]any {
+		c.parent.mu.Lock()
+		vol := float64(c.parent.volume) / 100.0
+		muted := c.parent.muted
+		c.parent.mu.Unlock()
+		status := map[string]any{
+			"volume": map[string]any{"level": vol, "muted": muted},
+		}
+		if appLaunched {
+			status["applications"] = []map[string]any{
+				{
+					"appId":       "CC1AD845",
+					"displayName": "Default Media Receiver",
+					"sessionId":   transportID,
+					"transportId": transportID,
+					"namespaces": []map[string]string{
+						{"name": "urn:x-cast:com.google.cast.media"},
+					},
+				},
+			}
+		}
+		return map[string]any{
+			"type":      "RECEIVER_STATUS",
+			"requestId": reqID,
+			"status":    status,
+		}
+	}
+
+	mediaStatus := func(reqID int, playerState string) map[string]any {
+		c.parent.mu.Lock()
+		pos := c.parent.positionSec
+		c.parent.mu.Unlock()
+		return map[string]any{
+			"type":      "MEDIA_STATUS",
+			"requestId": reqID,
+			"status": []map[string]any{
+				{
+					"mediaSessionId":         mediaSessionID,
+					"playbackRate":           1,
+					"playerState":            playerState,
+					"currentTime":            pos,
+					"supportedMediaCommands": 15,
+				},
+			},
+		}
+	}
+
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		msg, err := readCastFrame(conn)
+		if err != nil {
+			return
+		}
+		var payload map[string]any
+		if msg.PayloadUTF8 != "" {
+			_ = json.Unmarshal([]byte(msg.PayloadUTF8), &payload)
+		}
+		msgType, _ := payload["type"].(string)
+		reqID := 0
+		if f, ok := payload["requestId"].(float64); ok {
+			reqID = int(f)
+		}
+
+		switch msg.Namespace {
+		case "urn:x-cast:com.google.cast.tp.connection":
+			if msgType == "CLOSE" {
+				return
+			}
+
+		case "urn:x-cast:com.google.cast.tp.heartbeat":
+			if msgType == "PING" {
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, map[string]any{"type": "PONG"})
+			}
+
+		case "urn:x-cast:com.google.cast.receiver":
+			switch msgType {
+			case "GET_STATUS":
+				reply("receiver-0", msg.SourceID, msg.Namespace, receiverStatus(reqID))
+			case "LAUNCH":
+				appLaunched = true
+				reply("receiver-0", msg.SourceID, msg.Namespace, receiverStatus(reqID))
+			case "STOP":
+				appLaunched = false
+				c.parent.clearIncomingStream("", "sender_stopped")
+				reply("receiver-0", msg.SourceID, msg.Namespace, receiverStatus(reqID))
+			case "SET_VOLUME":
+				if volObj, ok := payload["volume"].(map[string]any); ok {
+					if lvl, ok := volObj["level"].(float64); ok {
+						c.parent.emitControl("volume", int(lvl*100))
+					}
+					if m, ok := volObj["muted"].(bool); ok {
+						c.parent.emitControl("mute", m)
+					}
+				}
+				reply("receiver-0", msg.SourceID, msg.Namespace, receiverStatus(reqID))
+			}
+
+		case "urn:x-cast:com.google.cast.media":
+			switch msgType {
+			case "LOAD":
+				if media, ok := payload["media"].(map[string]any); ok {
+					contentID, _ := media["contentId"].(string)
+					contentType, _ := media["contentType"].(string)
+					title := ""
+					if meta, ok := media["metadata"].(map[string]any); ok {
+						title, _ = meta["title"].(string)
+					}
+					if contentID != "" {
+						if title == "" {
+							title = titleFromURL(contentID, "Google Cast Media")
+						}
+						if contentType == "" {
+							contentType = guessMediaContentType(contentID, "video/mp4")
+						}
+						streamType, _ := media["streamType"].(string)
+						live := strings.EqualFold(streamType, "LIVE") || strings.Contains(strings.ToLower(contentID), ".m3u8")
+						stream := &incomingStream{
+							ID:          randomStreamID(),
+							Protocol:    "cast",
+							Kind:        "url",
+							Title:       title,
+							Sender:      senderIP,
+							SourceURL:   contentID,
+							ContentType: contentType,
+							Live:        live,
+							CreatedAt:   time.Now(),
+						}
+						c.parent.setIncomingStream(stream)
+					}
+				}
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
+
+			case "PLAY":
+				c.parent.emitControl("play", nil)
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
+
+			case "PAUSE":
+				c.parent.emitControl("pause", nil)
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PAUSED"))
+
+			case "STOP":
+				c.parent.clearIncomingStream("", "sender_stopped")
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "IDLE"))
+
+			case "SEEK":
+				if cur, ok := payload["currentTime"].(float64); ok {
+					c.parent.emitControl("seek", cur)
+				}
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
+
+			case "GET_STATUS":
+				st := "IDLE"
+				c.parent.mu.Lock()
+				if c.parent.playbackState == "PLAYING" {
+					st = "PLAYING"
+				} else if c.parent.playbackState == "PAUSED_PLAYBACK" {
+					st = "PAUSED"
+				}
+				c.parent.mu.Unlock()
+				reply(msg.DestinationID, msg.SourceID, msg.Namespace, mediaStatus(reqID, st))
+			}
+		}
+	}
+}

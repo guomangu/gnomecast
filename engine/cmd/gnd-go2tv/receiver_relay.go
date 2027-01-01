@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func (r *castReceiver) registerRelayRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/relay/stream/", r.handleRelayStream)
+}
+
+func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Request) {
+	id := strings.TrimPrefix(req.URL.Path, "/relay/stream/")
+	stream := r.getActiveStream()
+	if stream == nil || stream.ID != id {
+		http.NotFound(w, req)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Range, Content-Type")
+	if req.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	// 1. Local file or photo.
+	if stream.FilePath != "" {
+		f, err := os.Open(stream.FilePath)
+		if err != nil {
+			http.Error(w, "file unavailable", http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			http.Error(w, "stat failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", stream.ContentType)
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, req, info.Name(), info.ModTime(), f)
+		return
+	}
+
+	// 2. Live incoming stream (AirPlay mirroring, Miracast RTP/TS, Web Live).
+	if stream.liveHub != nil {
+		w.Header().Set("Content-Type", stream.ContentType)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		if req.Method == http.MethodHead {
+			return
+		}
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		ch, unsub := stream.liveHub.Subscribe()
+		defer unsub()
+		for {
+			select {
+			case <-req.Context().Done():
+				return
+			case chunk, ok := <-ch:
+				if !ok {
+					return
+				}
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		}
+	}
+
+	// 3. Remote URL proxy (AirPlay /play, DLNA SetAVTransportURI, Cast LOAD, Web URL).
+	if stream.SourceURL != "" {
+		proxyReq, err := http.NewRequestWithContext(req.Context(), req.Method, stream.SourceURL, nil)
+		if err != nil {
+			http.Error(w, "invalid upstream URL", http.StatusBadGateway)
+			return
+		}
+		if rng := req.Header.Get("Range"); rng != "" {
+			proxyReq.Header.Set("Range", rng)
+		}
+		if ua := req.Header.Get("User-Agent"); ua != "" {
+			proxyReq.Header.Set("User-Agent", ua)
+		}
+		client := &http.Client{Timeout: 0}
+		resp, err := client.Do(proxyReq)
+		if err != nil {
+			http.Error(w, "upstream unreachable", http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+			if v := resp.Header.Get(hdr); v != "" {
+				w.Header().Set(hdr, v)
+			}
+		}
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", stream.ContentType)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(resp.StatusCode)
+		if req.Method != http.MethodHead {
+			_, _ = io.Copy(w, resp.Body)
+		}
+		return
+	}
+
+	http.NotFound(w, req)
+}
+
+func (r *castReceiver) emitRelayState(state, targetName, proto, detail string) {
+	r.mu.Lock()
+	r.relayState = state
+	r.relayTarget = targetName
+	r.relayProto = proto
+	r.relayDetail = detail
+	r.mu.Unlock()
+
+	r.emit(message{
+		"v":           1,
+		"event":       "relay_state",
+		"state":       state,
+		"target_name": targetName,
+		"protocol":    proto,
+		"detail":      detail,
+	})
+}
+
+func (r *castReceiver) stopRelay() {
+	r.mu.Lock()
+	cancel := r.relayCancel
+	r.relayCancel = nil
+	wasActive := cancel != nil
+	r.relayState = "idle"
+	r.relayDetail = ""
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if wasActive {
+		r.emitRelayState("idle", "", "", "")
+	}
+}
+
+func (r *castReceiver) deliverPIN(pin string) bool {
+	r.mu.Lock()
+	ch := r.pendingPIN
+	r.mu.Unlock()
+	if ch == nil {
+		return false
+	}
+	select {
+	case ch <- pin:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *castReceiver) askRelayPIN(ctx context.Context) (string, error) {
+	ch := make(chan string, 1)
+	r.mu.Lock()
+	r.pendingPIN = ch
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		if r.pendingPIN == ch {
+			r.pendingPIN = nil
+		}
+		r.mu.Unlock()
+	}()
+	r.emit(message{"v": 1, "event": "relay_pairing_required"})
+	select {
+	case pin := <-ch:
+		return pin, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(90 * time.Second):
+		return "", errors.New("pairing timeout")
+	}
+}
+
+func (r *castReceiver) startRelay(target route, streamID string, economy, software bool) error {
+	stream := r.getActiveStream()
+	if stream == nil {
+		return errors.New("no active incoming stream")
+	}
+	if streamID != "" && stream.ID != streamID {
+		return errors.New("stream id mismatch")
+	}
+	dst, err := destination(target)
+	if err != nil {
+		return err
+	}
+	local, err := sourceAddress(target, dst)
+	if err != nil {
+		return err
+	}
+
+	r.stopRelay()
+	relayCtx, cancel := context.WithCancel(r.ctx)
+	r.mu.Lock()
+	r.relayCancel = cancel
+	r.mu.Unlock()
+
+	r.emitRelayState("connecting", target.Name, target.Protocol, stream.Title)
+
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer cancel()
+
+		playing := make(chan struct{})
+		donePlaying := make(chan struct{})
+		go func() {
+			defer close(donePlaying)
+			select {
+			case <-playing:
+				r.emitRelayState("relaying", target.Name, target.Protocol, stream.Title)
+			case <-relayCtx.Done():
+			}
+		}()
+
+		var relayErr error
+		switch {
+		case stream.FilePath != "":
+			req := request{
+				Route: target,
+				Source: sourceSpec{
+					Kind: "file",
+					Path: stream.FilePath,
+				},
+			}
+			relayErr = run(relayCtx, req, playing, r.askRelayPIN, r.pairKeys, nil)
+
+		case stream.liveHub != nil:
+			relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), economy, playing)
+
+		default:
+			// Relay URL through our local proxy URL so the target has CORS, Range, and LAN reachability.
+			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s", local, r.httpPort, stream.ID)
+			req := request{
+				Route: target,
+				Source: sourceSpec{
+					Kind: "file",
+				},
+			}
+			if target.Protocol == "dlna" {
+				relayErr = playDLNA(relayCtx, req, dst.Addr().String(), local, proxyURL, stream.ContentType, playing, nil, func() {})
+			} else if target.AirPlay1 {
+				relayErr = playAirPlay1(relayCtx, req, proxyURL, playing, time.Second)
+			} else {
+				relayErr = playRemote(relayCtx, req, proxyURL, stream.ContentType, playing, r.askRelayPIN, r.pairKeys)
+			}
+		}
+
+		if relayCtx.Err() != nil {
+			r.emitRelayState("idle", target.Name, target.Protocol, "")
+			return
+		}
+		if relayErr != nil {
+			r.emitRelayState("error", target.Name, target.Protocol, relayErr.Error())
+		} else {
+			r.emitRelayState("idle", target.Name, target.Protocol, "")
+		}
+	}()
+	return nil
+}
+
+// relayLiveStream adapts an incoming live stream (AirPlay mirroring H.264,
+// Miracast MPEG-TS, Web Live WebM) into live MPEG-TS (for DLNA) or live HLS
+// (for Google Cast / AirPlay) using FFmpeg.
+func (r *castReceiver) relayLiveStream(ctx context.Context, stream *incomingStream, target route, local, peer string, economy bool, playing chan<- struct{}) error {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return errors.New("ffmpeg unavailable for live relay")
+	}
+	inputURL := r.localRelayURL(stream)
+	req := request{
+		Route:  target,
+		Source: sourceSpec{Kind: "desktop"},
+	}
+
+	scaleArgs := []string{}
+	if economy {
+		scaleArgs = []string{"-vf", "scale=-2:min(720\\,ih)"}
+	}
+
+	if target.Protocol == "dlna" {
+		args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-i", inputURL}
+		if stream.ContentType == "video/mp2t" && !economy {
+			args = append(args, "-c", "copy", "-f", "mpegts", "pipe:1")
+		} else {
+			args = append(args, scaleArgs...)
+			args = append(args, "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+				"-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", "pipe:1")
+		}
+		cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+
+		trace := newTransportTrace()
+		mediaURL, closeHTTP, _, err := serveTracedLive(ctx, local, peer, stdout, "", trace)
+		if err != nil {
+			return err
+		}
+		defer closeHTTP()
+		return playDLNA(ctx, req, peer, local, mediaURL, "video/mp2t", playing, nil, closeHTTP)
+	}
+
+	// Google Cast & AirPlay: live HLS segmenter in a private temp directory.
+	hlsDir, err := os.MkdirTemp("", "gnomecast-relay-hls-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(hlsDir)
+
+	playlist := filepath.Join(hlsDir, "stream.m3u8")
+	args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-i", inputURL}
+	args = append(args, scaleArgs...)
+	args = append(args,
+		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
+		"-g", "30", "-sc_threshold", "0",
+		"-c:a", "aac", "-b:a", "128k",
+		"-f", "hls", "-hls_time", "1", "-hls_list_size", "6",
+		"-hls_flags", "delete_segments+independent_segments",
+		playlist,
+	)
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+
+	// Wait briefly for the first HLS playlist to appear.
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(playlist); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+
+	trace := newTransportTrace()
+	mediaURL, closeHTTP, _, err := serveTracedLive(ctx, local, peer, nil, hlsDir, trace)
+	if err != nil {
+		return err
+	}
+	defer closeHTTP()
+	if target.AirPlay1 {
+		return playAirPlay1(ctx, req, mediaURL, playing, time.Second)
+	}
+	return playRemote(ctx, req, mediaURL, "application/vnd.apple.mpegurl", playing, r.askRelayPIN, r.pairKeys)
+}

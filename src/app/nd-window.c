@@ -38,6 +38,8 @@
 #include "nd-queue-dialog.h"
 #include "nd-file-info.h"
 #include "nd-file-stream.h"
+#include "nd-relay-stream.h"
+#include "nd-receiver-page.h"
 #include "nd-meta-sink.h"
 #include "nd-wfd-p2p-sink.h"
 #ifdef ND_TEST_P2P_TIMEOUT
@@ -225,6 +227,15 @@ struct _NdWindow
   GtkListBox      *multi_targets_list;
   GtkButton       *add_target_button;
   AdwDialog       *add_target_dialog;
+
+  /* Universal Cast Receiver & Relay */
+  GtkToggleButton *receiver_toggle;
+  GtkBox          *receiver_container;
+  NdReceiverPage  *receiver_page;
+  NdRelayStream   *relay_stream;
+  NdCastSession   *relay_cast;
+  NdSink          *relay_native_sink;
+  gulong           relay_sink_state_handler;
 
   GtkListBox      *connect_sink_list;
   GListStore      *connect_sink_list_model;
@@ -448,6 +459,7 @@ static void stop_all_extra_targets (NdWindow *self);
 static gboolean schedule_primary_reconnect (NdWindow *self, gboolean native_mode);
 static void launch_pending_extra_targets (NdWindow *self);
 static void update_multi_cast_bar (NdWindow *self);
+static void sync_receiver_targets (NdWindow *self);
 static void begin_native (NdWindow *self, NdSink *target, NdSourceSpec *source, const gchar *cidr);
 
 static gchar *
@@ -4046,10 +4058,193 @@ render_routes (gpointer data)
       gtk_list_box_append (self->find_sink_list, row);
     }
   update_multi_cast_bar (self);
+  sync_receiver_targets (self);
   gtk_widget_set_visible (GTK_WIDGET (self->ipv4_advanced), has_p2p);
   if (!has_p2p)
     gtk_check_button_set_active (self->ipv4_advanced, FALSE);
   return G_SOURCE_REMOVE;
+}
+
+static void
+stop_native_relay (NdWindow *self)
+{
+  if (self->relay_native_sink && self->relay_sink_state_handler)
+    {
+      g_signal_handler_disconnect (self->relay_native_sink, self->relay_sink_state_handler);
+      self->relay_sink_state_handler = 0;
+    }
+  g_clear_object (&self->relay_native_sink);
+  if (self->relay_cast)
+    {
+      nd_cast_session_stop (self->relay_cast);
+      g_clear_object (&self->relay_cast);
+    }
+  if (self->relay_stream)
+    {
+      nd_relay_stream_stop (self->relay_stream);
+      g_clear_object (&self->relay_stream);
+    }
+}
+
+static GstElement *
+relay_create_video_cb (NdSink *sink, NdRelayStream *stream)
+{
+  return nd_relay_stream_create_video (stream);
+}
+
+static GstElement *
+relay_create_audio_cb (NdSink *sink, NdRelayStream *stream)
+{
+  return nd_relay_stream_create_audio (stream);
+}
+
+static void
+relay_native_sink_state_cb (NdSink *sink, GParamSpec *pspec, NdWindow *self)
+{
+  if (!self->receiver_page)
+    return;
+  NdSinkState state;
+  g_object_get (sink, "state", &state, NULL);
+  if (state == ND_SINK_STATE_STREAMING)
+    {
+      g_autofree gchar *name = NULL;
+      g_object_get (sink, "display-name", &name, NULL);
+      g_autofree gchar *msg = g_strdup_printf (_("Relaying active → %s (%s)"),
+                                               name ? name : "Miracast",
+                                               native_protocol (sink));
+      nd_receiver_page_set_native_state (self->receiver_page, "relaying", msg);
+    }
+  else if (state == ND_SINK_STATE_ERROR)
+    {
+      stop_native_relay (self);
+      nd_receiver_page_set_native_state (self->receiver_page, "error",
+                                         _("Native target connection failed"));
+    }
+  else if (state == ND_SINK_STATE_DISCONNECTED)
+    {
+      stop_native_relay (self);
+      nd_receiver_page_set_native_state (self->receiver_page, "idle", NULL);
+    }
+}
+
+static void
+on_receiver_relay_native_start (NdReceiverPage *page,
+                                NdSink         *sink,
+                                const gchar    *media_url,
+                                gboolean        live,
+                                NdWindow       *self)
+{
+  stop_native_relay (self);
+  if (!sink || !media_url || !*media_url)
+    return;
+
+  self->relay_stream = nd_relay_stream_new (media_url, live);
+  self->relay_cast = nd_cast_session_new ();
+  nd_cast_session_set_economy (self->relay_cast, self->economy);
+  nd_cast_session_set_software (self->relay_cast, self->software);
+
+  g_autoptr(NdSourceSpec) spec = nd_source_spec_new_desktop ();
+  guint64 gen = nd_cast_session_begin (self->relay_cast, sink, spec);
+  if (!gen)
+    {
+      stop_native_relay (self);
+      nd_receiver_page_set_native_state (page, "error", _("Unable to start native relay session"));
+      return;
+    }
+
+  NdSink *active = nd_cast_session_start (self->relay_cast, gen,
+                                          G_CALLBACK (relay_create_video_cb),
+                                          G_CALLBACK (relay_create_audio_cb),
+                                          G_OBJECT (self->relay_stream));
+  if (!active)
+    {
+      stop_native_relay (self);
+      nd_receiver_page_set_native_state (page, "error", _("Unable to connect to native target"));
+      return;
+    }
+
+  self->relay_native_sink = g_object_ref (active);
+  self->relay_sink_state_handler = g_signal_connect_object (
+    active, "notify::state", G_CALLBACK (relay_native_sink_state_cb), self, 0);
+}
+
+static void
+on_receiver_relay_native_stop (NdReceiverPage *page, NdWindow *self)
+{
+  stop_native_relay (self);
+}
+
+static void
+on_receiver_running_changed (NdReceiverPage *page, gboolean running, NdWindow *self)
+{
+  if (!self->receiver_toggle)
+    return;
+  gtk_button_set_label (GTK_BUTTON (self->receiver_toggle),
+                        running ? _("Receiver ●") : _("Receiver"));
+}
+
+static void
+receiver_toggle_toggled (GtkToggleButton *btn, NdWindow *self)
+{
+  if (gtk_toggle_button_get_active (btn))
+    {
+      gtk_stack_set_visible_child_name (self->step_stack, "receiver");
+    }
+  else if (g_strcmp0 (gtk_stack_get_visible_child_name (self->step_stack), "receiver") == 0)
+    {
+      gtk_stack_set_visible_child_name (self->step_stack, "find");
+    }
+}
+
+static void
+sync_receiver_targets (NdWindow *self)
+{
+  if (!self->receiver_page)
+    return;
+
+  const gchar *network = selected_network (self);
+  nd_receiver_page_set_interface (self->receiver_page, network);
+  nd_receiver_page_set_options (self->receiver_page, self->economy, self->software);
+
+  g_autoptr(GPtrArray) list = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_relay_target_free);
+
+  /* Add all discovered Go2TV routes (Google Cast, DLNA, AirPlay) */
+  if (self->routes)
+    {
+      GPtrArray *routes = nd_route_store_list (self->routes);
+      for (guint i = 0; i < routes->len; i++)
+        {
+          NdRoute *route = g_ptr_array_index (routes, i);
+          if (*network && g_strcmp0 (network, route->interface) != 0)
+            continue;
+          g_autofree gchar *proto = g_ascii_strup (route->protocol ? route->protocol : "cast", -1);
+          g_autofree gchar *label = g_strdup_printf ("%s · %s",
+                                                     route->name ? route->name : route->device,
+                                                     proto);
+          g_ptr_array_add (list, nd_relay_target_new_route (label, route));
+        }
+    }
+
+  /* Add all discovered native sinks (Miracast WFD P2P/MICE, native Cast) */
+  if (self->find_sink_list_model)
+    {
+      GListModel *model = G_LIST_MODEL (self->find_sink_list_model);
+      for (guint i = 0; i < g_list_model_get_n_items (model); i++)
+        {
+          g_autoptr(NdSink) sink = g_list_model_get_item (model, i);
+          if (*network && !nd_route_sink_on_interface (sink, network))
+            continue;
+          g_autofree gchar *name = NULL;
+          g_object_get (sink, "display-name", &name, NULL);
+          const gchar *proto = native_protocol (sink);
+          g_autofree gchar *label = g_strdup_printf ("%s · %s (GND)",
+                                                     name ? name : _("Display"),
+                                                     proto);
+          g_ptr_array_add (list, nd_relay_target_new_sink (label, proto, sink));
+        }
+    }
+
+  nd_receiver_page_set_targets (self->receiver_page, list);
 }
 
 static void
@@ -4580,6 +4775,9 @@ gnome_nd_window_dispose (GObject *obj)
   g_clear_handle_id (&self->seek_timer, g_source_remove);
   g_clear_handle_id (&self->volume_timer, g_source_remove);
   close_pair_dialog (self);
+  stop_native_relay (self);
+  if (self->receiver_page)
+    nd_receiver_page_stop (self->receiver_page);
   stop_all_extra_targets (self);
   g_clear_pointer (&self->selected_routes, g_hash_table_unref);
   g_clear_pointer (&self->airplay_credentials, g_hash_table_unref);
@@ -4660,6 +4858,8 @@ gnome_nd_window_class_init (NdWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, NdWindow, multi_targets_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, add_target_button);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, audio_outputs_button);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, receiver_toggle);
+  gtk_widget_class_bind_template_child (widget_class, NdWindow, receiver_container);
 
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_sink_list);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, connect_state_label);
@@ -4740,6 +4940,19 @@ gnome_nd_window_init (NdWindow *self)
                            G_CALLBACK (show_add_target_dialog), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->audio_outputs_button, "clicked",
                            G_CALLBACK (show_audio_outputs_dialog), self, G_CONNECT_SWAPPED);
+
+  self->receiver_page = ND_RECEIVER_PAGE (nd_receiver_page_new ());
+  gtk_box_append (self->receiver_container, GTK_WIDGET (self->receiver_page));
+  g_signal_connect_object (self->receiver_toggle, "toggled",
+                           G_CALLBACK (receiver_toggle_toggled), self, 0);
+  g_signal_connect_object (self->receiver_page, "refresh-targets",
+                           G_CALLBACK (refresh_networks), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->receiver_page, "relay-native-start",
+                           G_CALLBACK (on_receiver_relay_native_start), self, 0);
+  g_signal_connect_object (self->receiver_page, "relay-native-stop",
+                           G_CALLBACK (on_receiver_relay_native_stop), self, 0);
+  g_signal_connect_object (self->receiver_page, "running-changed",
+                           G_CALLBACK (on_receiver_running_changed), self, 0);
   self->probe_states = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   g_signal_connect_object (self->network_diagnostics, "clicked",
                            G_CALLBACK (show_network_diagnostics), self, G_CONNECT_SWAPPED);
