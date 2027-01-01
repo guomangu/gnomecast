@@ -399,10 +399,11 @@ nd_local_player_play (NdLocalPlayer *self,
 
   g_autoptr(GstCaps) caps = gst_caps_from_string ("video/x-raw,format=BGRA");
   g_object_set (capsf, "caps", caps, NULL);
-  /* Disable clock sync on live streams so frames display immediately without stalling. */
+  /* VLC sends Matroska clusters in bursts. Pace these frames against the
+   * pipeline clock instead of replacing all but the last frame in GTK. */
   g_object_set (appsink,
                 "emit-signals", FALSE,
-                "sync", !live,
+                "sync", !live || g_str_has_suffix (uri, ".mkv"),
                 "drop", TRUE,
                 "max-buffers", 2,
                 NULL);

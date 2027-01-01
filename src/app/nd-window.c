@@ -221,6 +221,7 @@ struct _NdWindow
   GtkButton       *multi_relay_start;
   GtkButton       *multi_cast_clear;
   GHashTable      *selected_routes;
+  GHashTable      *relay_modes;
   NdSink          *selected_native_sink;
   GPtrArray       *pending_extra_routes;
   GPtrArray       *extra_targets;
@@ -3859,6 +3860,64 @@ multi_cast_clear_clicked (NdWindow *self)
 }
 
 static void
+relay_mode_changed (GtkDropDown *choice, GParamSpec *pspec, NdWindow *self)
+{
+  const gchar *key = g_object_get_data (G_OBJECT (choice), "relay-key");
+  guint mode = gtk_drop_down_get_selected (choice);
+  if (mode > 0 && mode <= 3)
+    g_hash_table_replace (self->relay_modes, g_strdup (key), GUINT_TO_POINTER (mode));
+  else
+    g_hash_table_remove (self->relay_modes, key);
+}
+
+static gchar *
+native_relay_key (NdSink *sink)
+{
+  g_autofree gchar *uuid = NULL;
+  g_object_get (sink, "uuid", &uuid, NULL);
+  if (uuid && *uuid)
+    return g_strdup_printf ("native|%s", uuid);
+  return g_strdup_printf ("native|%p", (void *) sink);
+}
+
+static void
+add_relay_mode (NdWindow *self, GtkWidget *row, GtkWidget *check)
+{
+  if (!self->receiver_page || !nd_receiver_page_is_running (self->receiver_page))
+    return;
+  NdRoute *route = g_object_get_data (G_OBJECT (check), "go-route");
+  NdSink *sink = g_object_get_data (G_OBJECT (check), "native-sink");
+  if ((!route && !sink) || (route && route->audio_only))
+    return;
+
+  gchar *key = route ? route_identity_key (route) : native_relay_key (sink);
+  const gchar *choices[] = { _("Automatic"), _("A/V"), _("Video"), _("Audio"), NULL };
+  GtkWidget *choice = gtk_drop_down_new_from_strings (choices);
+  gtk_widget_set_valign (choice, GTK_ALIGN_CENTER);
+  gtk_widget_set_tooltip_text (choice, _("Relay tracks for this device. Automatic uses the receiver setting."));
+  gtk_accessible_update_property (GTK_ACCESSIBLE (choice), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                  _("Relay tracks for this device"), -1);
+  gtk_drop_down_set_selected (GTK_DROP_DOWN (choice),
+                              GPOINTER_TO_UINT (g_hash_table_lookup (self->relay_modes, key)));
+  g_object_set_data_full (G_OBJECT (choice), "relay-key", key, g_free);
+  g_signal_connect_object (choice, "notify::selected", G_CALLBACK (relay_mode_changed), self, 0);
+  g_object_bind_property (check, "active", choice, "visible", G_BINDING_SYNC_CREATE);
+  adw_action_row_add_suffix (ADW_ACTION_ROW (row), choice);
+}
+
+static const gchar *
+relay_override (NdWindow *self, const gchar *key)
+{
+  switch (GPOINTER_TO_UINT (g_hash_table_lookup (self->relay_modes, key)))
+    {
+    case 1: return "av";
+    case 2: return "video";
+    case 3: return "audio";
+    default: return NULL;
+    }
+}
+
+static void
 relay_to_checked_targets (NdWindow *self, const gchar *stream_id)
 {
   if (!self->receiver_page)
@@ -3867,8 +3926,9 @@ relay_to_checked_targets (NdWindow *self, const gchar *stream_id)
     {
       g_autofree gchar *name = NULL;
       g_object_get (self->selected_native_sink, "display-name", &name, NULL);
+      g_autofree gchar *key = native_relay_key (self->selected_native_sink);
       nd_receiver_page_relay_to_sink (self->receiver_page, stream_id,
-                                      self->selected_native_sink, name);
+                                      self->selected_native_sink, name, relay_override (self, key));
     }
   GHashTableIter iter;
   gpointer val;
@@ -3876,7 +3936,9 @@ relay_to_checked_targets (NdWindow *self, const gchar *stream_id)
   while (g_hash_table_iter_next (&iter, NULL, &val))
     {
       const NdRoute *r = val;
-      nd_receiver_page_relay_to_route (self->receiver_page, stream_id, r);
+      g_autofree gchar *key = route_identity_key (r);
+      nd_receiver_page_relay_to_route (self->receiver_page, stream_id, r,
+                                       r->audio_only ? "audio" : relay_override (self, key));
     }
 }
 
@@ -4066,6 +4128,7 @@ render_routes (gpointer data)
                                       g_object_unref);
               g_signal_connect_object (check, "toggled", G_CALLBACK (native_check_toggled), self, 0);
             }
+          add_relay_mode (self, row, check);
           adw_action_row_add_prefix (ADW_ACTION_ROW (row), check);
         }
       gtk_list_box_append (self->find_sink_list, row);
@@ -4111,6 +4174,7 @@ render_routes (gpointer data)
           g_object_set_data_full (G_OBJECT (check), "go-route", nd_route_copy (route),
                                   (GDestroyNotify) nd_route_free);
           g_signal_connect_object (check, "toggled", G_CALLBACK (route_check_toggled), self, 0);
+          add_relay_mode (self, row, check);
           adw_action_row_add_prefix (ADW_ACTION_ROW (row), check);
         }
       gtk_list_box_append (self->find_sink_list, row);
@@ -4169,14 +4233,27 @@ stop_native_relay (NdWindow *self, const gchar *relay_id)
     g_hash_table_remove_all (self->native_relays);
 }
 
+/* NdCastSession connects both factories with G_CONNECT_SWAPPED. */
 static GstElement *
-relay_create_video_cb (NdSink *sink, NdRelayStream *stream)
+relay_create_black_cb (NdRelayStream *stream, NdSink *sink)
+{
+  /* WFD and native Cast negotiate a video track even in audio-only mode. */
+  GstElement *src = gst_element_factory_make ("videotestsrc", NULL);
+  if (!src)
+    return NULL;
+  gst_util_set_object_arg (G_OBJECT (src), "pattern", "black");
+  g_object_set (src, "is-live", TRUE, NULL);
+  return gst_object_ref_sink (src);
+}
+
+static GstElement *
+relay_create_video_cb (NdRelayStream *stream, NdSink *sink)
 {
   return nd_relay_stream_create_video (stream);
 }
 
 static GstElement *
-relay_create_audio_cb (NdSink *sink, NdRelayStream *stream)
+relay_create_audio_cb (NdRelayStream *stream, NdSink *sink)
 {
   return nd_relay_stream_create_audio (stream);
 }
@@ -4216,6 +4293,7 @@ on_receiver_relay_native_start (NdReceiverPage *page,
                                 const gchar    *media_url,
                                 gboolean        live,
                                 gboolean        with_audio,
+                                gboolean        with_video,
                                 NdWindow       *self)
 {
   if (!relay_id || !*relay_id || !sink || !media_url || !*media_url)
@@ -4241,7 +4319,7 @@ on_receiver_relay_native_start (NdReceiverPage *page,
     }
 
   NdSink *active = nd_cast_session_start (entry->cast, gen,
-                                          G_CALLBACK (relay_create_video_cb),
+                                          with_video ? G_CALLBACK (relay_create_video_cb) : G_CALLBACK (relay_create_black_cb),
                                           with_audio ? G_CALLBACK (relay_create_audio_cb) : NULL,
                                           G_OBJECT (entry->stream));
   if (!active)
@@ -4817,6 +4895,7 @@ gnome_nd_window_dispose (GObject *obj)
   if (self->receiver_page)
     nd_receiver_page_stop (self->receiver_page);
   stop_all_extra_targets (self);
+  g_clear_pointer (&self->relay_modes, g_hash_table_unref);
   g_clear_pointer (&self->selected_routes, g_hash_table_unref);
   g_clear_pointer (&self->airplay_credentials, g_hash_table_unref);
   g_clear_object (&self->selected_native_sink);
@@ -4966,6 +5045,7 @@ gnome_nd_window_init (NdWindow *self)
   self->audio_router = nd_audio_router_new ();
   self->audio_to_receiver = TRUE;
   self->selected_local_sinks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  self->relay_modes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->selected_routes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
                                                  (GDestroyNotify) nd_route_free);
   self->airplay_credentials = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);

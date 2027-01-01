@@ -16,7 +16,7 @@ G_DECLARE_FINAL_TYPE (NdReceiverPage, nd_receiver_page, ND, RECEIVER_PAGE, GtkBo
  *
  * Signals:
  * - "auto-relay-requested" (const gchar *stream_id)
- * - "relay-native-start" (const gchar *relay_id, NdSink *sink, const gchar *media_url, gboolean live)
+ * - "relay-native-start" (const gchar *relay_id, NdSink *sink, const gchar *media_url, gboolean live, gboolean with_audio, gboolean with_video)
  * - "relay-native-stop" (const gchar *relay_id)
  * - "running-changed" (gboolean running)
  */
@@ -29,11 +29,13 @@ void         nd_receiver_page_set_options       (NdReceiverPage *self,
                                                  gboolean        software);
 gboolean     nd_receiver_page_relay_to_route    (NdReceiverPage *self,
                                                  const gchar    *stream_id,
-                                                 const NdRoute  *route);
+                                                 const NdRoute  *route,
+                                                 const gchar    *mode);
 gboolean     nd_receiver_page_relay_to_sink     (NdReceiverPage *self,
                                                  const gchar    *stream_id,
                                                  NdSink         *sink,
-                                                 const gchar    *label);
+                                                 const gchar    *label,
+                                                 const gchar    *mode);
 void         nd_receiver_page_set_native_state  (NdReceiverPage *self,
                                                  const gchar    *relay_id,
                                                  const gchar    *state,

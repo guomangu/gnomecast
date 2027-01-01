@@ -387,7 +387,8 @@ rebuild_relays_ui (NdReceiverPage *self)
 gboolean
 nd_receiver_page_relay_to_route (NdReceiverPage *self,
                                  const gchar    *stream_id,
-                                 const NdRoute  *route)
+                                 const NdRoute  *route,
+                                 const gchar    *mode)
 {
   g_return_val_if_fail (ND_IS_RECEIVER_PAGE (self), FALSE);
   g_return_val_if_fail (route != NULL, FALSE);
@@ -401,7 +402,7 @@ nd_receiver_page_relay_to_route (NdReceiverPage *self,
     }
 
   self->relay_counter++;
-  const gchar *av = selected_av_mode (self);
+  const gchar *av = mode ? mode : selected_av_mode (self);
   g_autofree gchar *rid = g_strdup_printf ("r%" G_GUINT64_FORMAT "-%s", self->relay_counter, stream->id);
   if (!nd_cast_receiver_start_relay (self->receiver, rid, route, stream->id, av,
                                      self->economy, self->software))
@@ -426,7 +427,8 @@ gboolean
 nd_receiver_page_relay_to_sink (NdReceiverPage *self,
                                 const gchar    *stream_id,
                                 NdSink         *sink,
-                                const gchar    *label)
+                                const gchar    *label,
+                                const gchar    *mode)
 {
   g_return_val_if_fail (ND_IS_RECEIVER_PAGE (self), FALSE);
   g_return_val_if_fail (ND_IS_SINK (sink), FALSE);
@@ -440,8 +442,9 @@ nd_receiver_page_relay_to_sink (NdReceiverPage *self,
     }
 
   self->relay_counter++;
-  const gchar *av = selected_av_mode (self);
+  const gchar *av = mode ? mode : selected_av_mode (self);
   gboolean with_audio = g_strcmp0 (av, "video") != 0;
+  gboolean with_video = g_strcmp0 (av, "audio") != 0;
   g_autofree gchar *rid = g_strdup_printf ("rn%" G_GUINT64_FORMAT "-%s", self->relay_counter, stream->id);
 
   ActiveRelayItem *item = g_new0 (ActiveRelayItem, 1);
@@ -450,14 +453,14 @@ nd_receiver_page_relay_to_sink (NdReceiverPage *self,
   item->stream_title = g_strdup (stream->title);
   item->target_label = g_strdup_printf ("%s [%s]",
                                         label ? label : _("Display"),
-                                        with_audio ? _("A/V") : _("Video"));
+                                        !with_video ? _("Audio") : with_audio ? _("A/V") : _("Video"));
   item->state = g_strdup ("connecting");
   item->is_native = TRUE;
   g_ptr_array_add (self->relays, item);
   rebuild_relays_ui (self);
 
   g_signal_emit (self, signals[SIG_RELAY_NATIVE_START], 0,
-                 rid, sink, stream->media_url, stream->live, with_audio);
+                 rid, sink, stream->media_url, stream->live, with_audio, with_video);
   return TRUE;
 }
 
@@ -818,9 +821,9 @@ nd_receiver_page_class_init (NdReceiverPageClass *klass)
                                                     G_TYPE_NONE, 1, G_TYPE_STRING);
   signals[SIG_RELAY_NATIVE_START] = g_signal_new ("relay-native-start", ND_TYPE_RECEIVER_PAGE,
                                                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                                  G_TYPE_NONE, 5,
+                                                  G_TYPE_NONE, 6,
                                                   G_TYPE_STRING, ND_TYPE_SINK, G_TYPE_STRING,
-                                                  G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
+                                                  G_TYPE_BOOLEAN, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
   signals[SIG_RELAY_NATIVE_STOP] = g_signal_new ("relay-native-stop", ND_TYPE_RECEIVER_PAGE,
                                                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                                  G_TYPE_NONE, 1, G_TYPE_STRING);

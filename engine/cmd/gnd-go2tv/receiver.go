@@ -75,9 +75,11 @@ type incomingStream struct {
 	Live        bool
 	CreatedAt   time.Time
 
-	resolveMu sync.Mutex
-	liveHub   *liveBroadcaster // Non-nil for live streams (AirPlay mirroring, Miracast RTP/TS, Web live)
-	cleanup   func()
+	vlc                       *vlcSource
+	resolveMu                 sync.Mutex
+	resolvedURL, resolvedType string
+	liveHub                   *liveBroadcaster // Non-nil for live streams (AirPlay mirroring, Miracast RTP/TS, Web live)
+	cleanup                   func()
 }
 
 // liveBroadcaster fans out a live byte stream (MPEG-TS, H.264, WebM) to one or
@@ -86,6 +88,7 @@ type liveBroadcaster struct {
 	mu      sync.Mutex
 	clients map[chan []byte]struct{}
 	closed  bool
+	mkv     *matroskaReplay
 	header  []byte // Optional initial codec/container header
 }
 
@@ -104,10 +107,18 @@ func (b *liveBroadcaster) Write(p []byte) (int, error) {
 	if b.closed {
 		return 0, io.ErrClosedPipe
 	}
+	if b.mkv != nil {
+		b.mkv.add(chunk)
+	}
 	for ch := range b.clients {
 		select {
 		case ch <- chunk:
 		default:
+			if b.mkv != nil {
+				delete(b.clients, ch)
+				close(ch)
+				continue
+			}
 			// Drop oldest packet for a slow consumer to stay real-time.
 			select {
 			case <-ch:
@@ -129,6 +140,16 @@ func (b *liveBroadcaster) Subscribe() (<-chan []byte, func()) {
 		close(ch)
 		b.mu.Unlock()
 		return ch, func() {}
+	}
+	if m := b.mkv; m != nil {
+		if m.overflow {
+			close(ch)
+			b.mu.Unlock()
+			return ch, func() {}
+		}
+		if len(m.init)+len(m.tail) > 0 {
+			ch <- append(append(make([]byte, 0, len(m.init)+len(m.tail)), m.init...), m.tail...)
+		}
 	}
 	if len(b.header) > 0 {
 		hdr := make([]byte, len(b.header))
@@ -572,6 +593,7 @@ func (r *castReceiver) localRelayURL(stream *incomingStream) string {
 }
 
 func (r *castReceiver) setIncomingStream(stream *incomingStream) {
+	r.prepareVLC(stream)
 	r.mu.Lock()
 	r.streams[stream.ID] = stream
 	r.latestStream = stream.ID

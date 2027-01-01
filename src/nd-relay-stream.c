@@ -115,10 +115,12 @@ on_pad_added (GstElement *src, GstPad *new_pad, gpointer user_data)
     is_video ? "video/x-raw,format=I420" : "audio/x-raw,format=S16LE,rate=48000,channels=2");
   g_object_set (capsf, "caps", target_caps, NULL);
 
-  g_object_set (queue, "leaky", self->live ? 2 : 0, "max-size-buffers", 8, NULL);
+  /* Pace Matroska bursts before copying to timestamped live appsrcs. */
+  gboolean immediate = self->live && !g_str_has_suffix (self->uri, ".mkv");
+  g_object_set (queue, "leaky", immediate ? 2 : 0, "max-size-buffers", 8, NULL);
   g_object_set (sink,
                 "emit-signals", FALSE,
-                "sync", !self->live,
+                "sync", !immediate,
                 "drop", self->live,
                 "max-buffers", 4,
                 NULL);
