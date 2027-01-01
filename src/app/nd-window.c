@@ -99,6 +99,10 @@ struct _NdWindow
   guint                  reconnect_timer;
   NdSink                *native_reconnect_target;
   guint                  discovery_retry_timer;
+  guint                  inhibit_cookie;
+  guint32                power_profile_cookie;
+  gboolean               power_profile_held;
+  GCancellable          *power_cancellable;
   gboolean               video_only;
   gboolean               test_pattern;
   gboolean               test_file;
@@ -150,6 +154,7 @@ struct _NdWindow
   gboolean         share_audio;
   GtkCheckButton  *economy_button;
   gboolean         economy;
+  GtkCheckButton  *virtual_display_button;
   GtkCheckButton  *software_button;
   gboolean         software;
   GtkButton       *choose_file;
@@ -483,8 +488,125 @@ clear_native_position (NdWindow *self)
 }
 
 static void
+free_weak_ref (gpointer data)
+{
+  GWeakRef *ref = data;
+  g_weak_ref_clear (ref);
+  g_free (ref);
+}
+
+static void
+power_profile_held_cb (GObject *source, GAsyncResult *res, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), res, &error);
+  GWeakRef *ref = data;
+  if (!reply)
+    {
+      free_weak_ref (ref);
+      return;
+    }
+  guint32 cookie = 0;
+  g_variant_get (reply, "(u)", &cookie);
+  g_autoptr(NdWindow) self = g_weak_ref_get (ref);
+  free_weak_ref (ref);
+  if (!self || self->user_stopping || !self->power_cancellable ||
+      g_cancellable_is_cancelled (self->power_cancellable))
+    {
+      g_dbus_connection_call (G_DBUS_CONNECTION (source),
+                              "net.hadess.PowerProfiles",
+                              "/net/hadess/PowerProfiles",
+                              "net.hadess.PowerProfiles",
+                              "ReleaseProfile",
+                              g_variant_new ("(u)", cookie),
+                              NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
+      return;
+    }
+  self->power_profile_cookie = cookie;
+  self->power_profile_held = TRUE;
+}
+
+static void
+power_bus_ready_cb (GObject *source, GAsyncResult *res, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GDBusConnection) bus = g_bus_get_finish (res, &error);
+  GWeakRef *ref = data;
+  g_autoptr(NdWindow) self = g_weak_ref_get (ref);
+  if (!bus || !self || self->user_stopping || !self->power_cancellable ||
+      g_cancellable_is_cancelled (self->power_cancellable))
+    {
+      free_weak_ref (ref);
+      return;
+    }
+  g_dbus_connection_call (bus,
+                          "net.hadess.PowerProfiles",
+                          "/net/hadess/PowerProfiles",
+                          "net.hadess.PowerProfiles",
+                          "HoldProfile",
+                          g_variant_new ("(sss)", "performance",
+                                         "Active media streaming in Gnomecast",
+                                         ND_APPLICATION_ID),
+                          G_VARIANT_TYPE ("(u)"),
+                          G_DBUS_CALL_FLAGS_NONE, 2000,
+                          self->power_cancellable,
+                          power_profile_held_cb, ref);
+}
+
+static void
+acquire_cast_power (NdWindow *self)
+{
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (self));
+  if (app && !self->inhibit_cookie)
+    self->inhibit_cookie = gtk_application_inhibit (app, GTK_WINDOW (self),
+                                                    GTK_APPLICATION_INHIBIT_IDLE |
+                                                    GTK_APPLICATION_INHIBIT_SUSPEND,
+                                                    _("Casting media to a remote display"));
+  if (!self->economy && !self->power_profile_held && !self->power_cancellable)
+    {
+      self->power_cancellable = g_cancellable_new ();
+      GWeakRef *ref = g_new0 (GWeakRef, 1);
+      g_weak_ref_init (ref, self);
+      g_bus_get (G_BUS_TYPE_SYSTEM, self->power_cancellable, power_bus_ready_cb, ref);
+    }
+}
+
+static void
+release_cast_power (NdWindow *self)
+{
+  if (self->power_cancellable)
+    {
+      g_cancellable_cancel (self->power_cancellable);
+      g_clear_object (&self->power_cancellable);
+    }
+  if (self->power_profile_held)
+    {
+      guint32 cookie = self->power_profile_cookie;
+      self->power_profile_held = FALSE;
+      self->power_profile_cookie = 0;
+      g_autoptr(GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+      if (bus)
+        g_dbus_connection_call (bus,
+                                "net.hadess.PowerProfiles",
+                                "/net/hadess/PowerProfiles",
+                                "net.hadess.PowerProfiles",
+                                "ReleaseProfile",
+                                g_variant_new ("(u)", cookie),
+                                NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
+    }
+  if (self->inhibit_cookie)
+    {
+      GtkApplication *app = gtk_window_get_application (GTK_WINDOW (self));
+      if (app)
+        gtk_application_uninhibit (app, self->inhibit_cookie);
+      self->inhibit_cookie = 0;
+    }
+}
+
+static void
 stop_cast (NdWindow *self)
 {
+  release_cast_power (self);
   g_clear_handle_id (&self->reconnect_timer, g_source_remove);
   self->reconnect_attempts = 0;
   self->primary_was_streaming = FALSE;
@@ -1565,6 +1687,7 @@ start_portal_stream (NdWindow *self, CastRequest *request)
   guint32 type = request->source_type;
   self->portal_node = node;
   self->portal_source_type = type;
+  acquire_cast_power (self);
   self->diagnostic_phase = _("Connecting to receiver");
   update_diagnostics (self);
   if (!self->desktop_route)
@@ -1657,7 +1780,7 @@ portal_started (GObject *object, GAsyncResult *result, gpointer data)
   update_diagnostics (self);
   self->framing_dialog = adw_alert_dialog_new (
     _("Window framing"),
-    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nIf the video turns black when switching GNOME workspaces, focus the shared window and press Alt+Space, then choose Always on Visible Workspace."));
+    _("Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nNote: GNOME pauses rendering of windows on inactive workspaces. To keep a video playing smoothly while using other workspaces, either enable Virtual display before casting or press Alt+Space on the shared window and choose Always on Visible Workspace."));
   AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->framing_dialog);
   adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "fit", _("Show entire window"),
                                   "fill", _("Fill screen"), NULL);
@@ -1711,9 +1834,12 @@ request_portal (NdWindow *self, guint64 generation)
       capture_failed (self, _("The screen sharing portal could not create a session."));
       return;
     }
+  XdpOutputType outputs = XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW | XDP_OUTPUT_VIRTUAL;
+  if (self->virtual_display_button &&
+      gtk_check_button_get_active (self->virtual_display_button))
+    outputs = XDP_OUTPUT_VIRTUAL;
   xdp_portal_create_screencast_session (self->portal,
-                                        XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW |
-                                        XDP_OUTPUT_VIRTUAL,
+                                        outputs,
                                         XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED,
                                         XDP_PERSIST_MODE_NONE, NULL,
                                         nd_cast_session_get_cancellable (self->cast),
@@ -1745,6 +1871,7 @@ source_changed (NdWindow *self)
   g_autofree gchar *display = basename ? g_filename_display_name (basename) : NULL;
   gtk_widget_set_visible (GTK_WIDGET (self->system_audio), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->economy_button), !file);
+  gtk_widget_set_visible (GTK_WIDGET (self->virtual_display_button), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->software_button), !file);
   gtk_widget_set_visible (GTK_WIDGET (self->media_name), file);
   gtk_label_set_text (self->media_name, display ? display : _("Choose a local file before selecting a receiver."));
@@ -2544,6 +2671,12 @@ multi_cast_start_clicked (NdWindow *self)
       nd_cast_session_get_source (self->cast))
     return;
 
+  if (file_mode (self) && !self->media)
+    {
+      choose_media (self);
+      return;
+    }
+
   g_autoptr(NdSink) native_target = g_steal_pointer (&self->selected_native_sink);
   g_autoptr(GPtrArray) chosen = g_ptr_array_new_with_free_func ((GDestroyNotify) nd_route_free);
   GHashTableIter iter;
@@ -2557,13 +2690,10 @@ multi_cast_start_clicked (NdWindow *self)
     }
   g_hash_table_remove_all (self->selected_routes);
   update_multi_cast_bar (self);
-  queue_routes (self);
 
   if (!native_target && chosen->len == 0)
-    return;
-  if (file_mode (self) && !self->media)
     {
-      choose_media (self);
+      queue_routes (self);
       return;
     }
 
@@ -2585,20 +2715,26 @@ multi_cast_start_clicked (NdWindow *self)
               g_ptr_array_remove_index (self->pending_extra_routes, 0);
               show_go_route (self, g_ptr_array_index (chosen, 0));
             }
-          return;
         }
-      g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
-      NdSink *target = native_target;
-      if (ND_IS_META_SINK (target) && transport_is_p2p (target))
-        target = nd_meta_sink_get_sink (ND_META_SINK (target));
-      if (target)
-        begin_native (self, target, source, NULL);
-      return;
+      else
+        {
+          g_autoptr(NdSourceSpec) source = nd_source_spec_new_desktop ();
+          NdSink *target = native_target;
+          if (ND_IS_META_SINK (target) && transport_is_p2p (target))
+            target = nd_meta_sink_get_sink (ND_META_SINK (target));
+          if (target)
+            begin_native (self, target, source, NULL);
+        }
     }
-
-  for (guint i = 1; i < chosen->len; i++)
-    g_ptr_array_add (self->pending_extra_routes, nd_route_copy (g_ptr_array_index (chosen, i)));
-  show_go_route (self, g_ptr_array_index (chosen, 0));
+  else
+    {
+      for (guint i = 1; i < chosen->len; i++)
+        g_ptr_array_add (self->pending_extra_routes, nd_route_copy (g_ptr_array_index (chosen, i)));
+      show_go_route (self, g_ptr_array_index (chosen, 0));
+    }
+  /* Refresh checkboxes AFTER show_go_route/begin_native so self->update_routes
+   * does not block show_go_route from starting. */
+  queue_routes (self);
 }
 
 static gboolean
@@ -3258,6 +3394,7 @@ gnome_nd_window_dispose (GObject *obj)
   NdWindow *self = ND_WINDOW (obj);
 
   self->user_stopping = TRUE;
+  release_cast_power (self);
   g_clear_handle_id (&self->discovery_retry_timer, g_source_remove);
   g_clear_handle_id (&self->reconnect_timer, g_source_remove);
   g_clear_handle_id (&self->seek_timer, g_source_remove);
@@ -3314,6 +3451,8 @@ gnome_nd_window_class_init (NdWindowClass *klass)
                                              G_STRUCT_OFFSET (NdWindow, software_button));
   gtk_widget_class_bind_template_child_full (widget_class, "economy", FALSE,
                                              G_STRUCT_OFFSET (NdWindow, economy_button));
+  gtk_widget_class_bind_template_child_full (widget_class, "virtual_display", FALSE,
+                                             G_STRUCT_OFFSET (NdWindow, virtual_display_button));
   gtk_widget_class_bind_template_child (widget_class, NdWindow, choose_file);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, queue_edit);
   gtk_widget_class_bind_template_child (widget_class, NdWindow, media_name);
@@ -3471,6 +3610,10 @@ gnome_nd_window_init (NdWindow *self)
       gtk_widget_set_tooltip_text (GTK_WIDGET (self->economy_button), economy_help);
       gtk_accessible_update_property (GTK_ACCESSIBLE (self->economy_button),
                                       GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, economy_help, -1);
+      const gchar *virtual_help = _("Creates a dedicated virtual monitor. Drag your video window onto it so playback stays smooth and uninterrupted even when you switch GNOME workspaces on your main screen.");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->virtual_display_button), virtual_help);
+      gtk_accessible_update_property (GTK_ACCESSIBLE (self->virtual_display_button),
+                                      GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, virtual_help, -1);
       const gchar *help = _("Select a receiver, then choose a screen or window in the GNOME portal. Numbered workspaces are not separate sources. A virtual monitor is available only if the portal offers one.");
       gtk_widget_set_tooltip_text (GTK_WIDGET (self->desktop_source), help);
       gtk_accessible_update_property (GTK_ACCESSIBLE (self->desktop_source),

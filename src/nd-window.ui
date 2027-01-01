@@ -126,6 +126,12 @@
                                                   </object>
                                                 </child>
                                                 <child>
+                                                  <object class="GtkCheckButton" id="virtual_display">
+                                                    <property name="active">False</property>
+                                                    <property name="label" translatable="yes">Virtual display · Continuous playback across workspaces</property>
+                                                  </object>
+                                                </child>
+                                                <child>
                                                   <object class="GtkCheckButton" id="software">
                                                     <property name="active">False</property>
                                                     <property name="label" translatable="yes">Software encoding</property>
