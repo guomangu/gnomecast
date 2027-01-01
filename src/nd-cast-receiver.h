@@ -16,6 +16,7 @@ typedef struct
   guint        port;
   guint        cast_port;
   guint        miracast_port;
+  guint        mice_port;
   gboolean     enable_airplay;
   gboolean     enable_cast;
   gboolean     enable_dlna;
@@ -29,9 +30,11 @@ void            nd_cast_receiver_start             (NdCastReceiver         *self
 void            nd_cast_receiver_stop              (NdCastReceiver         *self);
 gboolean        nd_cast_receiver_is_running        (NdCastReceiver         *self);
 const gchar    *nd_cast_receiver_get_ip            (NdCastReceiver         *self);
+const gchar    *nd_cast_receiver_get_interface     (NdCastReceiver         *self);
 guint           nd_cast_receiver_get_port          (NdCastReceiver         *self);
 guint           nd_cast_receiver_get_cast_port     (NdCastReceiver         *self);
 guint           nd_cast_receiver_get_miracast_port (NdCastReceiver         *self);
+guint           nd_cast_receiver_get_mice_port     (NdCastReceiver         *self);
 const gchar    *nd_cast_receiver_get_web_url       (NdCastReceiver         *self);
 const gchar    *nd_cast_receiver_get_name          (NdCastReceiver         *self);
 

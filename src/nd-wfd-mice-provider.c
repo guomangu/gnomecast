@@ -185,6 +185,7 @@ resolver_found_cb (GaServiceResolver  *resolver,
 
   g_debug ("NdWFDMiceProvider: Found entry \"%s\" at %s:%d (%s) on interface %i", name, hostname, port, ip, iface);
 
+  gboolean is_self = FALSE;
   for (l = txt; l; l = l->next)
     {
       char *key, *value;
@@ -194,9 +195,19 @@ resolver_found_cb (GaServiceResolver  *resolver,
 
       if (g_str_equal (key, "p2pMAC"))
         p2p_mac = g_strdup (value);
+      else if (g_str_equal (key, "gnomecast") && value && g_str_equal (value, "1"))
+        is_self = TRUE;
 
       avahi_free (key);
       avahi_free (value);
+    }
+
+  if (is_self)
+    {
+      g_debug ("NdWFDMiceProvider: Ignoring self Gnomecast receiver \"%s\"", name);
+      g_free (p2p_mac);
+      g_object_unref (resolver);
+      return;
     }
 
   sink = nd_wfd_mice_sink_new (name, ip, p2p_mac, interface);
@@ -299,62 +310,13 @@ service_removed_cb (GaServiceBrowser   *browser,
 }
 
 static void
-signalling_incoming_cb (GSocketService     *service,
-                        GSocketConnection * connection,
-                        GObject           * source,
-                        gpointer            user_data)
-{
-  /*
-   * XXX: we should read the full, variable-length message,
-   * find the respective sink,
-   * and appropriately respond with sink's signalling client.
-   */
-
-  /* NdWFDMiceProvider * self = ND_WFD_MICE_PROVIDER (user_data); */
-
-  gchar buffer[1024];
-  GInputStream * istream;
-  GError * error;
-
-  istream = g_io_stream_get_input_stream (G_IO_STREAM (connection));
-
-  g_input_stream_read (istream, buffer, sizeof (buffer), NULL, &error);
-  if (error != NULL)
-    g_warning ("NdWFDMiceProvider: Failed to connect to signalling host: %s", error->message);
-
-  g_debug ("NdWFDMiceProvider: Received Message: %s", buffer);
-
-  return;
-}
-
-static void
 nd_wfd_mice_provider_init (NdWFDMiceProvider *provider)
 {
-  g_autoptr(GError) error = NULL;
-  GSocketService * server;
-
   provider->discover = TRUE;
   provider->sinks = g_ptr_array_new_with_free_func (g_object_unref);
-  server = g_socket_service_new ();
-
-  g_socket_listener_add_inet_port ((GSocketListener *) server,
-                                   7250,
-                                   NULL,
-                                   &error);
-  if (error != NULL)
-    {
-      g_warning ("NdWFDMiceProvider: Error starting signal listener: %s", error->message);
-      return;
-    }
-
-  g_signal_connect (server,
-                    "incoming",
-                    G_CALLBACK (signalling_incoming_cb),
-                    provider);
-
-  g_socket_service_start (server);
-
-  provider->signalling_server = server;
+  /* Do not bind TCP port 7250 here: outbound MICE sinks only dial remote :7250,
+   * and binding locally would block Gnomecast's own MS-MICE receiver. */
+  provider->signalling_server = NULL;
 }
 
 /******************************************************************

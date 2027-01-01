@@ -242,12 +242,18 @@ func (r *castReceiver) handleAPIStatus(w http.ResponseWriter, req *http.Request)
 	}
 	r.mu.Unlock()
 
+	ifaceName := ""
+	if r.iface != nil {
+		ifaceName = r.iface.Name
+	}
 	resp := map[string]any{
 		"name":          r.cfg.Name,
+		"interface":     ifaceName,
 		"ip":            r.ip,
 		"port":          r.httpPort,
 		"cast_port":     r.castPort,
 		"miracast_port": r.wfdPort,
+		"mice_port":     r.micePort,
 		"web_url":       r.webURL,
 		"protocols":     r.protocolsList(),
 		"streams":       streams,
@@ -301,6 +307,7 @@ func (r *castReceiver) handleAPICastURL(w http.ResponseWriter, req *http.Request
 		Live:        live,
 		CreatedAt:   time.Now(),
 	}
+	r.emitLog("web", fmt.Sprintf("URL Web reçue depuis %s: %s", senderHost(req), title))
 	r.setIncomingStream(stream)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"ok":true}`)
@@ -353,6 +360,7 @@ func (r *castReceiver) handleAPIUpload(w http.ResponseWriter, req *http.Request)
 		CreatedAt:   time.Now(),
 		cleanup:     func() { _ = os.Remove(path) },
 	}
+	r.emitLog("web", fmt.Sprintf("Fichier Web reçu depuis %s: %s", senderHost(req), name))
 	r.setIncomingStream(stream)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"ok":true}`)
@@ -395,6 +403,7 @@ func (r *castReceiver) handleAPILiveWS(w http.ResponseWriter, req *http.Request)
 		CreatedAt:   time.Now(),
 		liveHub:     hub,
 	}
+	r.emitLog("web", fmt.Sprintf("Direct Web démarré depuis %s: %s", senderHost(req), title))
 	r.setIncomingStream(stream)
 	defer r.clearIncomingStream(stream.ID, "disconnected")
 

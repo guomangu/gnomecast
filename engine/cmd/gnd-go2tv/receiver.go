@@ -32,6 +32,7 @@ type receiverRequest struct {
 	Port           int    `json:"port,omitempty"`
 	CastPort       int    `json:"cast_port,omitempty"`
 	MiracastPort   int    `json:"miracast_port,omitempty"`
+	MICEPort       int    `json:"mice_port,omitempty"`
 	EnableAirPlay  *bool  `json:"airplay,omitempty"`
 	EnableCast     *bool  `json:"cast,omitempty"`
 	EnableDLNA     *bool  `json:"dlna,omitempty"`
@@ -52,6 +53,7 @@ type receiverConfig struct {
 	Port           int
 	CastPort       int
 	MiracastPort   int
+	MICEPort       int
 	EnableAirPlay  bool
 	EnableCast     bool
 	EnableDLNA     bool
@@ -73,8 +75,9 @@ type incomingStream struct {
 	Live        bool
 	CreatedAt   time.Time
 
-	liveHub *liveBroadcaster // Non-nil for live streams (AirPlay mirroring, Miracast RTP/TS, Web live)
-	cleanup func()
+	resolveMu sync.Mutex
+	liveHub   *liveBroadcaster // Non-nil for live streams (AirPlay mirroring, Miracast RTP/TS, Web live)
+	cleanup   func()
 }
 
 // liveBroadcaster fans out a live byte stream (MPEG-TS, H.264, WebM) to one or
@@ -177,6 +180,7 @@ type castReceiver struct {
 	httpPort int
 	castPort int
 	wfdPort  int
+	micePort int
 	webURL   string
 
 	emit func(message)
@@ -198,7 +202,7 @@ type castReceiver struct {
 	latestStream  string
 	relays        map[string]*activeRelay
 	relayHLSDirs  map[string]string
-	relayTSPipes  map[string]io.Reader
+	relayTSHubs   map[string]*liveBroadcaster
 	relaySeq      atomic.Uint64
 	pairKeys      *pairCache
 	pendingPIN    chan string
@@ -327,7 +331,7 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		streams:       make(map[string]*incomingStream),
 		relays:        make(map[string]*activeRelay),
 		relayHLSDirs:  make(map[string]string),
-		relayTSPipes:  make(map[string]io.Reader),
+		relayTSHubs:   make(map[string]*liveBroadcaster),
 		pairKeys:      &pairCache{},
 		volume:        100,
 		playbackState: "STOPPED",
@@ -375,7 +379,7 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		_ = r.httpServer.Serve(ln)
+		_ = r.httpServer.Serve(newRTSPHTTPListener(ln))
 	}()
 
 	// Start Google Cast V2 TLS receiver if enabled.
@@ -387,12 +391,13 @@ func newCastReceiver(parent context.Context, cfg receiverConfig, emit func(messa
 		}
 	}
 
-	// Start Miracast / WFD RTSP receiver if enabled.
+	// Start Miracast / WFD RTSP + MS-MICE receiver if enabled.
 	if cfg.EnableMiracast {
-		wfdSrv, err := startMiracastReceiver(r, cfg.MiracastPort)
+		wfdSrv, err := startMiracastReceiver(r, cfg.MiracastPort, cfg.MICEPort)
 		if err == nil {
 			r.wfdSrv = wfdSrv
 			r.wfdPort = wfdSrv.port
+			r.micePort = wfdSrv.micePort
 		}
 	}
 
@@ -442,21 +447,22 @@ func (r *castReceiver) startMDNS(ip net.IP) {
 	if r.cfg.EnableAirPlay {
 		publish(r.cfg.Name, "_airplay._tcp", r.httpPort, []string{
 			"deviceid=" + r.deviceID,
-			"features=0x5A7FFFF7,0x1E",
+			"features=" + airplayOpenFeaturesHex,
 			"flags=0x4",
 			"gnomecast=1",
-			"model=AppleTV3,2",
+			"model=AppleTV2,1",
 			"pi=" + r.uuid,
 			"srcvers=220.68",
 			"vv=2",
 		})
 		macHex := strings.ReplaceAll(r.deviceID, ":", "")
 		publish(macHex+"@"+r.cfg.Name, "_raop._tcp", r.httpPort, []string{
-			"am=AppleTV3,2",
+			"am=AppleTV2,1",
 			"ch=2",
 			"cn=0,1,2,3",
 			"da=true",
 			"et=0,3,5",
+			"gnomecast=1",
 			"md=0,1,2",
 			"sr=44100",
 			"ss=16",
@@ -472,6 +478,7 @@ func (r *castReceiver) startMDNS(ip net.IP) {
 			"cd=" + idHex[:16],
 			"ve=05",
 			"md=Gnomecast",
+			"gnomecast=1",
 			"ic=/setup/icon.png",
 			"fn=" + r.cfg.Name,
 			"ca=4101",
@@ -480,11 +487,19 @@ func (r *castReceiver) startMDNS(ip net.IP) {
 			"rs=",
 		})
 	}
-	if r.wfdSrv != nil && r.wfdPort > 0 {
-		publish(r.cfg.Name, "_display._tcp", r.wfdPort, []string{
-			"name=" + r.cfg.Name,
-			fmt.Sprintf("port=%d", r.wfdPort),
-		})
+	if r.wfdSrv != nil {
+		dispPort := r.micePort
+		if dispPort <= 0 {
+			dispPort = r.wfdPort
+		}
+		if dispPort > 0 {
+			publish(r.cfg.Name, "_display._tcp", dispPort, []string{
+				"auth=0",
+				"gnomecast=1",
+				"name=" + r.cfg.Name,
+				fmt.Sprintf("port=%d", dispPort),
+			})
+		}
 	}
 }
 
@@ -535,6 +550,18 @@ func streamExtension(stream *incomingStream) string {
 	default:
 		return ".mp4"
 	}
+}
+
+func (r *castReceiver) emitLog(proto, text string) {
+	if r == nil || r.emit == nil || text == "" {
+		return
+	}
+	r.emit(message{
+		"v":        1,
+		"event":    "receiver_log",
+		"protocol": proto,
+		"message":  text,
+	})
 }
 
 func (r *castReceiver) localRelayURL(stream *incomingStream) string {
@@ -802,6 +829,7 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					Port:           port,
 					CastPort:       req.CastPort,
 					MiracastPort:   req.MiracastPort,
+					MICEPort:       req.MICEPort,
 					EnableAirPlay:  boolDefault(req.EnableAirPlay, true),
 					EnableCast:     boolDefault(req.EnableCast, true),
 					EnableDLNA:     boolDefault(req.EnableDLNA, true),
@@ -814,15 +842,21 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					continue
 				}
 				active = srv
+				ifaceName := ""
+				if srv.iface != nil {
+					ifaceName = srv.iface.Name
+				}
 				send(message{
 					"v":             1,
 					"reply":         req.ID,
 					"ok":            true,
 					"name":          srv.cfg.Name,
+					"interface":     ifaceName,
 					"ip":            srv.ip,
 					"port":          srv.httpPort,
 					"cast_port":     srv.castPort,
 					"miracast_port": srv.wfdPort,
+					"mice_port":     srv.micePort,
 					"web_url":       srv.webURL,
 					"protocols":     srv.protocolsList(),
 				})
@@ -830,10 +864,12 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					"v":             1,
 					"event":         "receiver_ready",
 					"name":          srv.cfg.Name,
+					"interface":     ifaceName,
 					"ip":            srv.ip,
 					"port":          srv.httpPort,
 					"cast_port":     srv.castPort,
 					"miracast_port": srv.wfdPort,
+					"mice_port":     srv.micePort,
 					"web_url":       srv.webURL,
 					"protocols":     srv.protocolsList(),
 				})
@@ -851,16 +887,22 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					continue
 				}
 				stream := active.getActiveStream()
+				ifaceName := ""
+				if active.iface != nil {
+					ifaceName = active.iface.Name
+				}
 				resp := message{
 					"v":             1,
 					"reply":         req.ID,
 					"ok":            true,
 					"running":       true,
 					"name":          active.cfg.Name,
+					"interface":     ifaceName,
 					"ip":            active.ip,
 					"port":          active.httpPort,
 					"cast_port":     active.castPort,
 					"miracast_port": active.wfdPort,
+					"mice_port":     active.micePort,
 					"web_url":       active.webURL,
 					"protocols":     active.protocolsList(),
 				}

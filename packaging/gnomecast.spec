@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name: gnomecast
 Version: 0.1.0
-Release: 0.34.preview39%{?dist}
+Release: 0.35.preview40%{?dist}
 Summary: Gnomecast local network display and media sender (preview)
 License: GPL-3.0-or-later AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0 AND Apache-2.0
 Source0: gnomecast.tar
@@ -17,6 +17,7 @@ Recommends: gstreamer1-plugin-libav
 Recommends: google-noto-sans-arabic-vf-fonts
 Recommends: xdg-desktop-portal-gnome
 Recommends: avahi
+Recommends: yt-dlp
 
 %description
 GTK sender derived from GNOME Network Displays and Go2TV.

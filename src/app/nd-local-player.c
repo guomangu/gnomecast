@@ -13,7 +13,9 @@ struct _NdLocalPlayer
   guint        bus_watch_id;
   gchar       *uri;
   gchar       *title;
+  gboolean     live;
   gboolean     muted;
+  gboolean     has_video_frame;
 
   /* Thread-safe frame handoff from GStreamer streaming thread to GTK main thread */
   GMutex       frame_lock;
@@ -25,6 +27,9 @@ struct _NdLocalPlayer
 
   /* Inline UI widgets */
   GtkLabel    *title_label;
+  GtkStack    *view_stack;
+  GtkImage    *status_icon;
+  GtkLabel    *status_label;
   GtkPicture  *inline_picture;
   GtkButton   *mute_btn;
   GtkButton   *fullscreen_btn;
@@ -60,9 +65,12 @@ apply_frame_idle (gpointer user_data)
   g_autoptr(GdkTexture) tex = gdk_memory_texture_new (
     w, h, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, stride);
 
-  if (self->inline_picture)
+  self->has_video_frame = TRUE;
+  if (self->view_stack && GTK_IS_STACK (self->view_stack))
+    gtk_stack_set_visible_child_name (self->view_stack, "video");
+  if (self->inline_picture && GTK_IS_PICTURE (self->inline_picture))
     gtk_picture_set_paintable (self->inline_picture, GDK_PAINTABLE (tex));
-  if (self->popout_picture)
+  if (self->popout_picture && GTK_IS_PICTURE (self->popout_picture))
     gtk_picture_set_paintable (self->popout_picture, GDK_PAINTABLE (tex));
 
   return G_SOURCE_REMOVE;
@@ -114,10 +122,13 @@ on_new_video_sample (GstAppSink *sink, gpointer user_data)
 static void
 update_mute_ui (NdLocalPlayer *self)
 {
-  gtk_button_set_icon_name (self->mute_btn,
-                            self->muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic");
-  gtk_widget_set_tooltip_text (GTK_WIDGET (self->mute_btn),
-                               self->muted ? _("Unmute local audio on Fedora") : _("Mute local audio on Fedora"));
+  if (self->mute_btn && GTK_IS_BUTTON (self->mute_btn))
+    {
+      gtk_button_set_icon_name (self->mute_btn,
+                                self->muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->mute_btn),
+                                   self->muted ? _("Unmute local audio on Fedora") : _("Mute local audio on Fedora"));
+    }
   if (self->pipeline)
     g_object_set (self->pipeline, "mute", self->muted, NULL);
 }
@@ -175,9 +186,12 @@ open_popout_clicked (GtkButton *btn, NdLocalPlayer *self)
   gtk_picture_set_content_fit (GTK_PICTURE (pic), GTK_CONTENT_FIT_CONTAIN);
   gtk_widget_set_hexpand (pic, TRUE);
   gtk_widget_set_vexpand (pic, TRUE);
-  GdkPaintable *cur = gtk_picture_get_paintable (self->inline_picture);
-  if (cur)
-    gtk_picture_set_paintable (GTK_PICTURE (pic), cur);
+  if (self->inline_picture)
+    {
+      GdkPaintable *cur = gtk_picture_get_paintable (self->inline_picture);
+      if (cur)
+        gtk_picture_set_paintable (GTK_PICTURE (pic), cur);
+    }
   gtk_window_set_child (GTK_WINDOW (win), pic);
 
   self->popout_window = GTK_WINDOW (win);
@@ -212,26 +226,100 @@ static gboolean
 on_bus_message (GstBus *bus, GstMessage *msg, gpointer user_data)
 {
   NdLocalPlayer *self = ND_LOCAL_PLAYER (user_data);
-  if (GST_MESSAGE_TYPE (msg) == GST_MESSAGE_ERROR)
+  switch (GST_MESSAGE_TYPE (msg))
     {
-      g_autoptr(GError) err = NULL;
-      g_autofree gchar *dbg = NULL;
-      gst_message_parse_error (msg, &err, &dbg);
-      g_autofree gchar *txt = g_strdup_printf (_("Local preview error: %s"),
-                                               err ? err->message : _("unplayable stream"));
-      if (self->title_label)
-        gtk_label_set_text (self->title_label, txt);
-    }
-  else if (GST_MESSAGE_TYPE (msg) == GST_MESSAGE_STATE_CHANGED &&
-           GST_MESSAGE_SRC (msg) == GST_OBJECT (self->pipeline))
-    {
-      GstState new_state;
-      gst_message_parse_state_changed (msg, NULL, &new_state, NULL);
-      if (new_state == GST_STATE_PLAYING && self->title_label && self->title)
-        {
-          g_autofree gchar *txt = g_strdup_printf (_("Local preview (Fedora): %s"), self->title);
+    case GST_MESSAGE_ERROR:
+      {
+        g_autoptr(GError) err = NULL;
+        g_autofree gchar *dbg = NULL;
+        gst_message_parse_error (msg, &err, &dbg);
+        g_warning ("NdLocalPlayer error: %s (%s)",
+                   err ? err->message : "unknown", dbg ? dbg : "");
+        g_autofree gchar *txt = g_strdup_printf (_("Local preview error: %s"),
+                                                 err ? err->message : _("unplayable stream"));
+        if (self->title_label)
           gtk_label_set_text (self->title_label, txt);
+        if (self->status_icon)
+          gtk_image_set_from_icon_name (self->status_icon, "dialog-warning-symbolic");
+        if (self->status_label)
+          gtk_label_set_text (self->status_label, txt);
+        if (self->view_stack && !self->has_video_frame)
+          gtk_stack_set_visible_child_name (self->view_stack, "status");
+        break;
+      }
+    case GST_MESSAGE_BUFFERING:
+      {
+        gint pct = 0;
+        gst_message_parse_buffering (msg, &pct);
+        if (!self->has_video_frame && self->status_label)
+          {
+            g_autofree gchar *txt = g_strdup_printf (_("Buffering stream… %d%%"), pct);
+            gtk_label_set_text (self->status_label, txt);
+          }
+        break;
+      }
+    case GST_MESSAGE_TAG:
+      {
+        GstTagList *tags = NULL;
+        gst_message_parse_tag (msg, &tags);
+        if (tags)
+          {
+            g_autofree gchar *tag_title = NULL;
+            g_autofree gchar *audio_codec = NULL;
+            if (gst_tag_list_get_string (tags, GST_TAG_TITLE, &tag_title) && tag_title && *tag_title)
+              {
+                g_free (self->title);
+                self->title = g_strdup (tag_title);
+                if (self->title_label)
+                  {
+                    g_autofree gchar *txt = g_strdup_printf (_("Local preview (Fedora): %s"), self->title);
+                    gtk_label_set_text (self->title_label, txt);
+                  }
+              }
+            if (!self->has_video_frame &&
+                gst_tag_list_get_string (tags, GST_TAG_AUDIO_CODEC, &audio_codec) && audio_codec &&
+                self->status_label)
+              {
+                g_autofree gchar *txt = g_strdup_printf (_("Audio playing (%s) — %s"),
+                                                         audio_codec,
+                                                         self->title ? self->title : _("Incoming Stream"));
+                gtk_label_set_text (self->status_label, txt);
+                if (self->status_icon)
+                  gtk_image_set_from_icon_name (self->status_icon, "audio-x-generic-symbolic");
+              }
+            gst_tag_list_unref (tags);
+          }
+        break;
+      }
+    case GST_MESSAGE_STATE_CHANGED:
+      if (GST_MESSAGE_SRC (msg) == GST_OBJECT (self->pipeline))
+        {
+          GstState new_state;
+          gst_message_parse_state_changed (msg, NULL, &new_state, NULL);
+          if (new_state == GST_STATE_PLAYING)
+            {
+              if (self->title_label && self->title)
+                {
+                  g_autofree gchar *txt = g_strdup_printf (_("Local preview (Fedora): %s"), self->title);
+                  gtk_label_set_text (self->title_label, txt);
+                }
+              if (!self->has_video_frame && self->status_label)
+                {
+                  if (self->status_icon)
+                    gtk_image_set_from_icon_name (self->status_icon, "audio-x-generic-symbolic");
+                  g_autofree gchar *txt = g_strdup_printf (_("Playing on Fedora — %s"),
+                                                           self->title ? self->title : _("Incoming Stream"));
+                  gtk_label_set_text (self->status_label, txt);
+                }
+            }
         }
+      break;
+    case GST_MESSAGE_EOS:
+      if (!self->has_video_frame && self->status_label)
+        gtk_label_set_text (self->status_label, _("Stream ended"));
+      break;
+    default:
+      break;
     }
   return TRUE;
 }
@@ -251,12 +339,15 @@ nd_local_player_stop (NdLocalPlayer *self)
   g_clear_handle_id (&self->frame_idle_id, g_source_remove);
   g_mutex_unlock (&self->frame_lock);
 
+  self->has_video_frame = FALSE;
   g_clear_pointer (&self->uri, g_free);
   g_clear_pointer (&self->title, g_free);
   if (self->inline_picture && GTK_IS_PICTURE (self->inline_picture))
     gtk_picture_set_paintable (self->inline_picture, NULL);
   if (self->popout_picture && GTK_IS_PICTURE (self->popout_picture))
     gtk_picture_set_paintable (self->popout_picture, NULL);
+  if (self->view_stack && GTK_IS_STACK (self->view_stack))
+    gtk_stack_set_visible_child_name (self->view_stack, "status");
   if (GTK_IS_WIDGET (self))
     gtk_widget_set_visible (GTK_WIDGET (self), FALSE);
 }
@@ -265,6 +356,7 @@ void
 nd_local_player_play (NdLocalPlayer *self,
                       const gchar   *uri,
                       const gchar   *title,
+                      gboolean       live,
                       gboolean       muted)
 {
   g_return_if_fail (ND_IS_LOCAL_PLAYER (self));
@@ -274,10 +366,18 @@ nd_local_player_play (NdLocalPlayer *self,
 
   self->uri = g_strdup (uri);
   self->title = g_strdup (title ? title : _("Incoming Stream"));
+  self->live = live;
   self->muted = muted;
+  self->has_video_frame = FALSE;
 
   g_autofree gchar *lbl = g_strdup_printf (_("Local preview (Fedora): %s"), self->title);
   gtk_label_set_text (self->title_label, lbl);
+  if (self->status_icon)
+    gtk_image_set_from_icon_name (self->status_icon, "media-playback-start-symbolic");
+  if (self->status_label)
+    gtk_label_set_text (self->status_label, _("Connecting to incoming stream…"));
+  if (self->view_stack)
+    gtk_stack_set_visible_child_name (self->view_stack, "status");
   update_mute_ui (self);
 
   /* Build GStreamer playbin -> BGRA appsink (zero extra GTK4 plugin dependency). */
@@ -299,7 +399,13 @@ nd_local_player_play (NdLocalPlayer *self,
 
   g_autoptr(GstCaps) caps = gst_caps_from_string ("video/x-raw,format=BGRA");
   g_object_set (capsf, "caps", caps, NULL);
-  g_object_set (appsink, "emit-signals", FALSE, "sync", TRUE, "drop", TRUE, "max-buffers", 2, NULL);
+  /* Disable clock sync on live streams so frames display immediately without stalling. */
+  g_object_set (appsink,
+                "emit-signals", FALSE,
+                "sync", !live,
+                "drop", TRUE,
+                "max-buffers", 2,
+                NULL);
 
   GstAppSinkCallbacks cbs = { 0 };
   cbs.new_sample = on_new_video_sample;
@@ -345,6 +451,11 @@ nd_local_player_dispose (GObject *object)
       gtk_window_destroy (win);
     }
   self->inline_picture = NULL;
+  self->view_stack = NULL;
+  self->status_icon = NULL;
+  self->status_label = NULL;
+  self->title_label = NULL;
+  self->mute_btn = NULL;
   G_OBJECT_CLASS (nd_local_player_parent_class)->dispose (object);
 }
 
@@ -401,10 +512,32 @@ nd_local_player_init (NdLocalPlayer *self)
   gtk_box_append (GTK_BOX (self), bar);
 
   GtkWidget *frame = gtk_frame_new (NULL);
+  self->view_stack = GTK_STACK (gtk_stack_new ());
+  gtk_widget_set_size_request (GTK_WIDGET (self->view_stack), 320, 180);
+
+  GtkWidget *status_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+  gtk_widget_set_halign (status_box, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (status_box, GTK_ALIGN_CENTER);
+  gtk_widget_set_margin_top (status_box, 16);
+  gtk_widget_set_margin_bottom (status_box, 16);
+  gtk_widget_set_margin_start (status_box, 16);
+  gtk_widget_set_margin_end (status_box, 16);
+  self->status_icon = GTK_IMAGE (gtk_image_new_from_icon_name ("media-playback-start-symbolic"));
+  gtk_image_set_pixel_size (self->status_icon, 40);
+  self->status_label = GTK_LABEL (gtk_label_new (_("Waiting for media…")));
+  gtk_label_set_wrap (self->status_label, TRUE);
+  gtk_label_set_justify (self->status_label, GTK_JUSTIFY_CENTER);
+  gtk_widget_add_css_class (GTK_WIDGET (self->status_label), "dim-label");
+  gtk_box_append (GTK_BOX (status_box), GTK_WIDGET (self->status_icon));
+  gtk_box_append (GTK_BOX (status_box), GTK_WIDGET (self->status_label));
+  gtk_stack_add_named (self->view_stack, status_box, "status");
+
   self->inline_picture = GTK_PICTURE (gtk_picture_new ());
   gtk_picture_set_content_fit (self->inline_picture, GTK_CONTENT_FIT_CONTAIN);
-  gtk_widget_set_size_request (GTK_WIDGET (self->inline_picture), 320, 180);
-  gtk_frame_set_child (GTK_FRAME (frame), GTK_WIDGET (self->inline_picture));
+  gtk_stack_add_named (self->view_stack, GTK_WIDGET (self->inline_picture), "video");
+  gtk_stack_set_visible_child_name (self->view_stack, "status");
+
+  gtk_frame_set_child (GTK_FRAME (frame), GTK_WIDGET (self->view_stack));
   gtk_box_append (GTK_BOX (self), frame);
 }
 

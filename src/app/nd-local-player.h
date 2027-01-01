@@ -16,6 +16,7 @@ GtkWidget *nd_local_player_new       (void);
 void       nd_local_player_play      (NdLocalPlayer *self,
                                       const gchar   *uri,
                                       const gchar   *title,
+                                      gboolean       live,
                                       gboolean       muted);
 void       nd_local_player_set_muted (NdLocalPlayer *self,
                                       gboolean       muted);

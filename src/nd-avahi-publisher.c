@@ -42,6 +42,7 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
                             guint             http_port,
                             guint             cast_port,
                             guint             miracast_port,
+                            guint             mice_port,
                             gboolean          enable_airplay,
                             gboolean          enable_cast,
                             gboolean          enable_miracast)
@@ -81,27 +82,28 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
       return;
     }
 
+  /* Publish strictly over IPv4 (AVAHI_PROTO_INET) on the exact resolved LAN
+   * interface so senders never receive unreachable VPN, loopback, or blocked
+   * IPv6 endpoints. */
   if (enable_airplay && http_port > 0)
     {
       g_autofree gchar *dev_kv = g_strdup_printf ("deviceid=%s", self->device_id);
       g_autofree gchar *pi_kv = g_strdup_printf ("pi=%s", self->uuid_hex);
       AvahiStringList *txt = avahi_string_list_new (
         dev_kv,
-        "features=0x5A7FFFF7,0x1E",
+        "features=0x3ABBB",
         "flags=0x4",
         "gnomecast=1",
-        "model=AppleTV3,2",
+        "model=AppleTV2,1",
         pi_kv,
         "srcvers=220.68",
         "vv=2",
         NULL);
       ga_entry_group_add_service_full_strlist (
-        self->group, ifindex, AVAHI_PROTO_UNSPEC, 0,
+        self->group, ifindex, AVAHI_PROTO_INET, 0,
         svc_name, "_airplay._tcp", NULL, NULL, (guint16) http_port, NULL, txt);
       avahi_string_list_free (txt);
 
-      g_autofree gchar *mac_plain = g_strdup (self->device_id);
-      g_strdelimit (mac_plain, ":", '\0');
       /* Build 12-hex MAC without colons for _raop._tcp */
       g_autoptr(GString) hex_mac = g_string_new ("");
       for (const gchar *p = self->device_id; *p; p++)
@@ -109,11 +111,12 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
           g_string_append_c (hex_mac, *p);
       g_autofree gchar *raop_name = g_strdup_printf ("%s@%s", hex_mac->str, svc_name);
       AvahiStringList *rtxt = avahi_string_list_new (
-        "am=AppleTV3,2",
+        "am=AppleTV2,1",
         "ch=2",
         "cn=0,1,2,3",
         "da=true",
         "et=0,3,5",
+        "gnomecast=1",
         "md=0,1,2",
         "sr=44100",
         "ss=16",
@@ -122,7 +125,7 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
         "vs=220.68",
         NULL);
       ga_entry_group_add_service_full_strlist (
-        self->group, ifindex, AVAHI_PROTO_UNSPEC, 0,
+        self->group, ifindex, AVAHI_PROTO_INET, 0,
         raop_name, "_raop._tcp", NULL, NULL, (guint16) http_port, NULL, rtxt);
       avahi_string_list_free (rtxt);
     }
@@ -146,19 +149,20 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
         "rs=",
         NULL);
       ga_entry_group_add_service_full_strlist (
-        self->group, ifindex, AVAHI_PROTO_UNSPEC, 0,
+        self->group, ifindex, AVAHI_PROTO_INET, 0,
         svc_name, "_googlecast._tcp", NULL, NULL, (guint16) cast_port, NULL, ctxt);
       avahi_string_list_free (ctxt);
     }
 
-  if (enable_miracast && miracast_port > 0)
+  guint disp_port = mice_port > 0 ? mice_port : miracast_port;
+  if (enable_miracast && disp_port > 0)
     {
       g_autofree gchar *name_kv = g_strdup_printf ("name=%s", svc_name);
-      g_autofree gchar *port_kv = g_strdup_printf ("port=%u", miracast_port);
-      AvahiStringList *mtxt = avahi_string_list_new (name_kv, port_kv, NULL);
+      g_autofree gchar *port_kv = g_strdup_printf ("port=%u", disp_port);
+      AvahiStringList *mtxt = avahi_string_list_new ("auth=0", "gnomecast=1", name_kv, port_kv, NULL);
       ga_entry_group_add_service_full_strlist (
-        self->group, ifindex, AVAHI_PROTO_UNSPEC, 0,
-        svc_name, "_display._tcp", NULL, NULL, (guint16) miracast_port, NULL, mtxt);
+        self->group, ifindex, AVAHI_PROTO_INET, 0,
+        svc_name, "_display._tcp", NULL, NULL, (guint16) disp_port, NULL, mtxt);
       avahi_string_list_free (mtxt);
     }
 
@@ -169,7 +173,8 @@ nd_avahi_publisher_publish (NdAvahiPublisher *self,
     }
   else
     {
-      g_debug ("NdAvahiPublisher: published services for %s via avahi-daemon", svc_name);
+      g_debug ("NdAvahiPublisher: published IPv4 services for %s on %s via avahi-daemon",
+               svc_name, (iface && *iface) ? iface : "all");
     }
 #endif
 }

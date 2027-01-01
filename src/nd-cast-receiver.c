@@ -9,6 +9,7 @@ enum {
   SIG_STREAM_STOPPED,
   SIG_RELAY_STATE,
   SIG_PAIRING_REQUIRED,
+  SIG_LOG,
   SIG_ERROR,
   SIG_STOPPED,
   N_SIGNALS
@@ -32,6 +33,7 @@ struct _NdCastReceiver
   guint       cfg_port;
   guint       cfg_cast_port;
   guint       cfg_miracast_port;
+  guint       cfg_mice_port;
   gboolean    cfg_airplay;
   gboolean    cfg_cast;
   gboolean    cfg_dlna;
@@ -40,9 +42,11 @@ struct _NdCastReceiver
 
   /* Runtime network endpoints */
   gchar      *ip;
+  gchar      *iface;
   guint       port;
   guint       cast_port;
   guint       miracast_port;
+  guint       mice_port;
   gchar      *web_url;
   gchar      *name;
 
@@ -107,9 +111,11 @@ clear_runtime_state (NdCastReceiver *self)
 {
   self->running = FALSE;
   g_clear_pointer (&self->ip, g_free);
+  g_clear_pointer (&self->iface, g_free);
   self->port = 0;
   self->cast_port = 0;
   self->miracast_port = 0;
+  self->mice_port = 0;
   g_clear_pointer (&self->web_url, g_free);
   g_clear_pointer (&self->name, g_free);
   clear_stream_state (self);
@@ -172,6 +178,11 @@ client_ready_cb (NdGoClient *client, gpointer data)
       json_builder_set_member_name (b, "miracast_port");
       json_builder_add_int_value (b, self->cfg_miracast_port);
     }
+  if (self->cfg_mice_port > 0)
+    {
+      json_builder_set_member_name (b, "mice_port");
+      json_builder_add_int_value (b, self->cfg_mice_port);
+    }
   json_builder_set_member_name (b, "airplay");
   json_builder_add_boolean_value (b, self->cfg_airplay);
   json_builder_set_member_name (b, "cast");
@@ -227,9 +238,12 @@ client_message_cb (NdGoClient *client, const gchar *json, gpointer data)
     {
       g_free (self->ip);
       self->ip = g_strdup (obj_string (obj, "ip"));
+      g_free (self->iface);
+      self->iface = g_strdup (obj_string (obj, "interface"));
       self->port = obj_uint (obj, "port");
       self->cast_port = obj_uint (obj, "cast_port");
       self->miracast_port = obj_uint (obj, "miracast_port");
+      self->mice_port = obj_uint (obj, "mice_port");
       g_free (self->web_url);
       self->web_url = g_strdup (obj_string (obj, "web_url"));
       g_free (self->name);
@@ -291,6 +305,17 @@ client_message_cb (NdGoClient *client, const gchar *json, gpointer data)
     {
       g_signal_emit (self, signals[SIG_PAIRING_REQUIRED], 0);
     }
+  else if (g_strcmp0 (event, "receiver_log") == 0)
+    {
+      const gchar *proto = obj_string (obj, "protocol");
+      const gchar *msg = obj_string (obj, "message");
+      if (msg && *msg)
+        {
+          g_debug ("NdCastReceiver [%s]: %s", proto ? proto : "receiver", msg);
+          g_signal_emit (self, signals[SIG_LOG], 0,
+                         proto ? proto : "receiver", msg);
+        }
+    }
 }
 
 static void
@@ -320,6 +345,7 @@ nd_cast_receiver_start (NdCastReceiver *self, const NdReceiverConfig *config)
   self->cfg_port = config->port;
   self->cfg_cast_port = config->cast_port;
   self->cfg_miracast_port = config->miracast_port;
+  self->cfg_mice_port = config->mice_port;
   self->cfg_airplay = config->enable_airplay;
   self->cfg_cast = config->enable_cast;
   self->cfg_dlna = config->enable_dlna;
@@ -492,9 +518,11 @@ nd_cast_receiver_send_pin (NdCastReceiver *self, const gchar *pin)
 
 gboolean     nd_cast_receiver_is_running        (NdCastReceiver *self) { return self->running; }
 const gchar *nd_cast_receiver_get_ip            (NdCastReceiver *self) { return self->ip; }
+const gchar *nd_cast_receiver_get_interface     (NdCastReceiver *self) { return self->iface; }
 guint        nd_cast_receiver_get_port          (NdCastReceiver *self) { return self->port; }
 guint        nd_cast_receiver_get_cast_port     (NdCastReceiver *self) { return self->cast_port; }
 guint        nd_cast_receiver_get_miracast_port (NdCastReceiver *self) { return self->miracast_port; }
+guint        nd_cast_receiver_get_mice_port     (NdCastReceiver *self) { return self->mice_port; }
 const gchar *nd_cast_receiver_get_web_url       (NdCastReceiver *self) { return self->web_url; }
 const gchar *nd_cast_receiver_get_name          (NdCastReceiver *self) { return self->name; }
 const gchar *nd_cast_receiver_get_stream_id     (NdCastReceiver *self) { return self->stream_id; }
@@ -541,6 +569,9 @@ nd_cast_receiver_class_init (NdCastReceiverClass *klass)
                                            G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
   signals[SIG_PAIRING_REQUIRED] = g_signal_new ("pairing-required", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
                                                 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+  signals[SIG_LOG] = g_signal_new ("log", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
+                                   0, NULL, NULL, NULL, G_TYPE_NONE, 2,
+                                   G_TYPE_STRING, G_TYPE_STRING);
   signals[SIG_ERROR] = g_signal_new ("error", ND_TYPE_CAST_RECEIVER, G_SIGNAL_RUN_LAST,
                                      0, NULL, NULL, NULL, G_TYPE_NONE, 2,
                                      G_TYPE_STRING, G_TYPE_STRING);

@@ -2,15 +2,19 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -84,9 +88,9 @@ func (r *castReceiver) handleRelayTS(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.mu.Lock()
-	src := r.relayTSPipes[relayID]
+	hub := r.relayTSHubs[relayID]
 	r.mu.Unlock()
-	if src == nil {
+	if hub == nil {
 		http.NotFound(w, req)
 		return
 	}
@@ -103,21 +107,65 @@ func (r *castReceiver) handleRelayTS(w http.ResponseWriter, req *http.Request) {
 	if flusher != nil {
 		flusher.Flush()
 	}
-	buf := make([]byte, 32*1024)
+	ch, unsub := hub.Subscribe()
+	defer unsub()
 	for {
-		n, err := src.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+		select {
+		case <-req.Context().Done():
+			return
+		case chunk, ok := <-ch:
+			if !ok {
+				return
+			}
+			if _, werr := w.Write(chunk); werr != nil {
 				return
 			}
 			if flusher != nil {
 				flusher.Flush()
 			}
 		}
-		if err != nil {
-			return
+	}
+}
+
+// rewriteHLSPlaylist rewrites relative segment/variant URIs inside an .m3u8
+// playlist to absolute URLs against baseRaw so clients reading via our local
+// proxy never hit 404s on relative segment paths.
+func rewriteHLSPlaylist(body []byte, baseRaw string) []byte {
+	baseURL, err := url.Parse(baseRaw)
+	if err != nil {
+		return body
+	}
+	var out bytes.Buffer
+	scanner := bufio.NewScanner(bytes.NewReader(body))
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			out.WriteString(line + "\n")
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			// Rewrite URI="..." attributes inside EXT-X-MAP / EXT-X-KEY / EXT-X-MEDIA tags.
+			if idx := strings.Index(line, `URI="`); idx >= 0 {
+				rest := line[idx+5:]
+				if end := strings.IndexByte(rest, '"'); end > 0 {
+					orig := rest[:end]
+					if ref, perr := url.Parse(orig); perr == nil && !ref.IsAbs() {
+						abs := baseURL.ResolveReference(ref).String()
+						line = line[:idx+5] + abs + rest[end:]
+					}
+				}
+			}
+			out.WriteString(line + "\n")
+			continue
+		}
+		if ref, perr := url.Parse(trimmed); perr == nil && !ref.IsAbs() {
+			out.WriteString(baseURL.ResolveReference(ref).String() + "\n")
+		} else {
+			out.WriteString(line + "\n")
 		}
 	}
+	return out.Bytes()
 }
 
 func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Request) {
@@ -167,6 +215,7 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 	if stream.liveHub != nil {
 		w.Header().Set("Content-Type", stream.ContentType)
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Accept-Ranges", "none")
 		w.WriteHeader(http.StatusOK)
 		if req.Method == http.MethodHead {
 			return
@@ -199,7 +248,16 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 	if stream.SourceURL != "" {
 		upstreamURL, resolvedType, resErr := r.resolvePlayableURL(req.Context(), stream)
 		if resErr != nil {
+			r.emitLog("relay", resErr.Error())
 			http.Error(w, resErr.Error(), http.StatusBadGateway)
+			return
+		}
+		if req.Method == http.MethodHead && stream.Live {
+			w.Header().Set("Content-Type", resolvedType)
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Accept-Ranges", "none")
+			w.Header().Set("transferMode.dlna.org", "Streaming")
+			w.WriteHeader(http.StatusOK)
 			return
 		}
 		proxyReq, err := http.NewRequestWithContext(req.Context(), req.Method, upstreamURL, nil)
@@ -207,7 +265,7 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 			http.Error(w, "invalid upstream URL", http.StatusBadGateway)
 			return
 		}
-		if rng := req.Header.Get("Range"); rng != "" {
+		if rng := req.Header.Get("Range"); rng != "" && !stream.Live {
 			proxyReq.Header.Set("Range", rng)
 		}
 		if ua := req.Header.Get("User-Agent"); ua != "" {
@@ -216,10 +274,33 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 		client := &http.Client{Timeout: 0}
 		resp, err := client.Do(proxyReq)
 		if err != nil {
+			r.emitLog("relay", fmt.Sprintf("Source inaccessible: %v", err))
 			http.Error(w, "upstream unreachable", http.StatusBadGateway)
 			return
 		}
 		defer resp.Body.Close()
+
+		ct := resp.Header.Get("Content-Type")
+		if ct == "" {
+			ct = resolvedType
+		}
+		isHLS := strings.Contains(strings.ToLower(ct), "mpegurl") || strings.Contains(strings.ToLower(upstreamURL), ".m3u8")
+
+		if isHLS && req.Method == http.MethodGet && resp.StatusCode == http.StatusOK {
+			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			if rerr != nil {
+				http.Error(w, "playlist read error", http.StatusBadGateway)
+				return
+			}
+			rewritten := rewriteHLSPlaylist(raw, resp.Request.URL.String())
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(rewritten)))
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(rewritten)
+			return
+		}
+
 		for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
 			if v := resp.Header.Get(hdr); v != "" {
 				w.Header().Set(hdr, v)
@@ -232,10 +313,28 @@ func (r *castReceiver) handleRelayStream(w http.ResponseWriter, req *http.Reques
 		w.Header().Set("transferMode.dlna.org", "Streaming")
 		w.Header().Set("contentFeatures.dlna.org", "DLNA.ORG_OP=01;DLNA.ORG_CI=0")
 		w.WriteHeader(resp.StatusCode)
-		if req.Method != http.MethodHead {
-			_, _ = io.Copy(w, resp.Body)
+		if req.Method == http.MethodHead {
+			return
 		}
-		return
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		buf := make([]byte, 32*1024)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					return
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
 	}
 
 	http.NotFound(w, req)
@@ -356,40 +455,67 @@ func isWebVideoPage(rawURL string) bool {
 }
 
 // resolvePlayableURL resolves HTML video page URLs (such as YouTube DIAL) into
-// a direct playable media URL using yt-dlp if available on the host.
+// a direct playable media URL using yt-dlp if available on the host, caching
+// the result per stream so concurrent preview & relays share a single lookup.
 func (r *castReceiver) resolvePlayableURL(ctx context.Context, stream *incomingStream) (string, string, error) {
+	stream.resolveMu.Lock()
+	defer stream.resolveMu.Unlock()
+
 	r.mu.Lock()
 	src := stream.SourceURL
 	ctype := stream.ContentType
 	r.mu.Unlock()
 
 	if src == "" {
-		return "", "", errors.New("flux sans URL média directe (pour YouTube, lancez une vidéo avec AirPlay, DLNA ou le QR code)")
+		return "", "", errors.New("flux sans URL média directe")
 	}
 	if !isWebVideoPage(src) {
 		return src, ctype, nil
 	}
 	ytdlp, err := exec.LookPath("yt-dlp")
 	if err != nil {
-		return "", "", errors.New("yt-dlp requis pour relayer une URL YouTube DIAL (installez yt-dlp ou utilisez AirPlay/DLNA/QR)")
+		return "", "", errors.New("yt-dlp requis pour lire une URL YouTube DIAL (installez yt-dlp)")
 	}
-	resCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	resCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(resCtx, ytdlp, "--no-playlist", "-g",
-		"-f", "best[ext=mp4][acodec!=none][vcodec!=none]/best[ext=mp4]/best", src)
+
+	formatSpec := "best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/bestaudio[ext=m4a]/bestaudio/best"
+	if strings.HasPrefix(strings.ToLower(ctype), "audio/") {
+		formatSpec = "bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
+	}
+	cmd := exec.CommandContext(resCtx, ytdlp, "--no-playlist", "--no-warnings",
+		"--print", "title", "--print", "url", "-f", formatSpec, src)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", "", errors.New("impossible d'extraire le flux YouTube via yt-dlp")
 	}
-	direct := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	if !strings.HasPrefix(direct, "http://") && !strings.HasPrefix(direct, "https://") {
-		return "", "", errors.New("URL directe YouTube invalide")
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var resolvedTitle, direct string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") {
+			direct = l
+		} else if resolvedTitle == "" && l != "" {
+			resolvedTitle = l
+		}
 	}
-	directType := guessMediaContentType(direct, "video/mp4")
+	if direct == "" {
+		return "", "", errors.New("URL directe YouTube introuvable")
+	}
+	directType := guessMediaContentType(direct, ctype)
+	if directType == "" {
+		directType = "video/mp4"
+	}
 	r.mu.Lock()
 	stream.SourceURL = direct
 	stream.ContentType = directType
+	if resolvedTitle != "" {
+		stream.Title = resolvedTitle
+	}
 	r.mu.Unlock()
+	if resolvedTitle != "" {
+		r.emitLog("dial", fmt.Sprintf("YouTube résolu: %s", resolvedTitle))
+	}
 	return direct, directType, nil
 }
 
@@ -398,11 +524,20 @@ func needsLiveTranscode(targetProto, contentType string, live bool) bool {
 	if live {
 		return true
 	}
-	if targetProto == "dlna" {
-		// Most DLNA TVs cannot play HLS (.m3u8) or WebM directly.
-		return strings.Contains(ct, "mpegurl") || strings.Contains(ct, "webm") || strings.Contains(ct, "h264")
+	if strings.Contains(ct, "octet-stream") || strings.Contains(ct, "h264") || strings.Contains(ct, "flv") {
+		return true
 	}
-	// Google Cast & AirPlay cannot play raw MPEG-TS or raw H.264 directly.
+	if targetProto == "dlna" {
+		// Most DLNA TVs cannot play HLS (.m3u8), WebM, Matroska, or Ogg/Opus reliably.
+		return strings.Contains(ct, "mpegurl") || strings.Contains(ct, "webm") ||
+			strings.Contains(ct, "matroska") || strings.Contains(ct, "ogg")
+	}
+	if targetProto == "airplay" {
+		// AirPlay video targets expect MP4/HLS H.264+AAC (not Matroska/WebM/MPEG-TS/Ogg).
+		return strings.Contains(ct, "mp2t") || strings.Contains(ct, "webm") ||
+			strings.Contains(ct, "matroska") || strings.Contains(ct, "ogg")
+	}
+	// Google Cast cannot play raw MPEG-TS or raw H.264 directly.
 	return strings.Contains(ct, "mp2t") || strings.Contains(ct, "h264")
 }
 
@@ -424,7 +559,6 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID, avMode
 		seq := r.relaySeq.Add(1)
 		relayID = fmt.Sprintf("rel-%d-%s", seq, stream.ID)
 	}
-	// Replace only an existing relay with the exact same relayID; other relays keep running!
 	r.stopRelay(relayID)
 
 	relayCtx, cancel := context.WithCancel(r.ctx)
@@ -442,6 +576,7 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID, avMode
 	r.mu.Unlock()
 
 	r.emitRelayState(relayID, stream.ID, "connecting", target.Name, target.Protocol, stream.Title)
+	r.emitLog("relay", fmt.Sprintf("Relais %s → %s (%s)", stream.Title, target.Name, target.Protocol))
 
 	r.wg.Add(1)
 	go func() {
@@ -466,14 +601,8 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID, avMode
 				relayErr = r.relayLiveStream(relayCtx, relayID, stream, target, local, dst.Addr().String(), avMode, economy, playing)
 				break
 			}
-			// Serve local file directly over our already-open receiver HTTP port!
 			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s%s", local, r.httpPort, stream.ID, streamExtension(stream))
-			req := request{
-				Route: target,
-				Source: sourceSpec{
-					Kind: "file",
-				},
-			}
+			req := request{Route: target, Source: sourceSpec{Kind: "file"}}
 			if target.Protocol == "dlna" {
 				relayErr = playDLNA(relayCtx, req, dst.Addr().String(), local, proxyURL, stream.ContentType, playing, nil, func() {})
 			} else if target.AirPlay1 {
@@ -496,12 +625,7 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID, avMode
 				break
 			}
 			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s%s", local, r.httpPort, stream.ID, streamExtension(stream))
-			req := request{
-				Route: target,
-				Source: sourceSpec{
-					Kind: "file",
-				},
-			}
+			req := request{Route: target, Source: sourceSpec{Kind: "file"}}
 			if target.Protocol == "dlna" {
 				relayErr = playDLNA(relayCtx, req, dst.Addr().String(), local, proxyURL, resolvedType, playing, nil, func() {})
 			} else if target.AirPlay1 {
@@ -516,6 +640,7 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID, avMode
 			return
 		}
 		if relayErr != nil {
+			r.emitLog("relay", fmt.Sprintf("Erreur relais vers %s: %v", target.Name, relayErr))
 			r.emitRelayState(relayID, stream.ID, "error", target.Name, target.Protocol, relayErr.Error())
 		} else {
 			r.emitRelayState(relayID, stream.ID, "idle", target.Name, target.Protocol, "")
@@ -540,6 +665,35 @@ func pickRelayVideoEncoder(ffmpegPath string) []string {
 	return []string{"-c:v", "mpeg2video", "-b:v", "6000k", "-pix_fmt", "yuv420p"}
 }
 
+type boundedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.buf.Len()+len(p) > b.max {
+		excess := b.buf.Len() + len(p) - b.max
+		if excess >= b.buf.Len() {
+			b.buf.Reset()
+		} else {
+			b.buf.Next(excess)
+		}
+	}
+	if len(p) > b.max {
+		p = p[len(p)-b.max:]
+	}
+	return b.buf.Write(p)
+}
+
+func (b *boundedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(b.buf.String())
+}
+
 // relayLiveStream adapts an incoming stream into live MPEG-TS (for DLNA) or
 // live HLS (for Google Cast / AirPlay) served directly on the receiver's
 // already-open HTTP port (no random blocked ephemeral ports!).
@@ -554,29 +708,37 @@ func (r *castReceiver) relayLiveStream(ctx context.Context, relayID string, stre
 		Source: sourceSpec{Kind: "desktop"},
 	}
 
-	scaleArgs := []string{}
-	if economy && avMode != "audio" {
-		scaleArgs = []string{"-vf", "scale=-2:min(720\\,ih)"}
+	isAudioSource := strings.HasPrefix(strings.ToLower(stream.ContentType), "audio/")
+	effectiveMode := avMode
+	if isAudioSource || target.AudioOnly {
+		effectiveMode = "audio"
+	}
+
+	// Ensure even width/height so libopenh264/libx264 never reject odd resolutions.
+	scaleFilter := "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+	if economy {
+		scaleFilter = "scale=trunc(iw/2)*2:min(720\\,trunc(ih/2)*2)"
 	}
 	vencArgs := pickRelayVideoEncoder(ffmpegPath)
+	stderrBuf := &boundedBuffer{max: 2048}
 
 	if target.Protocol == "dlna" {
 		args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-i", inputURL}
-		if avMode == "audio" {
+		if effectiveMode == "audio" {
 			args = append(args, "-vn", "-c:a", "aac", "-b:a", "192k", "-f", "mpegts", "pipe:1")
-		} else if avMode == "video" {
-			args = append(args, scaleArgs...)
-			args = append(args, "-an")
+		} else if effectiveMode == "video" {
+			args = append(args, "-vf", scaleFilter, "-an")
 			args = append(args, vencArgs...)
 			args = append(args, "-f", "mpegts", "pipe:1")
 		} else if stream.ContentType == "video/mp2t" && !economy {
 			args = append(args, "-c", "copy", "-f", "mpegts", "pipe:1")
 		} else {
-			args = append(args, scaleArgs...)
+			args = append(args, "-vf", scaleFilter)
 			args = append(args, vencArgs...)
 			args = append(args, "-c:a", "aac", "-b:a", "128k", "-f", "mpegts", "pipe:1")
 		}
 		cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+		cmd.Stderr = stderrBuf
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			return err
@@ -584,19 +746,46 @@ func (r *castReceiver) relayLiveStream(ctx context.Context, relayID string, stre
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+
+		hub := newLiveBroadcaster()
+		ffmpegDone := make(chan error, 1)
+		go func() {
+			defer hub.Close()
+			buf := make([]byte, 32*1024)
+			for {
+				n, rerr := stdout.Read(buf)
+				if n > 0 {
+					_, _ = hub.Write(buf[:n])
+				}
+				if rerr != nil {
+					break
+				}
+			}
+			ffmpegDone <- cmd.Wait()
+		}()
+		defer func() {
+			_ = cmd.Process.Kill()
+			hub.Close()
+			<-ffmpegDone
+		}()
 
 		r.mu.Lock()
-		r.relayTSPipes[relayID] = stdout
+		r.relayTSHubs[relayID] = hub
 		r.mu.Unlock()
 		defer func() {
 			r.mu.Lock()
-			delete(r.relayTSPipes, relayID)
+			delete(r.relayTSHubs, relayID)
 			r.mu.Unlock()
 		}()
 
 		mediaURL := fmt.Sprintf("http://%s:%d/relay/ts/%s/live.ts", local, r.httpPort, relayID)
-		return playDLNA(ctx, req, peer, local, mediaURL, "video/mp2t", playing, nil, func() {})
+		playErr := playDLNA(ctx, req, peer, local, mediaURL, "video/mp2t", playing, nil, func() {})
+		if playErr != nil {
+			if msg := stderrBuf.String(); msg != "" {
+				return fmt.Errorf("%w (ffmpeg: %s)", playErr, msg)
+			}
+		}
+		return playErr
 	}
 
 	// Google Cast & AirPlay: live HLS segmenter served on our open HTTP port!
@@ -609,15 +798,14 @@ func (r *castReceiver) relayLiveStream(ctx context.Context, relayID string, stre
 	playlist := filepath.Join(hlsDir, "playlist.m3u8")
 	segPattern := filepath.Join(hlsDir, "segment_%03d.ts")
 	args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-i", inputURL}
-	if avMode == "audio" {
+	if effectiveMode == "audio" {
 		args = append(args, "-vn", "-c:a", "aac", "-b:a", "192k")
-	} else if avMode == "video" {
-		args = append(args, scaleArgs...)
-		args = append(args, "-an")
+	} else if effectiveMode == "video" {
+		args = append(args, "-vf", scaleFilter, "-an")
 		args = append(args, vencArgs...)
 		args = append(args, "-g", "30")
 	} else {
-		args = append(args, scaleArgs...)
+		args = append(args, "-vf", scaleFilter)
 		args = append(args, vencArgs...)
 		args = append(args, "-g", "30", "-c:a", "aac", "-b:a", "128k")
 	}
@@ -628,22 +816,45 @@ func (r *castReceiver) relayLiveStream(ctx context.Context, relayID string, stre
 		playlist,
 	)
 	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	ffmpegDone := make(chan error, 1)
+	go func() {
+		ffmpegDone <- cmd.Wait()
+	}()
+	defer func() {
+		_ = cmd.Process.Kill()
+		<-ffmpegDone
+	}()
 
-	// Wait briefly for the first HLS playlist to appear.
-	deadline := time.Now().Add(8 * time.Second)
+	// Wait for the first HLS playlist to appear, or fail fast if FFmpeg exits early.
+	ready := false
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(playlist); err == nil {
+		if info, serr := os.Stat(playlist); serr == nil && info.Size() > 0 {
+			ready = true
 			break
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case err := <-ffmpegDone:
+			msg := stderrBuf.String()
+			if msg != "" {
+				return fmt.Errorf("transcodage FFmpeg échoué: %s", msg)
+			}
+			return fmt.Errorf("transcodage FFmpeg interrompu: %v", err)
 		case <-time.After(150 * time.Millisecond):
 		}
+	}
+	if !ready {
+		msg := stderrBuf.String()
+		if msg != "" {
+			return fmt.Errorf("flux source illisible par FFmpeg: %s", msg)
+		}
+		return errors.New("délai dépassé : aucune donnée reçue de la source")
 	}
 
 	r.mu.Lock()

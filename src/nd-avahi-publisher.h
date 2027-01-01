@@ -24,6 +24,7 @@ void nd_avahi_publisher_publish (NdAvahiPublisher *self,
                                  guint             http_port,
                                  guint             cast_port,
                                  guint             miracast_port,
+                                 guint             mice_port,
                                  gboolean          enable_airplay,
                                  gboolean          enable_cast,
                                  gboolean          enable_miracast);

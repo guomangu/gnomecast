@@ -21,18 +21,25 @@ for raw in sys.stdin:
         emit({
             "v": 1, "reply": rid, "ok": True,
             "name": req.get("name", "Gnomecast"),
+            "interface": req.get("interface", "lo"),
             "ip": "127.0.0.1", "port": port,
-            "cast_port": 8009, "miracast_port": 7236,
+            "cast_port": 8009, "miracast_port": 7236, "mice_port": 7250,
             "web_url": f"http://127.0.0.1:{port}/",
             "protocols": ["airplay", "dlna", "cast", "miracast", "web"],
         })
         emit({
             "v": 1, "event": "receiver_ready",
             "name": req.get("name", "Gnomecast"),
+            "interface": req.get("interface", "lo"),
             "ip": "127.0.0.1", "port": port,
-            "cast_port": 8009, "miracast_port": 7236,
+            "cast_port": 8009, "miracast_port": 7236, "mice_port": 7250,
             "web_url": f"http://127.0.0.1:{port}/",
             "protocols": ["airplay", "dlna", "cast", "miracast", "web"],
+        })
+        emit({
+            "v": 1, "event": "receiver_log",
+            "protocol": "airplay",
+            "message": "Lecture AirPlay depuis 192.168.1.99",
         })
         emit({
             "v": 1, "event": "incoming_stream",

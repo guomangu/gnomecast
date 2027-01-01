@@ -13,13 +13,27 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"howett.net/plist"
 )
 
+// airplayOpenFeatures advertises VideoV1 (0), Photo (1), VideoVolumeControl (3),
+// HLS (4), Slideshow (5), Screen (7), ScreenRotate (8), Audio (9),
+// AudioRedundant (11), PhotoCaching (13), Metadata (15-17) without FairPlay
+// DRM/Auth (2,12,14) or AirPlay 2 CoreUtilsPairing (38,48).
+const airplayOpenFeatures uint64 = 0x0003ABBB
+const airplayOpenFeaturesHex = "0x3ABBB"
+
 type airplayReceiver struct {
 	parent *castReceiver
+
+	mu        sync.Mutex
+	streamID  string
+	startedAt time.Time
+	paused    bool
+	pausePos  float64
 }
 
 func newAirPlayReceiver(parent *castReceiver) *airplayReceiver {
@@ -36,11 +50,21 @@ func (a *airplayReceiver) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/stop", a.handleStop)
 	mux.HandleFunc("/playback-info", a.handlePlaybackInfo)
 	mux.HandleFunc("/reverse", a.handleReverse)
+	mux.HandleFunc("/feedback", a.handleNoopOK)
 	mux.HandleFunc("/stream.xml", a.handleStreamXML)
 	mux.HandleFunc("/stream", a.handleMirrorStream)
 	mux.HandleFunc("/fp-setup", a.handleFPSetup)
 	mux.HandleFunc("/setProperty", a.handleNoopOK)
 	mux.HandleFunc("/getProperty", a.handleNoopOK)
+	mux.HandleFunc("/rtsp-options", a.handleRTSPOptions)
+	mux.HandleFunc("/rtsp", a.handleRTSPControl)
+}
+
+func echoAirPlayHeaders(w http.ResponseWriter, r *http.Request) {
+	if sid := r.Header.Get("X-Apple-Session-ID"); sid != "" {
+		w.Header().Set("X-Apple-Session-ID", sid)
+	}
+	w.Header().Set("Server", "AirTunes/220.68")
 }
 
 func senderHost(r *http.Request) string {
@@ -51,7 +75,49 @@ func senderHost(r *http.Request) string {
 	return host
 }
 
+func (a *airplayReceiver) currentPosition() float64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.streamID == "" {
+		return 0
+	}
+	if a.paused {
+		return a.pausePos
+	}
+	if a.startedAt.IsZero() {
+		return 0
+	}
+	return a.pausePos + time.Since(a.startedAt).Seconds()
+}
+
+func (a *airplayReceiver) handleRTSPOptions(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
+	w.Header().Set("Public", "ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER, POST, GET")
+	w.WriteHeader(http.StatusOK)
+}
+
+func (a *airplayReceiver) handleRTSPControl(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64*1024))
+	switch strings.ToUpper(r.Method) {
+	case "TEARDOWN":
+		a.mu.Lock()
+		sid := a.streamID
+		a.streamID = ""
+		a.mu.Unlock()
+		if sid != "" {
+			a.parent.clearIncomingStream(sid, "sender_stopped")
+		}
+		w.WriteHeader(http.StatusOK)
+	case "OPTIONS":
+		a.handleRTSPOptions(w, r)
+	default:
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
 func (a *airplayReceiver) handleServerInfo(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -59,41 +125,43 @@ func (a *airplayReceiver) handleServerInfo(w http.ResponseWriter, r *http.Reques
 	<key>deviceid</key>
 	<string>%s</string>
 	<key>features</key>
-	<integer>119</integer>
+	<integer>%d</integer>
 	<key>model</key>
-	<string>AppleTV3,2</string>
+	<string>AppleTV2,1</string>
 	<key>protovers</key>
 	<string>1.0</string>
 	<key>srcvers</key>
 	<string>220.68</string>
 </dict>
 </plist>
-`, a.parent.deviceID)
+`, a.parent.deviceID, airplayOpenFeatures)
 	w.Header().Set("Content-Type", "text/x-apple-plist+xml")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
 }
 
 func (a *airplayReceiver) handleInfo(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	info := map[string]any{
 		"deviceID":      a.parent.deviceID,
 		"macAddress":    a.parent.deviceID,
-		"model":         "AppleTV3,2",
+		"model":         "AppleTV2,1",
 		"name":          a.parent.cfg.Name,
+		"pi":            a.parent.uuid,
 		"sourceVersion": "220.68",
-		"features":      uint64(0x5A7FFFF7),
-		"statusFlags":   uint64(0x44),
+		"features":      airplayOpenFeatures,
+		"statusFlags":   uint64(0x4),
 		"displays": []map[string]any{
 			{
-				"width":           1920,
-				"height":          1080,
-				"widthPhysical":   0,
-				"heightPhysical":  0,
-				"refreshRate":     60.0,
-				"maxFPS":          60,
-				"overscanned":     false,
-				"features":        14,
-				"uuid":            a.parent.uuid,
+				"width":          1920,
+				"height":         1080,
+				"widthPhysical":  0,
+				"heightPhysical": 0,
+				"refreshRate":    60.0,
+				"maxFPS":         60,
+				"overscanned":    false,
+				"features":       14,
+				"uuid":           a.parent.uuid,
 			},
 		},
 	}
@@ -108,6 +176,7 @@ func (a *airplayReceiver) handleInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *airplayReceiver) handlePlay(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -138,6 +207,19 @@ func (a *airplayReceiver) handlePlay(w http.ResponseWriter, r *http.Request) {
 		Live:        live,
 		CreatedAt:   time.Now(),
 	}
+
+	a.mu.Lock()
+	prevID := a.streamID
+	a.streamID = stream.ID
+	a.startedAt = time.Now()
+	a.paused = false
+	a.pausePos = startPos
+	a.mu.Unlock()
+
+	if prevID != "" {
+		a.parent.clearIncomingStream(prevID, "replaced")
+	}
+	a.parent.emitLog("airplay", fmt.Sprintf("Lecture AirPlay depuis %s: %s", senderHost(r), title))
 	a.parent.setIncomingStream(stream)
 	if startPos > 0 {
 		a.parent.emitControl("seek", startPos)
@@ -151,7 +233,19 @@ func parseAirPlayPlayBody(body []byte, contentType string) (string, float64) {
 		strings.Contains(strings.ToLower(contentType), "plist") {
 		var payload map[string]any
 		if _, err := plist.Unmarshal(body, &payload); err == nil {
-			loc, _ := payload["Content-Location"].(string)
+			loc := firstNonEmptyString(payload["Content-Location"], payload["url"], payload["URL"])
+			if loc == "" {
+				if item, ok := payload["item"].(map[string]any); ok {
+					loc = firstNonEmptyString(item["Content-Location"], item["url"], item["URL"])
+				}
+			}
+			if loc == "" {
+				if items, ok := payload["items"].([]any); ok && len(items) > 0 {
+					if first, ok := items[0].(map[string]any); ok {
+						loc = firstNonEmptyString(first["Content-Location"], first["url"], first["URL"])
+					}
+				}
+			}
 			var pos float64
 			switch v := payload["Start-Position"].(type) {
 			case float64:
@@ -190,7 +284,17 @@ func parseAirPlayPlayBody(body []byte, contentType string) (string, float64) {
 	return loc, pos
 }
 
+func firstNonEmptyString(vals ...any) string {
+	for _, v := range vals {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
 func (a *airplayReceiver) handlePhoto(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	if r.Method != http.MethodPut && r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -233,15 +337,31 @@ func (a *airplayReceiver) handlePhoto(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   time.Now(),
 		cleanup:     func() { _ = os.Remove(path) },
 	}
+	a.mu.Lock()
+	prevID := a.streamID
+	a.streamID = stream.ID
+	a.startedAt = time.Now()
+	a.paused = false
+	a.pausePos = 0
+	a.mu.Unlock()
+	if prevID != "" {
+		a.parent.clearIncomingStream(prevID, "replaced")
+	}
+	a.parent.emitLog("airplay", fmt.Sprintf("Photo AirPlay reçue depuis %s", senderHost(r)))
 	a.parent.setIncomingStream(stream)
 	w.WriteHeader(http.StatusOK)
 }
 
 func (a *airplayReceiver) handleScrub(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	if r.Method == http.MethodGet {
 		a.parent.mu.Lock()
-		dur, pos := a.parent.durationSec, a.parent.positionSec
+		dur := a.parent.durationSec
 		a.parent.mu.Unlock()
+		pos := a.currentPosition()
+		if dur < pos {
+			dur = pos
+		}
 		w.Header().Set("Content-Type", "text/parameters")
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, "duration: %.6f\nposition: %.6f\n", dur, pos)
@@ -249,6 +369,10 @@ func (a *airplayReceiver) handleScrub(w http.ResponseWriter, r *http.Request) {
 	}
 	if posStr := r.URL.Query().Get("position"); posStr != "" {
 		if pos, err := strconv.ParseFloat(posStr, 64); err == nil {
+			a.mu.Lock()
+			a.pausePos = pos
+			a.startedAt = time.Now()
+			a.mu.Unlock()
 			a.parent.emitControl("seek", pos)
 		}
 	}
@@ -256,11 +380,24 @@ func (a *airplayReceiver) handleScrub(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *airplayReceiver) handleRate(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	valStr := r.URL.Query().Get("value")
 	if val, err := strconv.ParseFloat(valStr, 64); err == nil {
 		if val == 0 {
+			a.mu.Lock()
+			if !a.paused {
+				a.pausePos += time.Since(a.startedAt).Seconds()
+				a.paused = true
+			}
+			a.mu.Unlock()
 			a.parent.emitControl("pause", nil)
 		} else {
+			a.mu.Lock()
+			if a.paused {
+				a.startedAt = time.Now()
+				a.paused = false
+			}
+			a.mu.Unlock()
 			a.parent.emitControl("play", nil)
 		}
 	}
@@ -268,24 +405,43 @@ func (a *airplayReceiver) handleRate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *airplayReceiver) handleStop(w http.ResponseWriter, r *http.Request) {
-	a.parent.clearIncomingStream("", "sender_stopped")
+	echoAirPlayHeaders(w, r)
+	a.mu.Lock()
+	sid := a.streamID
+	a.streamID = ""
+	a.paused = false
+	a.pausePos = 0
+	a.mu.Unlock()
+	if sid != "" {
+		a.parent.clearIncomingStream(sid, "sender_stopped")
+	} else {
+		a.parent.clearIncomingStream("", "sender_stopped")
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
 func (a *airplayReceiver) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
+	a.mu.Lock()
+	hasStream := a.streamID != ""
+	paused := a.paused
+	a.mu.Unlock()
+
 	a.parent.mu.Lock()
-	active := len(a.parent.streams) > 0
-	state := a.parent.playbackState
 	dur := a.parent.durationSec
-	pos := a.parent.positionSec
 	a.parent.mu.Unlock()
 
+	pos := a.currentPosition()
+	if hasStream && dur < pos {
+		dur = pos
+	}
+
 	rate := 0.0
-	if active && state == "PLAYING" {
+	if hasStream && !paused {
 		rate = 1.0
 	}
 	ready := "false"
-	if active {
+	if hasStream {
 		ready = "true"
 	}
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -306,21 +462,41 @@ func (a *airplayReceiver) handlePlaybackInfo(w http.ResponseWriter, r *http.Requ
 	<false/>
 	<key>playbackLikelyToKeepUp</key>
 	<true/>
+	<key>loadedTimeRanges</key>
+	<array>
+		<dict>
+			<key>duration</key>
+			<real>%.6f</real>
+			<key>start</key>
+			<real>0.000000</real>
+		</dict>
+	</array>
+	<key>seekableTimeRanges</key>
+	<array>
+		<dict>
+			<key>duration</key>
+			<real>%.6f</real>
+			<key>start</key>
+			<real>0.000000</real>
+		</dict>
+	</array>
 </dict>
 </plist>
-`, dur, pos, rate, ready)
+`, dur, pos, rate, ready, dur, dur)
 	w.Header().Set("Content-Type", "text/x-apple-plist+xml")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
 }
 
 func (a *airplayReceiver) handleReverse(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	w.Header().Set("Upgrade", "PTTH/1.0")
 	w.Header().Set("Connection", "Upgrade")
 	w.WriteHeader(http.StatusSwitchingProtocols)
 }
 
 func (a *airplayReceiver) handleStreamXML(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	body := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -347,6 +523,7 @@ func (a *airplayReceiver) handleStreamXML(w http.ResponseWriter, r *http.Request
 // (128-byte header + AVCC/Annex-B NAL units) and publishes Annex-B H.264 into
 // the liveBroadcaster so it can be relayed to Chromecast, Miracast, or DLNA.
 func (a *airplayReceiver) handleMirrorStream(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -356,13 +533,14 @@ func (a *airplayReceiver) handleMirrorStream(w http.ResponseWriter, r *http.Requ
 		ID:          randomStreamID(),
 		Protocol:    "airplay",
 		Kind:        "live",
-		Title:       "AirPlay Mirroring",
+		Title:       "AirPlay Mirroring (" + senderHost(r) + ")",
 		Sender:      senderHost(r),
 		ContentType: "video/h264",
 		Live:        true,
 		CreatedAt:   time.Now(),
 		liveHub:     hub,
 	}
+	a.parent.emitLog("airplay", fmt.Sprintf("Recopie vidéo AirPlay depuis %s", senderHost(r)))
 	a.parent.setIncomingStream(stream)
 	defer a.parent.clearIncomingStream(stream.ID, "disconnected")
 
@@ -446,12 +624,14 @@ func extractAVCCSPSPPS(avcc []byte) []byte {
 }
 
 func (a *airplayReceiver) handleFPSetup(w http.ResponseWriter, r *http.Request) {
-	// Acknowledge FairPlay setup endpoint gracefully.
+	echoAirPlayHeaders(w, r)
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
+	a.parent.emitLog("airplay", fmt.Sprintf("Client %s a demandé FairPlay DRM (non libre — utilisez AirPlay vidéo non chiffré ou le QR Web)", senderHost(r)))
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 func (a *airplayReceiver) handleNoopOK(w http.ResponseWriter, r *http.Request) {
+	echoAirPlayHeaders(w, r)
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
 	w.WriteHeader(http.StatusOK)
 }
@@ -493,6 +673,10 @@ func guessMediaContentType(rawURL, fallback string) string {
 		return "audio/flac"
 	case strings.HasSuffix(low, ".m4a"):
 		return "audio/mp4"
+	case strings.HasSuffix(low, ".ogg"), strings.HasSuffix(low, ".opus"):
+		return "audio/ogg"
+	case strings.HasSuffix(low, ".wav"):
+		return "audio/wav"
 	case strings.HasSuffix(low, ".jpg"), strings.HasSuffix(low, ".jpeg"):
 		return "image/jpeg"
 	case strings.HasSuffix(low, ".png"):

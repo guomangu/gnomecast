@@ -1441,3 +1441,30 @@ msgstr "Erreur d’aperçu local : %s"
 
 msgid "unplayable stream"
 msgstr "flux illisible"
+
+msgid "Receiver Activity & Diagnostics"
+msgstr "Activité du récepteur et diagnostics"
+
+msgid "No activity yet."
+msgstr "Aucune activité pour le moment."
+
+msgid "Waiting for media…"
+msgstr "En attente du média…"
+
+msgid "Connecting to incoming stream…"
+msgstr "Connexion au flux entrant…"
+
+#, c-format
+msgid "Buffering stream… %d%%"
+msgstr "Mise en mémoire tampon… %d%%"
+
+#, c-format
+msgid "Audio playing (%s) — %s"
+msgstr "Lecture audio (%s) — %s"
+
+#, c-format
+msgid "Playing on Fedora — %s"
+msgstr "Lecture sur Fedora — %s"
+
+msgid "Stream ended"
+msgstr "Flux terminé"

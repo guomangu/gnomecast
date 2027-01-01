@@ -13,11 +13,26 @@ struct _NdRelayStream
   GMutex      lock;
   gboolean    stopped;
   GstElement *decoder;
+  guint       bus_watch_id;
   GstElement *video_src;
   GstElement *audio_src;
 };
 
 G_DEFINE_TYPE (NdRelayStream, nd_relay_stream, G_TYPE_OBJECT)
+
+static gboolean
+on_decoder_bus_message (GstBus *bus, GstMessage *msg, gpointer user_data)
+{
+  if (GST_MESSAGE_TYPE (msg) == GST_MESSAGE_ERROR)
+    {
+      g_autoptr(GError) err = NULL;
+      g_autofree gchar *dbg = NULL;
+      gst_message_parse_error (msg, &err, &dbg);
+      g_warning ("NdRelayStream decoder error: %s (%s)",
+                 err ? err->message : "unknown", dbg ? dbg : "");
+    }
+  return TRUE;
+}
 
 static GstFlowReturn
 on_new_sample (GstAppSink *sink, gpointer user_data)
@@ -52,6 +67,10 @@ on_new_sample (GstAppSink *sink, gpointer user_data)
       if (buf)
         {
           GstBuffer *copy = gst_buffer_copy (buf);
+          /* Let the downstream live appsrc (do-timestamp=TRUE) stamp buffers
+           * against the sink's pipeline clock so non-zero source PTS never stalls. */
+          GST_BUFFER_PTS (copy) = GST_CLOCK_TIME_NONE;
+          GST_BUFFER_DTS (copy) = GST_CLOCK_TIME_NONE;
           gst_app_src_push_buffer (GST_APP_SRC (target), copy);
         }
       gst_object_unref (target);
@@ -79,14 +98,22 @@ on_pad_added (GstElement *src, GstPad *new_pad, gpointer user_data)
 
   GstElement *queue = gst_element_factory_make ("queue", NULL);
   GstElement *conv = gst_element_factory_make (is_video ? "videoconvert" : "audioconvert", NULL);
+  GstElement *resamp = is_audio ? gst_element_factory_make ("audioresample", NULL) : NULL;
+  GstElement *capsf = gst_element_factory_make ("capsfilter", NULL);
   GstElement *sink = gst_element_factory_make ("appsink", NULL);
-  if (!queue || !conv || !sink)
+  if (!queue || !conv || !capsf || !sink || (is_audio && !resamp))
     {
       g_clear_pointer (&queue, gst_object_unref);
       g_clear_pointer (&conv, gst_object_unref);
+      g_clear_pointer (&resamp, gst_object_unref);
+      g_clear_pointer (&capsf, gst_object_unref);
       g_clear_pointer (&sink, gst_object_unref);
       return;
     }
+
+  g_autoptr(GstCaps) target_caps = gst_caps_from_string (
+    is_video ? "video/x-raw,format=I420" : "audio/x-raw,format=S16LE,rate=48000,channels=2");
+  g_object_set (capsf, "caps", target_caps, NULL);
 
   g_object_set (queue, "leaky", self->live ? 2 : 0, "max-size-buffers", 8, NULL);
   g_object_set (sink,
@@ -101,19 +128,37 @@ on_pad_added (GstElement *src, GstPad *new_pad, gpointer user_data)
   cbs.new_sample = on_new_sample;
   gst_app_sink_set_callbacks (GST_APP_SINK (sink), &cbs, self, NULL);
 
-  gst_bin_add_many (GST_BIN (self->decoder), queue, conv, sink, NULL);
-  if (gst_element_link_many (queue, conv, sink, NULL))
+  gboolean linked = FALSE;
+  if (is_audio)
+    {
+      gst_bin_add_many (GST_BIN (self->decoder), queue, conv, resamp, capsf, sink, NULL);
+      linked = gst_element_link_many (queue, conv, resamp, capsf, sink, NULL);
+    }
+  else
+    {
+      gst_bin_add_many (GST_BIN (self->decoder), queue, conv, capsf, sink, NULL);
+      linked = gst_element_link_many (queue, conv, capsf, sink, NULL);
+    }
+
+  if (linked)
     {
       g_autoptr(GstPad) sink_pad = gst_element_get_static_pad (queue, "sink");
       if (gst_pad_link (new_pad, sink_pad) == GST_PAD_LINK_OK)
         {
           gst_element_sync_state_with_parent (queue);
           gst_element_sync_state_with_parent (conv);
+          if (resamp)
+            gst_element_sync_state_with_parent (resamp);
+          gst_element_sync_state_with_parent (capsf);
           gst_element_sync_state_with_parent (sink);
           return;
         }
     }
-  gst_bin_remove_many (GST_BIN (self->decoder), queue, conv, sink, NULL);
+
+  if (is_audio)
+    gst_bin_remove_many (GST_BIN (self->decoder), queue, conv, resamp, capsf, sink, NULL);
+  else
+    gst_bin_remove_many (GST_BIN (self->decoder), queue, conv, capsf, sink, NULL);
 }
 
 static void
@@ -137,6 +182,9 @@ ensure_decoder_started (NdRelayStream *self)
   g_object_set (dec, "uri", self->uri, NULL);
   g_signal_connect (dec, "pad-added", G_CALLBACK (on_pad_added), self);
   gst_bin_add (GST_BIN (pipe), dec);
+  g_autoptr(GstBus) bus = gst_element_get_bus (pipe);
+  if (bus)
+    self->bus_watch_id = gst_bus_add_watch (bus, on_decoder_bus_message, self);
   self->decoder = pipe;
   g_mutex_unlock (&self->lock);
 
@@ -157,7 +205,7 @@ make_appsrc_bin (NdRelayStream *self, gboolean is_video)
   g_object_set (src,
                 "is-live", TRUE,
                 "format", GST_FORMAT_TIME,
-                "do-timestamp", self->live,
+                "do-timestamp", TRUE,
                 "block", FALSE,
                 NULL);
   gst_bin_add (GST_BIN (bin), src);
@@ -201,6 +249,7 @@ nd_relay_stream_stop (NdRelayStream *self)
   g_return_if_fail (ND_IS_RELAY_STREAM (self));
   g_mutex_lock (&self->lock);
   self->stopped = TRUE;
+  g_clear_handle_id (&self->bus_watch_id, g_source_remove);
   GstElement *dec = g_steal_pointer (&self->decoder);
   GstElement *vsrc = g_steal_pointer (&self->video_src);
   GstElement *asrc = g_steal_pointer (&self->audio_src);

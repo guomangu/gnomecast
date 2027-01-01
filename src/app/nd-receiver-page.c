@@ -110,6 +110,10 @@ struct _NdReceiverPage
   GtkListBox       *relays_list;
   GtkLabel         *relay_status_label;
   GtkButton        *relay_stop_all_btn;
+
+  /* Live protocol diagnostics log (collapsible) */
+  GPtrArray        *log_lines;
+  GtkLabel         *log_label;
 };
 
 G_DEFINE_TYPE (NdReceiverPage, nd_receiver_page, GTK_TYPE_BOX)
@@ -198,7 +202,48 @@ stream_preview_btn_clicked (GtkButton *btn, NdReceiverPage *self)
   const gchar *sid = g_object_get_data (G_OBJECT (btn), "stream-id");
   IncomingStreamItem *s = find_stream (self, sid);
   if (s && s->media_url && *s->media_url)
-    nd_local_player_play (self->local_player, s->media_url, s->title, FALSE);
+    nd_local_player_play (self->local_player, s->media_url, s->title, s->live, FALSE);
+}
+
+static void
+local_preview_switch_changed (GObject *obj, GParamSpec *pspec, NdReceiverPage *self)
+{
+  if (gtk_switch_get_active (self->local_preview_switch))
+    {
+      IncomingStreamItem *s = find_stream (self, NULL);
+      if (s && s->media_url && *s->media_url)
+        nd_local_player_play (self->local_player, s->media_url, s->title, s->live, FALSE);
+    }
+  else
+    {
+      nd_local_player_stop (self->local_player);
+    }
+}
+
+static void
+on_receiver_log (NdCastReceiver *receiver,
+                 const gchar    *protocol,
+                 const gchar    *message,
+                 NdReceiverPage *self)
+{
+  if (!self->log_lines || !self->log_label || !message || !*message)
+    return;
+  g_autoptr(GDateTime) now = g_date_time_new_now_local ();
+  g_autofree gchar *ts = now ? g_date_time_format (now, "%H:%M:%S") : g_strdup ("--:--:--");
+  g_autofree gchar *proto_up = g_ascii_strup (protocol ? protocol : "SYS", -1);
+  gchar *line = g_strdup_printf ("%s [%s] %s", ts, proto_up, message);
+  g_ptr_array_add (self->log_lines, line);
+  while (self->log_lines->len > 12)
+    g_ptr_array_remove_index (self->log_lines, 0);
+
+  g_autoptr(GString) buf = g_string_new ("");
+  for (guint i = 0; i < self->log_lines->len; i++)
+    {
+      if (i > 0)
+        g_string_append_c (buf, '\n');
+      g_string_append (buf, g_ptr_array_index (self->log_lines, i));
+    }
+  gtk_label_set_text (self->log_label, buf->str);
 }
 
 static void
@@ -435,12 +480,17 @@ on_receiver_ready (NdCastReceiver *receiver,
                    NdReceiverPage *self)
 {
   const gchar *name = nd_cast_receiver_get_name (receiver);
+  const gchar *resolved_iface = nd_cast_receiver_get_interface (receiver);
+  guint mice_port = nd_cast_receiver_get_mice_port (receiver);
+  const gchar *pub_iface = (resolved_iface && *resolved_iface) ? resolved_iface : self->iface;
+
   nd_avahi_publisher_publish (self->avahi_pub,
                               name ? name : "Gnomecast",
-                              self->iface,
+                              pub_iface,
                               port,
                               cast_port,
                               miracast_port,
+                              mice_port,
                               gtk_check_button_get_active (self->chk_airplay),
                               gtk_check_button_get_active (self->chk_cast),
                               gtk_check_button_get_active (self->chk_miracast));
@@ -453,9 +503,13 @@ on_receiver_ready (NdCastReceiver *receiver,
   g_string_append_printf (ports, "%u (AirPlay/DLNA/DIAL/Web)", port);
   if (cast_port > 0)
     g_string_append_printf (ports, " · %u (Cast)", cast_port);
+  if (mice_port > 0)
+    g_string_append_printf (ports, " · %u (Miracast MICE)", mice_port);
   if (miracast_port > 0)
-    g_string_append_printf (ports, " · %u (Miracast)", miracast_port);
+    g_string_append_printf (ports, " · %u (RTSP)", miracast_port);
   g_string_append (ports, "\nUDP: 5353 (mDNS) · 1900 (SSDP)");
+  if (pub_iface && *pub_iface)
+    g_string_append_printf (ports, " · %s", pub_iface);
   gtk_label_set_text (self->ports_label, ports->str);
 
   gtk_widget_set_visible (self->connection_box, TRUE);
@@ -499,7 +553,7 @@ on_stream_received (NdCastReceiver *receiver,
 
   /* Display / live preview directly on Fedora 44 (even while relaying externally!) */
   if (gtk_switch_get_active (self->local_preview_switch) && s->media_url && *s->media_url)
-    nd_local_player_play (self->local_player, s->media_url, s->title, FALSE);
+    nd_local_player_play (self->local_player, s->media_url, s->title, s->live, FALSE);
 
   if (gtk_switch_get_active (self->auto_relay_switch))
     g_signal_emit (self, signals[SIG_AUTO_RELAY_REQUESTED], 0, s->id);
@@ -599,6 +653,10 @@ on_receiver_stopped (NdCastReceiver *receiver,
   g_signal_emit (self, signals[SIG_RELAY_NATIVE_STOP], 0, "");
   g_ptr_array_set_size (self->streams, 0);
   g_ptr_array_set_size (self->relays, 0);
+  if (self->log_lines)
+    g_ptr_array_set_size (self->log_lines, 0);
+  if (self->log_label)
+    gtk_label_set_text (self->log_label, _("No activity yet."));
   g_clear_pointer (&self->selected_stream_id, g_free);
 
   gtk_widget_set_visible (self->connection_box, FALSE);
@@ -629,6 +687,7 @@ toggle_clicked (GtkButton *button, NdReceiverPage *self)
     .port = port,
     .cast_port = 8009,
     .miracast_port = 7236,
+    .mice_port = 7250,
     .enable_airplay = gtk_check_button_get_active (self->chk_airplay),
     .enable_cast = gtk_check_button_get_active (self->chk_cast),
     .enable_dlna = gtk_check_button_get_active (self->chk_dlna),
@@ -743,6 +802,7 @@ nd_receiver_page_finalize (GObject *object)
   g_clear_object (&self->receiver);
   g_clear_pointer (&self->streams, g_ptr_array_unref);
   g_clear_pointer (&self->relays, g_ptr_array_unref);
+  g_clear_pointer (&self->log_lines, g_ptr_array_unref);
   g_free (self->selected_stream_id);
   g_free (self->iface);
   G_OBJECT_CLASS (nd_receiver_page_parent_class)->finalize (object);
@@ -778,12 +838,14 @@ nd_receiver_page_init (NdReceiverPage *self)
 
   self->streams = g_ptr_array_new_with_free_func ((GDestroyNotify) incoming_stream_item_free);
   self->relays = g_ptr_array_new_with_free_func ((GDestroyNotify) active_relay_item_free);
+  self->log_lines = g_ptr_array_new_with_free_func (g_free);
 
   self->receiver = nd_cast_receiver_new (NULL);
   g_signal_connect_object (self->receiver, "ready", G_CALLBACK (on_receiver_ready), self, 0);
   g_signal_connect_object (self->receiver, "stream-received", G_CALLBACK (on_stream_received), self, 0);
   g_signal_connect_object (self->receiver, "stream-stopped", G_CALLBACK (on_stream_stopped), self, 0);
   g_signal_connect_object (self->receiver, "relay-state", G_CALLBACK (on_relay_state), self, 0);
+  g_signal_connect_object (self->receiver, "log", G_CALLBACK (on_receiver_log), self, 0);
   g_signal_connect_object (self->receiver, "error", G_CALLBACK (on_receiver_error), self, 0);
   g_signal_connect_object (self->receiver, "stopped", G_CALLBACK (on_receiver_stopped), self, 0);
 
@@ -899,6 +961,19 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_expander_set_child (GTK_EXPANDER (expander), cfg_box);
   gtk_box_append (GTK_BOX (inner), expander);
 
+  /* Collapsible Live Receiver Diagnostics */
+  GtkWidget *log_exp = gtk_expander_new (_("Receiver Activity & Diagnostics"));
+  self->log_label = GTK_LABEL (gtk_label_new (_("No activity yet.")));
+  gtk_label_set_xalign (self->log_label, 0);
+  gtk_label_set_wrap (self->log_label, TRUE);
+  gtk_label_set_selectable (self->log_label, TRUE);
+  gtk_widget_set_margin_top (GTK_WIDGET (self->log_label), 6);
+  gtk_widget_add_css_class (GTK_WIDGET (self->log_label), "caption");
+  gtk_widget_add_css_class (GTK_WIDGET (self->log_label), "monospace");
+  gtk_widget_add_css_class (GTK_WIDGET (self->log_label), "dim-label");
+  gtk_expander_set_child (GTK_EXPANDER (log_exp), GTK_WIDGET (self->log_label));
+  gtk_box_append (GTK_BOX (inner), log_exp);
+
   /* Zone 2 (Middle): Live Preview (Fedora 44) & Redirections Hub Card */
   self->hub_card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
   gtk_widget_add_css_class (self->hub_card, "card");
@@ -928,6 +1003,8 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_widget_set_hexpand (prev_lbl, TRUE);
   self->local_preview_switch = GTK_SWITCH (gtk_switch_new ());
   gtk_switch_set_active (self->local_preview_switch, TRUE);
+  g_signal_connect (self->local_preview_switch, "notify::active",
+                    G_CALLBACK (local_preview_switch_changed), self);
   gtk_box_append (GTK_BOX (prev_row), prev_lbl);
   gtk_box_append (GTK_BOX (prev_row), GTK_WIDGET (self->local_preview_switch));
   gtk_box_append (GTK_BOX (hub_inner), prev_row);

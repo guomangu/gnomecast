@@ -6,6 +6,7 @@ typedef struct
 {
   GMainLoop *loop;
   gboolean   got_ready;
+  gboolean   got_log;
   gboolean   got_stream;
   gboolean   got_relaying;
   gboolean   got_stopped;
@@ -16,12 +17,22 @@ on_ready (NdCastReceiver *r, const gchar *ip, guint port, guint cast_port,
           guint miracast_port, const gchar *web_url, TestCtx *ctx)
 {
   g_assert_cmpstr (ip, ==, "127.0.0.1");
+  g_assert_cmpstr (nd_cast_receiver_get_interface (r), ==, "lo");
   g_assert_cmpuint (port, ==, 7077);
   g_assert_cmpuint (cast_port, ==, 8009);
   g_assert_cmpuint (miracast_port, ==, 7236);
+  g_assert_cmpuint (nd_cast_receiver_get_mice_port (r), ==, 7250);
   g_assert_cmpstr (web_url, ==, "http://127.0.0.1:7077/");
   g_assert_true (nd_cast_receiver_is_running (r));
   ctx->got_ready = TRUE;
+}
+
+static void
+on_log (NdCastReceiver *r, const gchar *proto, const gchar *msg, TestCtx *ctx)
+{
+  g_assert_cmpstr (proto, ==, "airplay");
+  g_assert_nonnull (msg);
+  ctx->got_log = TRUE;
 }
 
 static void
@@ -94,6 +105,7 @@ main (int argc, char **argv)
   TestCtx ctx = { .loop = g_main_loop_new (NULL, FALSE) };
   g_autoptr(NdCastReceiver) receiver = nd_cast_receiver_new (argv[1]);
   g_signal_connect (receiver, "ready", G_CALLBACK (on_ready), &ctx);
+  g_signal_connect (receiver, "log", G_CALLBACK (on_log), &ctx);
   g_signal_connect (receiver, "stream-received", G_CALLBACK (on_stream), &ctx);
   g_signal_connect (receiver, "relay-state", G_CALLBACK (on_relay_state), &ctx);
   g_signal_connect (receiver, "stopped", G_CALLBACK (on_stopped), &ctx);
@@ -115,6 +127,7 @@ main (int argc, char **argv)
   g_main_loop_unref (ctx.loop);
 
   g_assert_true (ctx.got_ready);
+  g_assert_true (ctx.got_log);
   g_assert_true (ctx.got_stream);
   g_assert_true (ctx.got_relaying);
   g_assert_true (ctx.got_stopped);

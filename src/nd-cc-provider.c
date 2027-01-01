@@ -189,6 +189,16 @@ resolver_found_cb (GaServiceResolver  *resolver,
 
   g_debug ("NdCCProvider: Found entry \"%s\" at %s:%d (%s) on interface %i", name, hostname, port, ip, iface);
 
+  /* Never list Gnomecast's own local Universal Cast Receiver as a remote sink. */
+  AvahiStringList *self_tag = avahi_string_list_find (txt, "gnomecast");
+  if (self_tag && self_tag->size >= 11 &&
+      g_ascii_strncasecmp ((const gchar *) self_tag->text, "gnomecast=1", 11) == 0)
+    {
+      g_debug ("NdCCProvider: Ignoring self Gnomecast receiver \"%s\"", name);
+      g_object_unref (resolver);
+      return;
+    }
+
   /* chromecast has pretty name and model in txt */
   cc_name = avahi_string_list_find (txt, "fn");
   cc_model = avahi_string_list_find (txt, "md");

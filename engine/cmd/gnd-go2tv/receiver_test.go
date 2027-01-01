@@ -72,7 +72,7 @@ func TestReceiverAirPlay(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(string(body), "AppleTV3,2") {
+	if !strings.Contains(string(body), "AppleTV2,1") {
 		t.Fatalf("unexpected /server-info body: %s", body)
 	}
 
