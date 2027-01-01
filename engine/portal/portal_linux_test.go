@@ -230,25 +230,25 @@ func TestWindowBlackGate(t *testing.T) {
 	}
 	push(0)
 	expect(0)
-	push(1)
-	expect(1)
+	push(20)
+	expect(20)
 	push(0)
-	push(2)
-	expect(2)
+	push(30)
+	expect(30)
 	start := time.Now()
 	push(0)
 	select {
 	case got := <-frames:
-		if got != 0 || time.Since(start) < 480*time.Millisecond {
+		if got != 0 || time.Since(start) < 1450*time.Millisecond {
 			t.Fatal("black released too early")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("single black frame lost")
 	}
 	push(0)
 	expect(0)
-	push(3)
-	expect(3)
+	push(40)
+	expect(40)
 	push(0)
 	crop[0]++
 	push(0)
@@ -257,22 +257,22 @@ func TestWindowBlackGate(t *testing.T) {
 		t.Fatalf("crop jitter flashed black frame %d", got)
 	case <-time.After(50 * time.Millisecond):
 	}
-	push(4)
-	expect(4)
+	push(50)
+	expect(50)
 	push(0)
 	revoke()
-	gate.Push(crop, []byte{0, 0, 0, 255, 5, 0, 0, 255}, publish)
+	gate.Push(crop, []byte{0, 0, 0, 255, 60, 0, 0, 255}, publish)
 	gate, _ = bind(true)
 	push(0)
 	expect(0)
-	push(6)
-	expect(6)
+	push(70)
+	expect(70)
 	push(0)
 	gate.Stop()
 	select {
 	case got := <-frames:
 		t.Fatalf("stale frame %d", got)
-	case <-time.After(600 * time.Millisecond):
+	case <-time.After(1600 * time.Millisecond):
 	}
 }
 

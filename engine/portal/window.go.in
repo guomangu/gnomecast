@@ -101,11 +101,48 @@ func blackBGRA(frame []byte) bool {
 		return false
 	}
 	for i := 0; i < len(frame); i += 4 {
-		if frame[i]|frame[i+1]|frame[i+2] != 0 {
+		if frame[i+3] == 0 {
+			continue
+		}
+		if frame[i] > 8 || frame[i+1] > 8 || frame[i+2] > 8 {
 			return false
 		}
 	}
 	return true
+}
+
+// Compensate GNOME Overview premultiplied opacity dimming (alpha in [160..254])
+// so the remote display does not experience a brightness dip.
+func normalizeOverviewBGRA(frame []byte) []byte {
+	if len(frame) == 0 || len(frame)%4 != 0 {
+		return frame
+	}
+	needsFix := false
+	for i := 3; i < len(frame); i += 4 {
+		if a := frame[i]; a >= 160 && a < 255 {
+			needsFix = true
+			break
+		}
+	}
+	if !needsFix {
+		return frame
+	}
+	out := make([]byte, len(frame))
+	copy(out, frame)
+	for i := 0; i < len(out); i += 4 {
+		a := uint32(out[i+3])
+		if a >= 160 && a < 255 {
+			for ch := 0; ch < 3; ch++ {
+				v := (uint32(out[i+ch])*255 + a/2) / a
+				if v > 255 {
+					v = 255
+				}
+				out[i+ch] = byte(v)
+			}
+			out[i+3] = 255
+		}
+	}
+	return out
 }
 
 // Push serializes timer expiry with frame submission and revocation. The
@@ -125,6 +162,9 @@ func (g *WindowGate) Push(crop [4]int, frame []byte, publish func([]byte)) {
 		g.reset()
 		g.crop = crop
 		g.visible = !black
+		if !black {
+			frame = normalizeOverviewBGRA(frame)
+		}
 		publish(frame)
 		return
 	}
@@ -133,7 +173,7 @@ func (g *WindowGate) Push(crop [4]int, frame []byte, publish func([]byte)) {
 		g.crop = crop
 		return
 	}
-	const hold = 500 * time.Millisecond
+	const hold = 1500 * time.Millisecond
 	g.crop = crop
 	g.pending = frame
 	g.until = time.Now().Add(hold)

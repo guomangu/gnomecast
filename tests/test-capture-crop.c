@@ -310,14 +310,14 @@ black_frames (gconstpointer data)
       return;
     }
   g_assert_null (gst_app_sink_try_pull_sample (sink, 15 * GST_MSECOND));
-  send_frame (pad, 3, 1, 2);
-  expect_frame (sink, 3, 1, 0);
+  send_frame (pad, 3, 20, 2);
+  expect_frame (sink, 3, 20, 0);
   g_assert_null (gst_app_sink_try_pull_sample (sink, 150 * GST_MSECOND));
 
   gint64 start = g_get_monotonic_time ();
   send_frame (pad, 4, 0, 2);
-  expect_frame (sink, 4, 0, 2 * GST_SECOND);
-  g_assert_cmpint (g_get_monotonic_time () - start, >=, 480 * G_TIME_SPAN_MILLISECOND);
+  expect_frame (sink, 4, 0, 3 * GST_SECOND);
+  g_assert_cmpint (g_get_monotonic_time () - start, >=, 1450 * G_TIME_SPAN_MILLISECOND);
 
   /* Transient black frames with crop jitter or DISCONT during a workspace
    * switch must be absorbed without flashing black. */

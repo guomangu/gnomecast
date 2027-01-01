@@ -165,6 +165,7 @@ struct _NdWindow
   NdFilePlayer    *player;
   NdRoute         *desktop_route;
   AdwDialog       *pair_dialog;
+  NdFilePlayer    *pair_player;
   AdwDialog       *framing_dialog;
   gboolean         fill_window;
   NdMediaQueue    *queue;
@@ -1919,6 +1920,7 @@ edit_queue (NdWindow *self)
 static void
 close_pair_dialog (NdWindow *self)
 {
+  g_clear_object (&self->pair_player);
   if (!self->pair_dialog)
     return;
   AdwDialog *dialog = g_steal_pointer (&self->pair_dialog);
@@ -1940,14 +1942,39 @@ pair_response (AdwAlertDialog *dialog, const gchar *response, NdWindow *self)
   if (self->pair_dialog != ADW_DIALOG (dialog))
     return;
   self->pair_dialog = NULL;
+  g_autoptr(NdFilePlayer) target = g_steal_pointer (&self->pair_player);
+  if (!target)
+    target = g_object_ref (self->player);
   GtkEditable *entry = GTK_EDITABLE (adw_alert_dialog_get_extra_child (dialog));
   const gchar *pin = gtk_editable_get_text (entry);
   if (g_str_equal (response, "pair") && strlen (pin) == 4 &&
       strspn (pin, "0123456789") == strlen (pin))
-    nd_file_player_pair (self->player, pin);
+    nd_file_player_pair (target, pin);
   else
-    nd_file_player_stop (self->player);
+    nd_file_player_stop (target);
   gtk_editable_set_text (entry, "");
+}
+
+static void
+present_pair_dialog (NdWindow *self, NdFilePlayer *player, const gchar *device_name)
+{
+  close_pair_dialog (self);
+  self->pair_player = g_object_ref (player);
+  g_autofree gchar *title = device_name && *device_name ?
+    g_strdup_printf ("%s · %s", _("Pair with AirPlay"), device_name) :
+    g_strdup (_("Pair with AirPlay"));
+  self->pair_dialog = adw_alert_dialog_new (title, _("Enter the four-digit code shown on the receiver. Pairing keys stay in memory until you forget them or close the window."));
+  AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->pair_dialog);
+  GtkWidget *entry = gtk_password_entry_new ();
+  gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (entry), TRUE);
+  adw_alert_dialog_set_extra_child (dialog, entry);
+  adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "pair", _("Pair"), NULL);
+  adw_alert_dialog_set_close_response (dialog, "cancel");
+  adw_alert_dialog_set_response_enabled (dialog, "pair", FALSE);
+  g_signal_connect_object (entry, "changed", G_CALLBACK (validate_pin), dialog, 0);
+  g_signal_connect_object (dialog, "response", G_CALLBACK (pair_response), self, 0);
+  adw_dialog_set_focus (self->pair_dialog, entry);
+  adw_dialog_present (self->pair_dialog, GTK_WIDGET (self));
 }
 
 static void
@@ -1991,18 +2018,7 @@ player_state (NdFilePlayer *player, const gchar *state, const gchar *detail, NdW
                           (self->paused || g_str_equal (state, "playing")));
   if (g_str_equal (state, "pairing"))
     {
-      self->pair_dialog = adw_alert_dialog_new (_("Pair with AirPlay"), _("Enter the four-digit code shown on the receiver. Pairing keys stay in memory until you forget them or close the window."));
-      AdwAlertDialog *dialog = ADW_ALERT_DIALOG (self->pair_dialog);
-      GtkWidget *entry = gtk_password_entry_new ();
-      gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (entry), TRUE);
-      adw_alert_dialog_set_extra_child (dialog, entry);
-      adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "pair", _("Pair"), NULL);
-      adw_alert_dialog_set_close_response (dialog, "cancel");
-      adw_alert_dialog_set_response_enabled (dialog, "pair", FALSE);
-      g_signal_connect_object (entry, "changed", G_CALLBACK (validate_pin), dialog, 0);
-      g_signal_connect_object (dialog, "response", G_CALLBACK (pair_response), self, 0);
-      adw_dialog_set_focus (self->pair_dialog, entry);
-      adw_dialog_present (self->pair_dialog, GTK_WIDGET (self));
+      present_pair_dialog (self, player, detail);
       return;
     }
   if (g_str_equal (state, "preparing"))
@@ -2210,6 +2226,8 @@ multi_target_free (MultiTarget *target)
   g_clear_handle_id (&target->reconnect_timer, g_source_remove);
   if (target->player)
     {
+      if (target->window && target->window->pair_player == target->player)
+        close_pair_dialog (target->window);
       g_signal_handlers_disconnect_by_data (target->player, target);
       if (nd_file_player_busy (target->player))
         nd_file_player_stop (target->player);
@@ -2273,6 +2291,20 @@ multi_target_state_cb (NdFilePlayer *player, const gchar *state, const gchar *de
   NdWindow *self = target->window;
   if (target->stopping)
     return;
+
+  if (self->pair_player == player && !g_str_equal (state, "pairing"))
+    close_pair_dialog (self);
+
+  if (g_str_equal (state, "pairing"))
+    {
+      g_free (target->state);
+      target->state = g_strdup ("pairing");
+      g_free (target->detail);
+      target->detail = g_strdup (_("Waiting for AirPlay code…"));
+      render_multi_targets (self);
+      present_pair_dialog (self, player, target->route->name);
+      return;
+    }
 
   if (g_str_equal (state, "playing"))
     {
@@ -2345,6 +2377,8 @@ render_multi_targets (NdWindow *self)
             status = _("Streaming");
           else if (g_strcmp0 (target->state, "preparing") == 0)
             status = _("Preparing…");
+          else if (g_strcmp0 (target->state, "pairing") == 0)
+            status = target->detail ? target->detail : _("Waiting for AirPlay code…");
           else if (g_strcmp0 (target->state, "reconnecting") == 0)
             status = target->detail ? target->detail : _("Reconnecting…");
           else if (g_strcmp0 (target->state, "error") == 0)

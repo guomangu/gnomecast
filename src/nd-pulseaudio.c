@@ -16,6 +16,7 @@ struct _NdPulseaudio
   pa_mainloop_api      *mainloop_api;
   pa_context           *context;
   guint                 null_module_idx;
+  gchar                *monitor_device;
   gchar                *name;
   gchar                *uuid;
 
@@ -274,6 +275,39 @@ out:
 }
 
 static void
+on_pa_server_info (pa_context           *c,
+                   const pa_server_info *info,
+                   void                 *userdata)
+{
+  NdPulseaudio *self = ND_PULSEAUDIO (userdata);
+
+  if (info && info->default_sink_name && *info->default_sink_name)
+    {
+      g_free (self->monitor_device);
+      self->monitor_device = g_strdup_printf ("%s.monitor", info->default_sink_name);
+      g_debug ("NdPulseaudio: Capturing default system monitor: %s", self->monitor_device);
+      g_clear_pointer (&self->operation, pa_operation_unref);
+      return_idle_success (g_steal_pointer (&self->init_task));
+      return;
+    }
+
+  /* Fallback when no default audio output sink is present: create a private null sink. */
+  g_debug ("NdPulseaudio: No default sink, querying/creating null sink");
+  g_autofree gchar *sink_name = g_strdup_printf (ND_PA_SINK "_%.8s", self->uuid);
+  g_clear_pointer (&self->operation, pa_operation_unref);
+  self->operation = pa_context_get_sink_info_by_name (self->context,
+                                                      sink_name,
+                                                      on_pa_nd_sink_got_info,
+                                                      self);
+  if (!self->operation)
+    {
+      return_idle_error (g_steal_pointer (&self->init_task),
+                         g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED,
+                                              "Could not request PA sink information"));
+    }
+}
+
+static void
 nd_pulseaudio_state_cb (pa_context *context,
                         void       *user_data)
 {
@@ -292,17 +326,15 @@ nd_pulseaudio_state_cb (pa_context *context,
         if (!self->init_task)
           return;
 
-        g_debug ("NdPulseaudio: Querying sink info by name");
-        g_autofree gchar *sink_name = g_strdup_printf (ND_PA_SINK "_%.8s", self->uuid);
-        self->operation = pa_context_get_sink_info_by_name (self->context,
-                                                            sink_name,
-                                                            on_pa_nd_sink_got_info,
-                                                            self);
+        g_debug ("NdPulseaudio: Querying server info for default sink monitor");
+        self->operation = pa_context_get_server_info (self->context,
+                                                      on_pa_server_info,
+                                                      self);
         if (!self->operation)
           {
             return_idle_error (g_steal_pointer (&self->init_task),
                                g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED,
-                                                    "Could not request PA sink information"));
+                                                    "Could not request PA server information"));
           }
         break;
       }
@@ -438,6 +470,7 @@ nd_pulseaudio_finalize (GObject *object)
   g_clear_pointer (&self->context, pa_context_unref);
   self->mainloop_api = NULL;
   g_clear_pointer (&self->mainloop, pa_threaded_mainloop_free);
+  g_clear_pointer (&self->monitor_device, g_free);
   g_clear_pointer (&self->name, g_free);
   g_clear_pointer (&self->uuid, g_free);
 
@@ -499,7 +532,9 @@ nd_pulseaudio_get_source (NdPulseaudio *self)
   if (!src)
     return NULL;
 
-  g_autofree gchar *device_name = g_strdup_printf (ND_PA_SINK "_%.8s.monitor", self->uuid);
+  g_autofree gchar *device_name = self->monitor_device ?
+    g_strdup (self->monitor_device) :
+    g_strdup_printf (ND_PA_SINK "_%.8s.monitor", self->uuid);
   g_autofree gchar *client_name = g_strdup_printf ("GNOME Network Displays Audio Grabber for %s", self->name);
   g_object_set (src,
                 "device", device_name,

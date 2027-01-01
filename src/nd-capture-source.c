@@ -12,7 +12,7 @@
  * never forward a crop as metadata on a larger, still readable buffer. */
 #define CROP_CAPS "video/x-raw,format=(string){ RGB, BGR, RGBx, BGRx, xRGB, xBGR, RGBA, BGRA, ARGB, ABGR, GRAY8, I420, YV12, NV12, NV21 }"
 
-#define WINDOW_BLACK_HOLD_MS 500
+#define WINDOW_BLACK_HOLD_MS 1500
 
 typedef struct
 {
@@ -97,23 +97,48 @@ black_due (GstClock *clock G_GNUC_UNUSED, GstClockTime time G_GNUC_UNUSED,
 static gboolean
 uniform_black (const GstVideoInfo *info, const guint8 *data, GstVideoColorRange range)
 {
-  /* Exact component values only. Never infer black from a sampled area,
-   * average brightness, transparent padding or a near-black threshold. */
+  /* Catch exact black, fully transparent cleared buffers, and near-black
+   * compositor fade-out frames emitted during GNOME workspace switches. */
   gboolean yuv = GST_VIDEO_INFO_IS_YUV (info);
+  gboolean has_alpha = GST_VIDEO_INFO_HAS_ALPHA (info);
+  if (has_alpha)
+    {
+      const guint8 *abase = data + GST_VIDEO_INFO_COMP_OFFSET (info, 3);
+      gint astep = GST_VIDEO_INFO_COMP_PSTRIDE (info, 3);
+      gboolean all_transparent = TRUE;
+      for (gint row = 0; row < GST_VIDEO_INFO_COMP_HEIGHT (info, 3) && all_transparent; row++)
+        {
+          const guint8 *line = abase + (gsize) row * GST_VIDEO_INFO_COMP_STRIDE (info, 3);
+          for (gint col = 0; col < GST_VIDEO_INFO_COMP_WIDTH (info, 3); col++)
+            if (line[(gsize) col * astep] != 0)
+              {
+                all_transparent = FALSE;
+                break;
+              }
+        }
+      if (all_transparent)
+        return TRUE;
+    }
   guint channels = GST_VIDEO_INFO_IS_GRAY (info) ? 1 : 3;
   for (guint c = 0; c < channels; c++)
     {
       const guint8 *base = data + GST_VIDEO_INFO_COMP_OFFSET (info, c);
-      guint8 value = yuv && c ? 128 : 0;
-      if (yuv && !c && range == GST_VIDEO_COLOR_RANGE_16_235 && *base == 16)
-        value = 16;
       gint step = GST_VIDEO_INFO_COMP_PSTRIDE (info, c);
+      gint max_luma = (yuv && !c) ? (range == GST_VIDEO_COLOR_RANGE_16_235 ? 24 : 8) : 8;
       for (gint row = 0; row < GST_VIDEO_INFO_COMP_HEIGHT (info, c); row++)
         {
           const guint8 *line = base + (gsize) row * GST_VIDEO_INFO_COMP_STRIDE (info, c);
           for (gint col = 0; col < GST_VIDEO_INFO_COMP_WIDTH (info, c); col++)
-            if (line[(gsize) col * step] != value)
-              return FALSE;
+            {
+              guint8 v = line[(gsize) col * step];
+              if (yuv && c)
+                {
+                  if (v < 120 || v > 136)
+                    return FALSE;
+                }
+              else if (v > max_luma)
+                return FALSE;
+            }
         }
     }
   return TRUE;
@@ -264,6 +289,25 @@ copy_visible (GstVideoInfo *input, GstVideoInfo *output, GstBuffer *in,
               guint unused = format == GST_VIDEO_FORMAT_RGBx || format == GST_VIDEO_FORMAT_BGRx ? 3 : 0;
               for (guint col = 0; col < columns; col++)
                 dest[col * 4 + unused] = 255;
+            }
+          else if (format == GST_VIDEO_FORMAT_RGBA || format == GST_VIDEO_FORMAT_BGRA ||
+                   format == GST_VIDEO_FORMAT_ARGB || format == GST_VIDEO_FORMAT_ABGR)
+            {
+              /* Compensate GNOME Overview premultiplied opacity dimming so
+               * window brightness stays steady on remote displays. */
+              guint aidx = (format == GST_VIDEO_FORMAT_RGBA || format == GST_VIDEO_FORMAT_BGRA) ? 3 : 0;
+              for (guint col = 0; col < columns; col++)
+                {
+                  guint8 *px = dest + col * 4;
+                  guint8 a = px[aidx];
+                  if (a >= 160 && a < 255)
+                    {
+                      for (guint ch = 0; ch < 4; ch++)
+                        if (ch != aidx)
+                          px[ch] = (guint8) MIN (255, ((guint) px[ch] * 255 + a / 2) / a);
+                      px[aidx] = 255;
+                    }
+                }
             }
         }
     }

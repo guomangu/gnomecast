@@ -957,3 +957,6 @@ msgstr "Diffusion en cours vers un écran distant"
 
 msgid "Fill crops the window to a centered 16:9 frame, cutting off edges. Fit keeps the whole window and may add black bars.\n\nNote: GNOME pauses rendering of windows on inactive workspaces. To keep a video playing smoothly while using other workspaces, either enable Virtual display before casting or press Alt+Space on the shared window and choose Always on Visible Workspace."
 msgstr "Remplir recadre la fenêtre au centre en 16:9 en coupant les bords. Adapter conserve toute la fenêtre avec d’éventuelles bandes noires.\n\nRemarque : GNOME met en pause le rendu des fenêtres situées sur un bureau inactif. Pour que la vidéo continue de jouer de façon fluide en changeant de bureau, activez « Écran virtuel » avant de diffuser, ou faites Alt+Espace sur la fenêtre partagée puis « Toujours sur l’espace de travail visible »."
+
+msgid "Waiting for AirPlay code…"
+msgstr "En attente du code AirPlay…"
