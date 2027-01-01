@@ -645,6 +645,40 @@ pa_props_is_bluetooth (const char *name, const pa_proplist *props)
   return FALSE;
 }
 
+static gboolean
+pa_sink_is_available (const pa_sink_info *i)
+{
+  if (i->state == PA_SINK_RUNNING)
+    return TRUE;
+  if (i->active_port)
+    return i->active_port->available != PA_PORT_AVAILABLE_NO;
+  if (i->n_ports > 0 && i->ports)
+    {
+      for (uint32_t p = 0; p < i->n_ports; p++)
+        if (i->ports[p] && i->ports[p]->available != PA_PORT_AVAILABLE_NO)
+          return TRUE;
+      return FALSE;
+    }
+  return TRUE;
+}
+
+static gboolean
+pa_source_is_available (const pa_source_info *i)
+{
+  if (i->state == PA_SOURCE_RUNNING)
+    return TRUE;
+  if (i->active_port)
+    return i->active_port->available != PA_PORT_AVAILABLE_NO;
+  if (i->n_ports > 0 && i->ports)
+    {
+      for (uint32_t p = 0; p < i->n_ports; p++)
+        if (i->ports[p] && i->ports[p]->available != PA_PORT_AVAILABLE_NO)
+          return TRUE;
+      return FALSE;
+    }
+  return TRUE;
+}
+
 static void
 list_sink_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
 {
@@ -656,6 +690,8 @@ list_sink_cb (pa_context *c, const pa_sink_info *i, int eol, void *userdata)
       return;
     }
   if (!i || !i->name || !*i->name || g_str_has_prefix (i->name, ND_PA_SINK))
+    return;
+  if (!pa_sink_is_available (i))
     return;
   NdAudioDevice *dev = g_new0 (NdAudioDevice, 1);
   dev->id = g_strdup_printf ("sink:%s", i->name);
@@ -677,6 +713,8 @@ list_source_cb (pa_context *c, const pa_source_info *i, int eol, void *userdata)
     }
   /* Skip monitor sources because sinks are already listed above as outputs. */
   if (!i || !i->name || !*i->name || i->monitor_of_sink != PA_INVALID_INDEX)
+    return;
+  if (!pa_source_is_available (i))
     return;
   NdAudioDevice *dev = g_new0 (NdAudioDevice, 1);
   dev->id = g_strdup_printf ("source:%s", i->name);

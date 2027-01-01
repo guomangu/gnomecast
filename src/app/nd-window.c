@@ -959,7 +959,7 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
       g_clear_handle_id (&self->transport_timeout, g_source_remove);
       if (self->video_only)
         gtk_label_set_text (self->stream_state_label, _("Live · No system audio"));
-      if (self->file_stream && !self->file_drain)
+      else if (self->file_stream && !self->file_drain)
         {
           gtk_widget_set_visible (self->position_box, TRUE);
           if (!self->seek_timer)
@@ -968,6 +968,8 @@ sync_sink_state (NdWindow *self, NdSink *sink, guint64 generation)
           gtk_widget_set_visible (GTK_WIDGET (self->file_pause), TRUE);
           gtk_label_set_text (self->stream_state_label, self->paused ? _("Paused") : _("Miracast · File"));
         }
+      else
+        gtk_label_set_text (self->stream_state_label, "");
       g_list_store_remove_all (self->connect_sink_list_model);
       g_list_store_remove_all (self->stream_sink_list_model);
       g_list_store_remove_all (self->error_sink_list_model);
@@ -2690,6 +2692,8 @@ multi_target_state_cb (NdFilePlayer *player, const gchar *state, const gchar *de
       target->was_confirmed = TRUE;
       target->reconnect_attempts = 0;
       g_clear_handle_id (&target->reconnect_timer, g_source_remove);
+      if (g_strcmp0 (gtk_stack_get_visible_child_name (self->step_stack), "connect") == 0)
+        gtk_stack_set_visible_child_name (self->step_stack, "stream");
     }
   else if (!self->user_stopping &&
            (sess || media) &&
@@ -2955,8 +2959,14 @@ render_multi_targets (NdWindow *self)
             }
           else if (self->stream_sink)
             {
-              g_object_get (self->stream_sink, "display-name", &title, NULL);
-              const gchar *st = self->reconnect_timer ? _("Reconnecting…") : _("Streaming");
+              NdSinkState sink_state = ND_SINK_STATE_DISCONNECTED;
+              g_object_get (self->stream_sink,
+                            "display-name", &title,
+                            "state", &sink_state,
+                            NULL);
+              const gchar *st = self->reconnect_timer ? _("Reconnecting…") :
+                                sink_state == ND_SINK_STATE_STREAMING ? _("Streaming") :
+                                _("Connecting…");
               g_autofree gchar *alabel = !self->file_stream ?
                 audio_label_for_id (self, self->primary_audio_device) : NULL;
               subtitle = alabel ?
