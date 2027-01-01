@@ -356,6 +356,7 @@ nd_cast_receiver_start_relay (NdCastReceiver *self,
                               const gchar    *relay_id,
                               const NdRoute  *route,
                               const gchar    *stream_id,
+                              const gchar    *av_mode,
                               gboolean        economy,
                               gboolean        software)
 {
@@ -382,6 +383,11 @@ nd_cast_receiver_start_relay (NdCastReceiver *self,
     {
       json_builder_set_member_name (b, "stream_id");
       json_builder_add_string_value (b, stream_id);
+    }
+  if (av_mode && *av_mode)
+    {
+      json_builder_set_member_name (b, "av_mode");
+      json_builder_add_string_value (b, av_mode);
     }
   json_builder_set_member_name (b, "economy");
   json_builder_add_boolean_value (b, economy);

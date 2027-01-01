@@ -5,6 +5,7 @@
 #include "nd-cast-receiver.h"
 #include "nd-avahi-publisher.h"
 #include "nd-qr-widget.h"
+#include "nd-local-player.h"
 
 enum {
   SIG_AUTO_RELAY_REQUESTED,
@@ -96,6 +97,11 @@ struct _NdReceiverPage
   GtkCheckButton   *chk_dlna;
   GtkCheckButton   *chk_miracast;
   GtkSwitch        *auto_relay_switch;
+  GtkSwitch        *local_preview_switch;
+  GtkDropDown      *av_mode_dropdown;
+
+  /* Fedora 44 local display & live preview */
+  NdLocalPlayer    *local_player;
 
   /* Multi-stream & multi-relay lists */
   GtkWidget        *active_box;
@@ -174,6 +180,26 @@ clear_listbox (GtkListBox *box)
 static void rebuild_streams_ui (NdReceiverPage *self);
 static void rebuild_relays_ui (NdReceiverPage *self);
 
+static const gchar *
+selected_av_mode (NdReceiverPage *self)
+{
+  guint idx = gtk_drop_down_get_selected (self->av_mode_dropdown);
+  if (idx == 1)
+    return "video";
+  if (idx == 2)
+    return "audio";
+  return "av";
+}
+
+static void
+stream_preview_btn_clicked (GtkButton *btn, NdReceiverPage *self)
+{
+  const gchar *sid = g_object_get_data (G_OBJECT (btn), "stream-id");
+  IncomingStreamItem *s = find_stream (self, sid);
+  if (s && s->media_url && *s->media_url)
+    nd_local_player_play (self->local_player, s->media_url, s->title, FALSE);
+}
+
 static void
 stream_stop_btn_clicked (GtkButton *btn, NdReceiverPage *self)
 {
@@ -222,6 +248,14 @@ rebuild_streams_ui (NdReceiverPage *self)
       adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
       adw_action_row_set_subtitle (ADW_ACTION_ROW (row), sub);
       g_object_set_data_full (G_OBJECT (row), "stream-id", g_strdup (s->id), g_free);
+
+      GtkWidget *preview_btn = gtk_button_new_from_icon_name ("video-display-symbolic");
+      gtk_widget_set_valign (preview_btn, GTK_ALIGN_CENTER);
+      gtk_widget_add_css_class (preview_btn, "flat");
+      gtk_widget_set_tooltip_text (preview_btn, _("Display / preview on this Fedora PC"));
+      g_object_set_data_full (G_OBJECT (preview_btn), "stream-id", g_strdup (s->id), g_free);
+      g_signal_connect (preview_btn, "clicked", G_CALLBACK (stream_preview_btn_clicked), self);
+      adw_action_row_add_suffix (ADW_ACTION_ROW (row), preview_btn);
 
       GtkWidget *stop_btn = gtk_button_new_from_icon_name ("media-playback-stop-symbolic");
       gtk_widget_set_valign (stop_btn, GTK_ALIGN_CENTER);
@@ -321,8 +355,9 @@ nd_receiver_page_relay_to_route (NdReceiverPage *self,
     }
 
   self->relay_counter++;
+  const gchar *av = selected_av_mode (self);
   g_autofree gchar *rid = g_strdup_printf ("r%" G_GUINT64_FORMAT "-%s", self->relay_counter, stream->id);
-  if (!nd_cast_receiver_start_relay (self->receiver, rid, route, stream->id,
+  if (!nd_cast_receiver_start_relay (self->receiver, rid, route, stream->id, av,
                                      self->economy, self->software))
     return FALSE;
 
@@ -330,7 +365,10 @@ nd_receiver_page_relay_to_route (NdReceiverPage *self,
   item->relay_id = g_strdup (rid);
   item->stream_id = g_strdup (stream->id);
   item->stream_title = g_strdup (stream->title);
-  item->target_label = g_strdup (route->name ? route->name : route->device);
+  item->target_label = g_strdup_printf ("%s [%s]",
+                                        route->name ? route->name : route->device,
+                                        g_strcmp0 (av, "video") == 0 ? _("Video") :
+                                        (g_strcmp0 (av, "audio") == 0 ? _("Audio") : _("A/V")));
   item->state = g_strdup ("connecting");
   item->is_native = FALSE;
   g_ptr_array_add (self->relays, item);
@@ -356,20 +394,24 @@ nd_receiver_page_relay_to_sink (NdReceiverPage *self,
     }
 
   self->relay_counter++;
+  const gchar *av = selected_av_mode (self);
+  gboolean with_audio = g_strcmp0 (av, "video") != 0;
   g_autofree gchar *rid = g_strdup_printf ("rn%" G_GUINT64_FORMAT "-%s", self->relay_counter, stream->id);
 
   ActiveRelayItem *item = g_new0 (ActiveRelayItem, 1);
   item->relay_id = g_strdup (rid);
   item->stream_id = g_strdup (stream->id);
   item->stream_title = g_strdup (stream->title);
-  item->target_label = g_strdup (label ? label : _("Display"));
+  item->target_label = g_strdup_printf ("%s [%s]",
+                                        label ? label : _("Display"),
+                                        with_audio ? _("A/V") : _("Video"));
   item->state = g_strdup ("connecting");
   item->is_native = TRUE;
   g_ptr_array_add (self->relays, item);
   rebuild_relays_ui (self);
 
   g_signal_emit (self, signals[SIG_RELAY_NATIVE_START], 0,
-                 rid, sink, stream->media_url, stream->live);
+                 rid, sink, stream->media_url, stream->live, with_audio);
   return TRUE;
 }
 
@@ -406,16 +448,13 @@ on_receiver_ready (NdCastReceiver *receiver,
   gtk_label_set_text (self->endpoint_label, ep);
   nd_qr_widget_set_text (self->qr_widget, web_url && *web_url ? web_url : ep);
 
-  g_autoptr(GString) ports = g_string_new ("");
-  if (gtk_check_button_get_active (self->chk_airplay))
-    g_string_append_printf (ports, "AirPlay :%u  ·  ", port);
-  if (gtk_check_button_get_active (self->chk_dlna))
-    g_string_append_printf (ports, "DLNA/DIAL :%u  ·  ", port);
+  g_autoptr(GString) ports = g_string_new ("TCP: ");
+  g_string_append_printf (ports, "%u (AirPlay/DLNA/DIAL/Web)", port);
   if (cast_port > 0)
-    g_string_append_printf (ports, "Cast :%u  ·  ", cast_port);
+    g_string_append_printf (ports, " · %u (Cast)", cast_port);
   if (miracast_port > 0)
-    g_string_append_printf (ports, "Miracast :%u  ·  ", miracast_port);
-  g_string_append_printf (ports, "Web :%u", port);
+    g_string_append_printf (ports, " · %u (Miracast)", miracast_port);
+  g_string_append (ports, "\nUDP: 5353 (mDNS) · 1900 (SSDP)");
   gtk_label_set_text (self->ports_label, ports->str);
 
   gtk_widget_set_visible (self->connection_box, TRUE);
@@ -424,6 +463,8 @@ on_receiver_ready (NdCastReceiver *receiver,
   gtk_widget_remove_css_class (GTK_WIDGET (self->toggle_button), "suggested-action");
   gtk_widget_add_css_class (GTK_WIDGET (self->toggle_button), "destructive-action");
 
+  if (self->streams->len == 0)
+    nd_local_player_stop (self->local_player);
   rebuild_streams_ui (self);
   rebuild_relays_ui (self);
   g_signal_emit (self, signals[SIG_RUNNING_CHANGED], 0, TRUE);
@@ -453,6 +494,10 @@ on_stream_received (NdCastReceiver *receiver,
   g_free (self->selected_stream_id);
   self->selected_stream_id = g_strdup (s->id);
   rebuild_streams_ui (self);
+
+  /* Display / live preview directly on Fedora 44 (even while relaying externally!) */
+  if (gtk_switch_get_active (self->local_preview_switch) && s->media_url && *s->media_url)
+    nd_local_player_play (self->local_player, s->media_url, s->title, FALSE);
 
   if (gtk_switch_get_active (self->auto_relay_switch))
     g_signal_emit (self, signals[SIG_AUTO_RELAY_REQUESTED], 0, s->id);
@@ -492,6 +537,8 @@ on_stream_stopped (NdCastReceiver *receiver,
           self->selected_stream_id = g_strdup (last->id);
         }
     }
+  if (self->streams->len == 0)
+    nd_local_player_stop (self->local_player);
   rebuild_streams_ui (self);
   rebuild_relays_ui (self);
 }
@@ -546,6 +593,7 @@ on_receiver_stopped (NdCastReceiver *receiver,
                      NdReceiverPage *self)
 {
   nd_avahi_publisher_unpublish (self->avahi_pub);
+  nd_local_player_stop (self->local_player);
   g_signal_emit (self, signals[SIG_RELAY_NATIVE_STOP], 0, "");
   g_ptr_array_set_size (self->streams, 0);
   g_ptr_array_set_size (self->relays, 0);
@@ -707,8 +755,9 @@ nd_receiver_page_class_init (NdReceiverPageClass *klass)
                                                     G_TYPE_NONE, 1, G_TYPE_STRING);
   signals[SIG_RELAY_NATIVE_START] = g_signal_new ("relay-native-start", ND_TYPE_RECEIVER_PAGE,
                                                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                                  G_TYPE_NONE, 4,
-                                                  G_TYPE_STRING, ND_TYPE_SINK, G_TYPE_STRING, G_TYPE_BOOLEAN);
+                                                  G_TYPE_NONE, 5,
+                                                  G_TYPE_STRING, ND_TYPE_SINK, G_TYPE_STRING,
+                                                  G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
   signals[SIG_RELAY_NATIVE_STOP] = g_signal_new ("relay-native-stop", ND_TYPE_RECEIVER_PAGE,
                                                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                                  G_TYPE_NONE, 1, G_TYPE_STRING);
@@ -798,6 +847,10 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_box_append (GTK_BOX (self->connection_box), GTK_WIDGET (self->ports_label));
   gtk_box_append (GTK_BOX (inner), self->connection_box);
 
+  /* Fedora 44 Local Display & Live Preview (active even during external relay) */
+  self->local_player = ND_LOCAL_PLAYER (nd_local_player_new ());
+  gtk_box_append (GTK_BOX (inner), GTK_WIDGET (self->local_player));
+
   /* Active Streams & Relays */
   self->active_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
   gtk_widget_set_visible (self->active_box, FALSE);
@@ -807,6 +860,22 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_widget_add_css_class (GTK_WIDGET (self->streams_list), "boxed-list");
   g_signal_connect (self->streams_list, "row-selected", G_CALLBACK (stream_row_selected), self);
   gtk_box_append (GTK_BOX (self->active_box), GTK_WIDGET (self->streams_list));
+
+  /* Modular A/V routing mode selector for targets */
+  GtkWidget *av_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *av_lbl = gtk_label_new (_("Send to targets"));
+  gtk_label_set_xalign (GTK_LABEL (av_lbl), 0);
+  gtk_widget_set_hexpand (av_lbl, TRUE);
+  const gchar *const av_choices[] = {
+    _("Video + Audio"),
+    _("Video only (audio on this PC / Bluetooth)"),
+    _("Audio only"),
+    NULL
+  };
+  self->av_mode_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (av_choices));
+  gtk_box_append (GTK_BOX (av_row), av_lbl);
+  gtk_box_append (GTK_BOX (av_row), GTK_WIDGET (self->av_mode_dropdown));
+  gtk_box_append (GTK_BOX (self->active_box), av_row);
 
   GtkWidget *relay_hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   self->relay_status_label = GTK_LABEL (gtk_label_new (
@@ -831,6 +900,18 @@ nd_receiver_page_init (NdReceiverPage *self)
   gtk_widget_set_visible (GTK_WIDGET (self->relays_list), FALSE);
   gtk_box_append (GTK_BOX (self->active_box), GTK_WIDGET (self->relays_list));
   gtk_box_append (GTK_BOX (inner), self->active_box);
+
+  /* Local Fedora display & live preview toggle */
+  GtkWidget *prev_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *prev_lbl = gtk_label_new (_("Display / live preview on this Fedora PC (even while relaying)"));
+  gtk_label_set_xalign (GTK_LABEL (prev_lbl), 0);
+  gtk_label_set_wrap (GTK_LABEL (prev_lbl), TRUE);
+  gtk_widget_set_hexpand (prev_lbl, TRUE);
+  self->local_preview_switch = GTK_SWITCH (gtk_switch_new ());
+  gtk_switch_set_active (self->local_preview_switch, TRUE);
+  gtk_box_append (GTK_BOX (prev_row), prev_lbl);
+  gtk_box_append (GTK_BOX (prev_row), GTK_WIDGET (self->local_preview_switch));
+  gtk_box_append (GTK_BOX (inner), prev_row);
 
   /* Auto-relay toggle */
   GtkWidget *auto_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);

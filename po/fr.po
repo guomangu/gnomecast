@@ -1372,3 +1372,54 @@ msgstr "Cible de relais"
 
 msgid "Relay target (audio)"
 msgstr "Cible de relais (audio)"
+
+msgid "Unmute local audio on Fedora"
+msgstr "Réactiver le son local sur Fedora"
+
+msgid "Mute local audio on Fedora"
+msgstr "Couper le son local sur Fedora"
+
+msgid "Gnomecast Display — %s"
+msgstr "Affichage Gnomecast — %s"
+
+msgid "Incoming Stream"
+msgstr "Flux entrant"
+
+msgid "Toggle fullscreen"
+msgstr "Basculer en plein écran"
+
+msgid "Local preview (Fedora): %s"
+msgstr "Aperçu local (Fedora) : %s"
+
+msgid "Local preview"
+msgstr "Aperçu local"
+
+msgid "Open in dedicated Fedora display window"
+msgstr "Ouvrir dans une fenêtre d’affichage Fedora dédiée"
+
+msgid "Close local preview"
+msgstr "Fermer l’aperçu local"
+
+msgid "Display / preview on this Fedora PC"
+msgstr "Afficher / aperçu sur ce PC Fedora"
+
+msgid "Video"
+msgstr "Vidéo"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "A/V"
+msgstr "A/V"
+
+msgid "Send to targets"
+msgstr "Envoyer vers les cibles"
+
+msgid "Video + Audio"
+msgstr "Vidéo + Audio"
+
+msgid "Video only (audio on this PC / Bluetooth)"
+msgstr "Vidéo seule (son sur ce PC / Bluetooth)"
+
+msgid "Display / live preview on this Fedora PC (even while relaying)"
+msgstr "Afficher / aperçu en direct sur ce PC Fedora (même pendant un relais)"

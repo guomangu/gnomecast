@@ -39,6 +39,7 @@ type receiverRequest struct {
 	DisableMDNS    bool   `json:"disable_mdns,omitempty"`
 	StreamID       string `json:"stream_id,omitempty"`
 	RelayID        string `json:"relay_id,omitempty"`
+	AVMode         string `json:"av_mode,omitempty"` // "", "av", "video", "audio"
 	Route          route  `json:"route,omitempty"`
 	Economy        bool   `json:"economy,omitempty"`
 	Software       bool   `json:"software,omitempty"`
@@ -875,7 +876,7 @@ func serveReceiverIPC(parent context.Context, in io.Reader, out io.Writer) error
 					send(message{"v": 1, "reply": req.ID, "ok": false, "error": "UNSUPPORTED_ROUTE"})
 					continue
 				}
-				relayID, err := active.startRelay(req.RelayID, req.Route, req.StreamID, req.Economy, req.Software)
+				relayID, err := active.startRelay(req.RelayID, req.Route, req.StreamID, req.AVMode, req.Economy, req.Software)
 				if err != nil {
 					send(message{"v": 1, "reply": req.ID, "ok": false, "error": "RELAY_FAILED", "detail": err.Error()})
 					continue

@@ -416,7 +416,7 @@ func TestReceiverWebAndEndToEndAirPlayToDLNARelay(t *testing.T) {
 		Location:  targetSrv.URL + "/desc.xml",
 		Name:      "Mock TV",
 	}
-	relayID, err := srv.startRelay("r1", targetRoute, streamID, false, false)
+	relayID, err := srv.startRelay("r1", targetRoute, streamID, "av", false, false)
 	if err != nil || relayID != "r1" {
 		t.Fatalf("startRelay failed: err=%v id=%s", err, relayID)
 	}
@@ -541,11 +541,11 @@ func TestReceiverDIALAndMultiStreamMultiTarget(t *testing.T) {
 	}
 
 	// 3. Simultaneously relay the AirPlay stream to BOTH TV 1 and TV 2!
-	_, err = srv.startRelay("rel-tv1", route{Protocol: "dlna", Device: "tv1", Interface: "lo", Location: tv1.URL + "/desc.xml", Name: "TV Salon"}, airID, false, false)
+	_, err = srv.startRelay("rel-tv1", route{Protocol: "dlna", Device: "tv1", Interface: "lo", Location: tv1.URL + "/desc.xml", Name: "TV Salon"}, airID, "av", false, false)
 	if err != nil {
 		t.Fatalf("startRelay tv1: %v", err)
 	}
-	_, err = srv.startRelay("rel-tv2", route{Protocol: "dlna", Device: "tv2", Interface: "lo", Location: tv2.URL + "/desc.xml", Name: "TV Chambre"}, airID, false, false)
+	_, err = srv.startRelay("rel-tv2", route{Protocol: "dlna", Device: "tv2", Interface: "lo", Location: tv2.URL + "/desc.xml", Name: "TV Chambre"}, airID, "av", false, false)
 	if err != nil {
 		t.Fatalf("startRelay tv2: %v", err)
 	}

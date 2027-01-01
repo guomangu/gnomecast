@@ -49,6 +49,7 @@ gboolean        nd_cast_receiver_start_relay       (NdCastReceiver         *self
                                                     const gchar            *relay_id,
                                                     const NdRoute          *route,
                                                     const gchar            *stream_id,
+                                                    const gchar            *av_mode,
                                                     gboolean                economy,
                                                     gboolean                software);
 void            nd_cast_receiver_stop_relay        (NdCastReceiver         *self,

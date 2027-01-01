@@ -50,8 +50,8 @@ on_stream (NdCastReceiver *r, const gchar *sid, const gchar *proto, const gchar 
     .location = "http://127.0.0.1:8200/desc.xml",
     .name = "Freebox Salon",
   };
-  g_assert_true (nd_cast_receiver_start_relay (r, "rel-1", &route1, sid, FALSE, FALSE));
-  g_assert_true (nd_cast_receiver_start_relay (r, "rel-2", &route2, sid, FALSE, FALSE));
+  g_assert_true (nd_cast_receiver_start_relay (r, "rel-1", &route1, sid, "av", FALSE, FALSE));
+  g_assert_true (nd_cast_receiver_start_relay (r, "rel-2", &route2, sid, "video", FALSE, FALSE));
 }
 
 static void

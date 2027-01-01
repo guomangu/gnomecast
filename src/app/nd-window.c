@@ -2430,7 +2430,7 @@ source_changed (NdWindow *self)
   gtk_widget_set_visible (GTK_WIDGET (self->receiver_container), recv);
   gtk_widget_set_visible (GTK_WIDGET (self->system_audio), desktop);
   gtk_widget_set_visible (self->audio_source_box,
-                          desktop && gtk_check_button_get_active (self->system_audio));
+                          (desktop && gtk_check_button_get_active (self->system_audio)) || recv);
   gtk_widget_set_visible (GTK_WIDGET (self->economy_button), desktop || recv);
   gtk_widget_set_visible (GTK_WIDGET (self->virtual_display_button), desktop);
   gtk_widget_set_visible (GTK_WIDGET (self->software_button), desktop || recv);
@@ -4231,6 +4231,7 @@ on_receiver_relay_native_start (NdReceiverPage *page,
                                 NdSink         *sink,
                                 const gchar    *media_url,
                                 gboolean        live,
+                                gboolean        with_audio,
                                 NdWindow       *self)
 {
   if (!relay_id || !*relay_id || !sink || !media_url || !*media_url)
@@ -4257,7 +4258,7 @@ on_receiver_relay_native_start (NdReceiverPage *page,
 
   NdSink *active = nd_cast_session_start (entry->cast, gen,
                                           G_CALLBACK (relay_create_video_cb),
-                                          G_CALLBACK (relay_create_audio_cb),
+                                          with_audio ? G_CALLBACK (relay_create_audio_cb) : NULL,
                                           G_OBJECT (entry->stream));
   if (!active)
     {

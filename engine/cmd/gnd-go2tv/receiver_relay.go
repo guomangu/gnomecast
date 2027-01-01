@@ -295,7 +295,7 @@ func needsLiveTranscode(targetProto, contentType string, live bool) bool {
 	return strings.Contains(ct, "mp2t") || strings.Contains(ct, "h264")
 }
 
-func (r *castReceiver) startRelay(relayID string, target route, streamID string, economy, software bool) (string, error) {
+func (r *castReceiver) startRelay(relayID string, target route, streamID, avMode string, economy, software bool) (string, error) {
 	stream := r.getStreamByID(streamID)
 	if stream == nil {
 		return "", errors.New("no active incoming stream")
@@ -351,6 +351,10 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID string,
 		var relayErr error
 		switch {
 		case stream.FilePath != "":
+			if avMode == "video" || avMode == "audio" {
+				relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), avMode, economy, playing)
+				break
+			}
 			req := request{
 				Route: target,
 				Source: sourceSpec{
@@ -361,7 +365,7 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID string,
 			relayErr = run(relayCtx, req, playing, r.askRelayPIN, r.pairKeys, nil)
 
 		case stream.liveHub != nil:
-			relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), economy, playing)
+			relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), avMode, economy, playing)
 
 		default:
 			_, resolvedType, resErr := r.resolvePlayableURL(relayCtx, stream)
@@ -369,8 +373,8 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID string,
 				relayErr = resErr
 				break
 			}
-			if needsLiveTranscode(target.Protocol, resolvedType, stream.Live) {
-				relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), economy, playing)
+			if avMode == "video" || avMode == "audio" || needsLiveTranscode(target.Protocol, resolvedType, stream.Live) {
+				relayErr = r.relayLiveStream(relayCtx, stream, target, local, dst.Addr().String(), avMode, economy, playing)
 				break
 			}
 			proxyURL := fmt.Sprintf("http://%s:%d/relay/stream/%s%s", local, r.httpPort, stream.ID, streamExtension(stream))
@@ -405,7 +409,7 @@ func (r *castReceiver) startRelay(relayID string, target route, streamID string,
 // relayLiveStream adapts an incoming live stream (AirPlay mirroring H.264,
 // Miracast MPEG-TS, Web Live WebM) into live MPEG-TS (for DLNA) or live HLS
 // (for Google Cast / AirPlay) using FFmpeg.
-func (r *castReceiver) relayLiveStream(ctx context.Context, stream *incomingStream, target route, local, peer string, economy bool, playing chan<- struct{}) error {
+func (r *castReceiver) relayLiveStream(ctx context.Context, stream *incomingStream, target route, local, peer, avMode string, economy bool, playing chan<- struct{}) error {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return errors.New("ffmpeg unavailable for live relay")
@@ -417,13 +421,19 @@ func (r *castReceiver) relayLiveStream(ctx context.Context, stream *incomingStre
 	}
 
 	scaleArgs := []string{}
-	if economy {
+	if economy && avMode != "audio" {
 		scaleArgs = []string{"-vf", "scale=-2:min(720\\,ih)"}
 	}
 
 	if target.Protocol == "dlna" {
 		args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-i", inputURL}
-		if stream.ContentType == "video/mp2t" && !economy {
+		if avMode == "audio" {
+			args = append(args, "-vn", "-c:a", "aac", "-b:a", "192k", "-f", "mpegts", "pipe:1")
+		} else if avMode == "video" {
+			args = append(args, scaleArgs...)
+			args = append(args, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+				"-pix_fmt", "yuv420p", "-f", "mpegts", "pipe:1")
+		} else if stream.ContentType == "video/mp2t" && !economy {
 			args = append(args, "-c", "copy", "-f", "mpegts", "pipe:1")
 		} else {
 			args = append(args, scaleArgs...)
@@ -458,11 +468,20 @@ func (r *castReceiver) relayLiveStream(ctx context.Context, stream *incomingStre
 
 	playlist := filepath.Join(hlsDir, "stream.m3u8")
 	args := []string{"-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-i", inputURL}
-	args = append(args, scaleArgs...)
+	if avMode == "audio" {
+		args = append(args, "-vn", "-c:a", "aac", "-b:a", "192k")
+	} else if avMode == "video" {
+		args = append(args, scaleArgs...)
+		args = append(args, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+			"-pix_fmt", "yuv420p", "-g", "30", "-sc_threshold", "0")
+	} else {
+		args = append(args, scaleArgs...)
+		args = append(args,
+			"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
+			"-g", "30", "-sc_threshold", "0",
+			"-c:a", "aac", "-b:a", "128k")
+	}
 	args = append(args,
-		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
-		"-g", "30", "-sc_threshold", "0",
-		"-c:a", "aac", "-b:a", "128k",
 		"-f", "hls", "-hls_time", "1", "-hls_list_size", "6",
 		"-hls_flags", "delete_segments+independent_segments",
 		playlist,

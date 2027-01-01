@@ -170,6 +170,7 @@ gnome_nd_app_sources = [
   'nd-capture-source.c',
   'app/main.c',
   'app/nd-codec-install.c',
+  'app/nd-local-player.c',
   'app/nd-qr-widget.c',
   'app/nd-receiver-page.c',
   'app/nd-sink-list-model.c',
