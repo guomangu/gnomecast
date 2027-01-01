@@ -402,6 +402,27 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 	mediaSessionID := 0
 	var currentMedia map[string]any
 	var connStreamID string
+	type loadKey struct {
+		sender, destination, transport, url, mime, streamType string
+		start                                                 float64
+		autoplay                                              bool
+	}
+	var lastLoad loadKey
+	playbackStatus := func() string {
+		c.parent.mu.Lock()
+		defer c.parent.mu.Unlock()
+		if connStreamID == "" || c.parent.streams[connStreamID] == nil {
+			return "IDLE"
+		}
+		switch c.parent.playbackState {
+		case "PLAYING":
+			return "PLAYING"
+		case "PAUSED_PLAYBACK":
+			return "PAUSED"
+		default:
+			return "IDLE"
+		}
+	}
 	defer func() {
 		if connStreamID != "" {
 			c.parent.clearIncomingStream(connStreamID, "disconnected")
@@ -638,9 +659,26 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 						if streamType == "" {
 							streamType = "BUFFERED"
 						}
+						vlc := strings.Contains(strings.ToLower(mediaURL), "/chromecast/")
 						live := strings.EqualFold(streamType, "LIVE") ||
-							strings.Contains(strings.ToLower(mediaURL), ".m3u8") ||
-							strings.Contains(strings.ToLower(mediaURL), "/chromecast/")
+							strings.Contains(strings.ToLower(mediaURL), ".m3u8") || vlc
+
+						// VLC may retransmit LOAD with fresh request IDs. Replacing an
+						// active stream tears down its local player and every relay.
+						start, _ := payload["currentTime"].(float64)
+						autoplay, specified := payload["autoplay"].(bool)
+						key := loadKey{
+							sender: msg.SourceID, destination: dst, transport: transportID,
+							url: mediaURL, mime: contentType, streamType: streamType,
+							start: start, autoplay: !specified || autoplay,
+						}
+						if vlc && key == lastLoad {
+							if state := playbackStatus(); state != "IDLE" {
+								replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, state))
+								continue
+							}
+						}
+						lastLoad = key
 						if dur, ok := media["duration"].(float64); ok && dur > 0 {
 							c.parent.mu.Lock()
 							c.parent.durationSec = dur
@@ -697,17 +735,7 @@ func (c *castV2Receiver) serveConn(conn net.Conn) {
 				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, "PLAYING"))
 
 			case "GET_STATUS":
-				st := "IDLE"
-				if connStreamID != "" {
-					c.parent.mu.Lock()
-					if c.parent.playbackState == "PLAYING" {
-						st = "PLAYING"
-					} else if c.parent.playbackState == "PAUSED_PLAYBACK" {
-						st = "PAUSED"
-					}
-					c.parent.mu.Unlock()
-				}
-				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, st))
+				replyJSON(dst, msg.SourceID, msg.Namespace, mediaStatus(reqID, playbackStatus()))
 			}
 		}
 	}
